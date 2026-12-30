@@ -1,0 +1,83 @@
+<!--
+Sync Impact Report (temporaire : à retirer avant le commit)
+- Version : aucune (gabarit) → 1.0.0
+- Principes ajoutés : I à V
+- Sections ajoutées : Contraintes techniques ; Développement et contrôles qualité
+- Sections retirées : aucune
+- TODO : aucun
+-->
+
+# bsms Constitution
+
+## Core Principles
+
+### I. Local et Bluetooth uniquement
+
+- `bsms` MUST échanger avec le téléphone uniquement en Bluetooth, via BlueZ.
+- `bsms` MUST NOT utiliser de service cloud, ouvrir de port réseau ni émettre de télémétrie.
+
+Justification : c'est la raison d'être de l'outil ; il doit fonctionner sans Internet ni Wi-Fi.
+
+### II. Données personnelles protégées
+
+- Les contacts MUST être stockés uniquement en local, dans une base SQLite dédiée sous
+  `~/.config/bsms`.
+- Le dossier MUST être en mode `0700` et la base, avec ses fichiers annexes, en mode `0600`.
+- Le dépôt, les tests et les exemples MUST NOT contenir de nom, numéro ou adresse Bluetooth réels.
+- Les journaux et rapports d'erreur MUST NOT contenir de contact ni de texte de SMS. Afficher à
+  l'utilisateur le résultat qu'il a demandé reste permis.
+
+Justification : un carnet d'adresses contient les données d'autres personnes, et le dépôt est public.
+
+### III. Envoi sûr (NON-NEGOTIABLE)
+
+- Un SMS MUST NOT être envoyé si le destinataire est ambigu, introuvable ou invalide.
+- Un envoi au résultat inconnu MUST NOT être relancé automatiquement.
+- Le numéro retenu MUST être affiché, ainsi que le nom quand il est connu.
+- Un succès MUST être présenté comme une acceptation par le téléphone, jamais comme une livraison.
+
+Justification : un SMS parti ne se rattrape pas, et un doublon dérange une vraie personne.
+
+### IV. Tests sans effet réel (NON-NEGOTIABLE)
+
+- Les tests automatiques MUST NOT envoyer de SMS, contacter un téléphone ni toucher à la vraie base
+  de l'utilisateur.
+- La logique de validation, de recherche et de synchronisation MUST être testable sans Bluetooth.
+- Tout envoi réel de vérification MUST être manuel et explicitement accepté par l'utilisateur.
+
+Justification : `go test ./...` doit pouvoir être lancé partout, à tout moment, sans risque.
+
+### V. CLI simple et stable
+
+- Les résultats MUST aller sur la sortie standard, les erreurs sur la sortie d'erreur.
+- Les messages MUST être en français et indiquer quoi faire quand une action est possible.
+- Les codes de sortie MUST rester stables : 0 succès, 1 échec, 2 erreur d'usage, 3 résultat inconnu.
+- Toute nouvelle dépendance MUST être justifiée dans le plan de la fonctionnalité ; la bibliothèque
+  standard est préférée.
+
+Justification : l'outil sert dans des scripts, et chaque dépendance est du code à maintenir.
+
+## Contraintes techniques
+
+- Langage : Go. Plateforme : Linux avec BlueZ et `obexd`, pilotés par D-Bus.
+- Téléphone : Android appairé, avec accès aux messages et aux contacts autorisé par l'utilisateur.
+- Tout changement de schéma de la base MUST passer par une migration versionnée, sans perte de données.
+
+## Développement et contrôles qualité
+
+- Toute fonctionnalité MUST suivre le cycle Spec Kit : spécification, plan, tâches, implémentation.
+- Avant chaque commit, `gofmt -l .` MUST ne rien lister, et `go vet ./...` et `go test ./...` MUST
+  réussir.
+- Le README MUST être mis à jour dans le même changement que le comportement qu'il décrit.
+
+## Governance
+
+- Cette constitution prévaut sur les autres pratiques du projet.
+- Un amendement MUST être décrit dans un commit dédié, avec sa justification, et approuvé par le
+  mainteneur.
+- Les versions suivent SemVer : MAJOR pour un principe retiré ou redéfini, MINOR pour un ajout,
+  PATCH pour une clarification.
+- Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
+  écart n'est admis pour les principes marqués NON-NEGOTIABLE.
+
+**Version**: 1.0.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31

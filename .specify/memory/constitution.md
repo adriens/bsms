@@ -24,8 +24,10 @@ Justification : c'est la raison d'être de l'outil ; il doit fonctionner sans In
   `~/.config/bsms`.
 - Le dossier MUST être en mode `0700` et la base, avec ses fichiers annexes, en mode `0600`.
 - Le dépôt, les tests et les exemples MUST NOT contenir de nom, numéro ou adresse Bluetooth réels.
-- Les journaux et rapports d'erreur MUST NOT contenir de contact ni de texte de SMS. Afficher à
-  l'utilisateur le résultat qu'il a demandé reste permis.
+- Les journaux (sortie de `queue poll --watch`, étapes `--verbose`, fichiers) et les rapports
+  d'erreur enregistrés MUST NOT contenir de contact ni de texte de SMS. Afficher à l'utilisateur
+  le résultat qu'il a demandé reste permis, y compris dans un message d'erreur interactif de la
+  commande qu'il vient de lancer (ex. alias proches d'un alias introuvable).
 
 Justification : un carnet d'adresses contient les données d'autres personnes, et le dépôt est public.
 
@@ -80,4 +82,4 @@ Justification : l'outil sert dans des scripts, et chaque dépendance est du code
 - Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
   écart n'est admis pour les principes marqués NON-NEGOTIABLE.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31
+**Version**: 1.0.1 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31

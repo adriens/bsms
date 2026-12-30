@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -16,14 +18,34 @@ const (
 	mapServerUID = "00001132-0000-1000-8000-00805f9b34fb" // MAP Message Access Server
 )
 
-type device struct {
-	Address, Name string
-	Connected     bool
+// dbusPhone talks to BlueZ (system bus) and obexd (session bus). When verbose
+// is not nil, every D-Bus message sent or received is written to it.
+type dbusPhone struct {
+	verbose io.Writer
 }
 
-// smsDevices lists the paired devices that advertise message access (MAP).
-func smsDevices(ctx context.Context) ([]device, error) {
-	bus, err := dbus.ConnectSystemBus()
+var traceMu sync.Mutex
+
+func (p dbusPhone) connOptions() []dbus.ConnOption {
+	if p.verbose == nil {
+		return nil
+	}
+	trace := func(dir string) dbus.Interceptor {
+		return func(msg *dbus.Message) {
+			traceMu.Lock()
+			defer traceMu.Unlock()
+			fmt.Fprintf(p.verbose, "%s %s\n", dir, msg)
+		}
+	}
+	return []dbus.ConnOption{
+		dbus.WithOutgoingInterceptor(trace("→")),
+		dbus.WithIncomingInterceptor(trace("←")),
+	}
+}
+
+// Devices lists the paired devices that advertise message access (MAP).
+func (p dbusPhone) Devices(ctx context.Context) ([]device, error) {
+	bus, err := dbus.ConnectSystemBus(p.connOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("bus système : %w", err)
 	}
@@ -64,16 +86,18 @@ func smsDevices(ctx context.Context) ([]device, error) {
 
 // mapSession is an open MAP session, positioned in telecom/msg.
 type mapSession struct {
-	bus  *dbus.Conn
-	path dbus.ObjectPath
+	bus     *dbus.Conn
+	path    dbus.ObjectPath
+	verbose io.Writer
 }
 
-func openSession(ctx context.Context, address string) (*mapSession, error) {
-	bus, err := dbus.ConnectSessionBus()
+// Open creates a MAP session with the phone at address.
+func (p dbusPhone) Open(ctx context.Context, address string) (session, error) {
+	bus, err := dbus.ConnectSessionBus(p.connOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("bus de session : %w", err)
 	}
-	s := &mapSession{bus: bus}
+	s := &mapSession{bus: bus, verbose: p.verbose}
 	err = bus.Object(obexService, "/org/bluez/obex").
 		CallWithContext(ctx, obexService+".Client1.CreateSession", 0, address,
 			map[string]dbus.Variant{"Target": dbus.MakeVariant("map")}).
@@ -115,8 +139,12 @@ func (s *mapSession) Folders(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// errUnknown means the outcome is not known: the SMS may have been sent.
-var errUnknown = errors.New("résultat inconnu : vérifie sur le téléphone avant de relancer")
+var (
+	// errUnknown means the outcome is not known: the SMS may have been sent.
+	errUnknown = errors.New("résultat inconnu : vérifie sur le téléphone avant de relancer")
+	// errRefused means the phone ended the transfer in error.
+	errRefused = errors.New("le téléphone a refusé le message (transfert en erreur)")
+)
 
 // Send pushes one SMS to the phone's outbox and waits for the end of the
 // transfer. Success means that the phone accepted it, not that it was delivered.
@@ -156,12 +184,18 @@ func (s *mapSession) Send(ctx context.Context, number, text string) error {
 		return fmt.Errorf("envoi : %w", err)
 	}
 
+	last := ""
 	for {
-		switch status, _ := props["Status"].Value().(string); status {
+		status, _ := props["Status"].Value().(string)
+		if status != "" && status != last {
+			stepf(s.verbose, "transfert : %s", status)
+			last = status
+		}
+		switch status {
 		case "complete":
 			return nil
 		case "error":
-			return errors.New("le téléphone a refusé le message (transfert en erreur)")
+			return errRefused
 		}
 		select {
 		case <-ctx.Done():

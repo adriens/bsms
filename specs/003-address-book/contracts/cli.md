@@ -35,7 +35,7 @@ Un texte lu sur stdin avec un groupe exige `--force` (stdin n'est plus un termin
 ## contact
 
 ```text
-bsms contact add [<alias> <numéro>] [--name N] [--note T]
+bsms contact add [<alias> <numéro>] [--name N] [--note T] [--group G]…
 bsms contact list [fragment]
 bsms contact show <alias>
 bsms contact edit <alias> [--alias A] [--number N] [--name N] [--note T]
@@ -46,7 +46,8 @@ bsms contact import <fichier.vcf|-> [--dry-run] [--replace]
 - `add` sans argument dans un terminal → assistant (ci-dessous) ; sans argument hors terminal
   → 2 : `assistant indisponible hors terminal : bsms contact add <alias> <numéro> [--name N]`.
   Succès : `contact michele ajouté : Michèle (+687000001)` ; numéro local sans indicatif →
-  avertissement stderr.
+  avertissement stderr. `--group` (répétable) ajoute aux groupes existants ; groupe inconnu → 2,
+  rien n'est enregistré.
 - `list` : tableau `ALIAS  NOM  NUMÉRO  GROUPES`, trié par alias ; `fragment` filtre sur alias,
   nom ou numéro (sous-chaîne, casse ignorée) ; vide → `aucun contact` (0).
 - `edit` sans option → 2 ; `--name ""` / `--note ""` effacent le champ ; renommer garde les
@@ -95,10 +96,12 @@ Numéro (ex. +687000001) : 000001
   → +687000001 (indicatif +687)
 Nom affiché [facultatif] : Michèle
 Note [facultatif] :
+Groupes [facultatif, existants, séparés par des espaces] : famille
 
   alias  michele
   nom    Michèle
   numéro +687000001
+  groupes famille
 Enregistrer ? [O/n]
 ```
 

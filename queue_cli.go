@@ -1,0 +1,443 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/spf13/cobra"
+)
+
+func newQueueCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "queue",
+		Short: "Gère la file d'attente des SMS (list, history, dlq, poll, cancel, priority, replay)",
+		Long: "Gère la file d'attente « default » des SMS mis en file par bsms send --queue.\n\n" +
+			"Les SMS partent par priorité (urgent avant high avant low, urgent étant absolu),\n" +
+			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll.\n" +
+			"Un SMS dont l'échéance (--ttl) est passée n'est jamais envoyé.\n" +
+			"La DLQ regroupe les SMS rejetés, au résultat inconnu ou expirés ; bsms queue replay\n" +
+			"en remet un en file.",
+		Example: `  bsms send --queue --priority urgent +687000001 "Alerte"
+  bsms queue list
+  bsms queue poll
+  bsms queue dlq`,
+		Args: cobra.ArbitraryArgs,
+		RunE: helpOrUsage(a.opts, a.stderr),
+	}
+	cmd.AddCommand(newQueueListCmd(a), newQueueHistoryCmd(a), newQueueDLQCmd(a), newQueuePollCmd(a),
+		newQueueCancelCmd(a), newQueuePriorityCmd(a), newQueueReplayCmd(a))
+	return cmd
+}
+
+func newQueueListCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "list",
+		Short:   "Liste les SMS en attente, dans l'ordre d'envoi",
+		Example: "  bsms queue list\n  bsms queue list --json",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(*cobra.Command, []string) error {
+			return a.withStore(func(st *store) error {
+				list, err := st.listPending()
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": list})
+				}
+				if len(list) == 0 {
+					printHuman(a.stdout, "file "+st.queue+" : vide")
+				}
+				r := newRenderer(a.stdout, st.now())
+				for _, m := range list {
+					printHuman(a.stdout, r.pendingLine(m))
+				}
+				return nil
+			})
+		},
+	}
+}
+
+// finishedFlags adds --state and --limit to history and dlq.
+func finishedFlags(cmd *cobra.Command, states []string, state *string, limit *int) func() error {
+	cmd.Flags().StringVar(state, "state", "", "filtre sur un état : "+strings.Join(states, ", "))
+	cmd.Flags().IntVar(limit, "limit", 20, "nombre maximal de SMS affichés")
+	return func() error {
+		if *state != "" && !slices.Contains(states, *state) {
+			return usagef("état invalide : %q (%s)", *state, strings.Join(states, ", "))
+		}
+		if *limit <= 0 {
+			return usagef("--limit doit être positif")
+		}
+		return nil
+	}
+}
+
+func newQueueHistoryCmd(a *app) *cobra.Command {
+	var (
+		state string
+		limit int
+	)
+	cmd := &cobra.Command{
+		Use:     "history",
+		Short:   "Liste les SMS terminés, du plus récent au plus ancien",
+		Example: "  bsms queue history\n  bsms queue history --state sent --limit 5",
+		Args:    usageArgs(cobra.NoArgs),
+	}
+	check := finishedFlags(cmd, finalStates, &state, &limit)
+	cmd.RunE = func(*cobra.Command, []string) error {
+		if err := check(); err != nil {
+			return err
+		}
+		return a.withStore(func(st *store) error {
+			list, err := st.history(state, limit)
+			if err != nil {
+				return err
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": list})
+			}
+			if len(list) == 0 {
+				printHuman(a.stdout, "file "+st.queue+" : historique vide")
+			}
+			r := newRenderer(a.stdout, st.now())
+			for _, m := range list {
+				printHuman(a.stdout, r.historyLine(m))
+			}
+			return nil
+		})
+	}
+	return cmd
+}
+
+func newQueueDLQCmd(a *app) *cobra.Command {
+	var (
+		state string
+		limit int
+	)
+	cmd := &cobra.Command{
+		Use:   "dlq",
+		Short: "Liste la DLQ : SMS rejetés, au résultat inconnu ou expirés, avec le total par état",
+		Example: "  bsms queue dlq\n  bsms queue dlq --state unknown\n" +
+			"  bsms queue replay 12 --ttl 1h",
+		Args: usageArgs(cobra.NoArgs),
+	}
+	check := finishedFlags(cmd, dlqStates, &state, &limit)
+	cmd.RunE = func(*cobra.Command, []string) error {
+		if err := check(); err != nil {
+			return err
+		}
+		return a.withStore(func(st *store) error {
+			list, err := st.dlq(state, limit)
+			if err != nil {
+				return err
+			}
+			totals, err := st.dlqTotals()
+			if err != nil {
+				return err
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": list, "totals": totals})
+			}
+			r := newRenderer(a.stdout, st.now())
+			for _, m := range list {
+				printHuman(a.stdout, r.dlqLine(m))
+			}
+			printHuman(a.stdout, fmt.Sprintf("DLQ file %s : %d SMS (résultat inconnu %d, expiré %d, rejeté %d)",
+				st.queue, totals[stateUnknown]+totals[stateExpired]+totals[stateRejected],
+				totals[stateUnknown], totals[stateExpired], totals[stateRejected]))
+			return nil
+		})
+	}
+	return cmd
+}
+
+// watchSleep is replaced by the tests.
+var watchSleep = sleepCtx
+
+func newQueuePollCmd(a *app) *cobra.Command {
+	var watchMode bool
+	cmd := &cobra.Command{
+		Use:   "poll",
+		Short: "Envoie les SMS en file : une passe, ou en continu avec --watch",
+		Long: "Envoie les SMS en attente un par un, par priorité puis ancienneté, sur une seule\n" +
+			"session Bluetooth ; les SMS échus passent « expiré » sans être envoyés.\n" +
+			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
+			"Codes : 0 file traitée, 1 SMS rejeté ou erreur, 3 résultat inconnu, 4 SMS encore en attente.\n\n" +
+			"Avec --watch, traite la file en continu jusqu'à Ctrl-C/SIGTERM : une ligne de journal\n" +
+			"par événement, sans numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).",
+		Example:     "  bsms queue poll\n  bsms queue poll --watch\n  bsms queue poll --watch --json",
+		Args:        usageArgs(cobra.NoArgs),
+		Annotations: map[string]string{stepTimeout: "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.withStore(func(st *store) error {
+				ps := pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, step: a.opts.timeout, verbose: a.verbose}
+				if watchMode {
+					ps.log = eventLogger(a.opts.json, a.stdout, a.stderr)
+					return ps.watch(cmd.Context(), watchSleep)
+				}
+				sum, err := ps.run(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					if err := sum.err(); err != nil {
+						return pollError{err, sum}
+					}
+					return printJSON(a.stdout, sum)
+				}
+				printHuman(a.stdout, fmt.Sprintf("file %s : %s, %s, %s, %s, %d en attente", sum.Queue,
+					plural(sum.Sent, "envoyé"), plural(sum.Rejected, "rejeté"), plural(sum.Unknown, "inconnu"),
+					plural(sum.Expired, "expiré"), sum.Pending))
+				return sum.err()
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&watchMode, "watch", false, "traite la file en continu jusqu'à Ctrl-C ou SIGTERM")
+	return cmd
+}
+
+func plural(n int, word string) string {
+	if n > 1 {
+		word += "s"
+	}
+	return fmt.Sprintf("%d %s", n, word)
+}
+
+var eventLabels = map[string]string{
+	"started":        "démarré",
+	"sent":           "envoyé",
+	"rejected":       "rejeté",
+	"unknown":        "résultat inconnu",
+	"expired":        "expiré",
+	"connect_failed": "connexion impossible",
+	"phone_back":     "téléphone de retour",
+	"stopped":        "arrêté",
+}
+
+// eventLogger writes one line per event: JSON Lines on stdout with --json,
+// a timestamped human line on stderr otherwise.
+func eventLogger(jsonMode bool, stdout, stderr io.Writer) func(event) {
+	if jsonMode {
+		return func(e event) { printJSON(stdout, e) }
+	}
+	st := humanStyles(stderr)
+	return func(e event) {
+		label := eventLabels[e.Event]
+		switch e.Event {
+		case "sent", "phone_back":
+			label = st.success.Render(label)
+		case "rejected", "unknown", "connect_failed":
+			label = st.warning.Render(label)
+		}
+		parts := []string{e.Time.Local().Format(time.RFC3339), label}
+		if e.ID != 0 {
+			parts = append(parts, fmt.Sprintf("#%d", e.ID), e.Priority)
+		} else {
+			parts = append(parts, "file "+e.Queue)
+		}
+		if e.Cause != "" {
+			parts = append(parts, e.Cause)
+		}
+		if e.RetryIn != "" {
+			parts = append(parts, "nouvel essai dans "+e.RetryIn)
+		}
+		printHuman(stderr, strings.Join(parts, "  "))
+	}
+}
+
+func newQueueCancelCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "cancel <id>",
+		Short:   "Annule un SMS en attente",
+		Example: "  bsms queue cancel 12",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			return a.withStore(func(st *store) error {
+				m, err := st.cancel(id)
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": m})
+				}
+				printHuman(a.stdout, fmt.Sprintf("#%d annulé", m.ID))
+				return nil
+			})
+		},
+	}
+}
+
+func newQueuePriorityCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "priority <id> low|high|urgent",
+		Short:   "Change la priorité d'un SMS en attente",
+		Example: "  bsms queue priority 12 urgent",
+		Args:    usageArgs(cobra.ExactArgs(2)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			p, err := parsePriority(args[1])
+			if err != nil {
+				return err
+			}
+			return a.withStore(func(st *store) error {
+				before, err := st.get(id)
+				if err != nil {
+					return err
+				}
+				m, err := st.setPriority(id, p)
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": m})
+				}
+				printHuman(a.stdout, fmt.Sprintf("#%d : priorité %s → %s", m.ID, before.Priority, m.Priority))
+				if p == urgent && !a.opts.json {
+					printHuman(a.stderr, humanStyles(a.stderr).warning.Render(urgentReminder))
+				}
+				return nil
+			})
+		},
+	}
+}
+
+func newQueueReplayCmd(a *app) *cobra.Command {
+	var prio, ttl string
+	cmd := &cobra.Command{
+		Use:     "replay <id>",
+		Short:   "Remet en file un SMS de la DLQ (nouvel SMS lié à l'original, nouvelle échéance)",
+		Example: "  bsms queue replay 12 --ttl 1h\n  bsms queue replay 12 --priority urgent",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			var p *priority
+			if cmd.Flags().Changed("priority") {
+				v, err := parsePriority(prio)
+				if err != nil {
+					return err
+				}
+				p = &v
+			}
+			return a.withStore(func(st *store) error {
+				deadline, err := parseTTL(ttl, st.now())
+				if err != nil {
+					return err
+				}
+				m, err := st.replay(id, p, deadline)
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]any{"queue": st.queue, "replayed": id, "sms": m})
+				}
+				printHuman(a.stdout, humanStyles(a.stdout).success.Render(fmt.Sprintf(
+					"#%d rejoué en #%d (priorité %s, échéance %s)",
+					id, m.ID, m.Priority, m.Deadline.Local().Format("2006-01-02 15:04"))))
+				if m.Priority == urgent {
+					printHuman(a.stderr, humanStyles(a.stderr).warning.Render(urgentReminder))
+				}
+				return nil
+			})
+		},
+	}
+	cmd.Flags().StringVar(&prio, "priority", "", "nouvelle priorité : low, high ou urgent (défaut : celle d'origine)")
+	cmd.Flags().StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h")
+	return cmd
+}
+
+// renderer formats the human lines of the queue commands.
+type renderer struct {
+	st    styles
+	today string
+}
+
+func newRenderer(w io.Writer, now time.Time) renderer {
+	return renderer{humanStyles(w), now.Local().Format("2006-01-02")}
+}
+
+// when shows only the time for today.
+func (r renderer) when(t instant) string {
+	l := t.Local()
+	if l.Format("2006-01-02") == r.today {
+		return l.Format("15:04")
+	}
+	return l.Format("2006-01-02 15:04")
+}
+
+func preview(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", " ")
+	if utf8.RuneCountInString(text) > 20 {
+		text = string([]rune(text)[:20]) + "…"
+	}
+	return "« " + text + " »"
+}
+
+func pad(s string, n int) string {
+	return s + strings.Repeat(" ", max(0, n-utf8.RuneCountInString(s)))
+}
+
+func (r renderer) state(m queuedSMS) string {
+	label := pad(stateLabels[m.State], len("résultat inconnu"))
+	switch m.State {
+	case stateSent:
+		return r.st.success.Render(label)
+	case stateRejected, stateUnknown:
+		return r.st.warning.Render(label)
+	case stateExpired, stateCancelled:
+		return r.st.disconnected.Render(label)
+	}
+	return label
+}
+
+func (r renderer) pendingLine(m queuedSMS) string {
+	parts := []string{fmt.Sprintf("#%d", m.ID), pad(m.Priority.String(), 6), m.Number, preview(m.Text)}
+	if m.State == stateSending {
+		parts = append(parts, r.state(m))
+	} else {
+		parts = append(parts, "échéance "+r.when(m.Deadline))
+	}
+	if m.Attempts > 0 {
+		parts = append(parts, fmt.Sprintf("tentatives %d", m.Attempts))
+	}
+	if m.LastError != nil {
+		parts = append(parts, "("+*m.LastError+")")
+	}
+	return strings.Join(parts, "  ")
+}
+
+func (r renderer) finishedAt(m queuedSMS) string {
+	if m.FinishedAt == nil {
+		return ""
+	}
+	return m.FinishedAt.Local().Format("2006-01-02 15:04")
+}
+
+func (r renderer) historyLine(m queuedSMS) string {
+	return strings.Join([]string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), m.Number, preview(m.Text)}, "  ")
+}
+
+func (r renderer) dlqLine(m queuedSMS) string {
+	parts := []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), pad(m.Priority.String(), 6),
+		m.Number, preview(m.Text), fmt.Sprintf("tentatives %d", m.Attempts)}
+	if m.LastError != nil {
+		parts = append(parts, *m.LastError)
+	}
+	if m.ReplayedAs != nil {
+		parts = append(parts, fmt.Sprintf("→ rejoué #%d", *m.ReplayedAs))
+	}
+	return strings.Join(parts, "  ")
+}

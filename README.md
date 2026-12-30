@@ -98,14 +98,97 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
 - `--version`, `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
+## File d'attente
+
+Un SMS mis en file est enregistré tout de suite, sans Bluetooth, puis envoyé
+plus tard par `bsms queue poll` (une passe) ou `bsms queue poll --watch` (en
+continu) : rien n'est perdu si le téléphone est hors de portée.
+
+```bash
+bsms send --queue +687XXXXXX "Sauvegarde OK"                   # priorité low, valable 24h
+bsms send --queue --priority urgent --ttl 2h +687XXXXXX "Alerte porte"
+bsms queue list                    # en attente, dans l'ordre d'envoi
+bsms queue poll                    # envoie ce qui peut l'être, puis s'arrête
+bsms queue poll --watch            # en continu, jusqu'à Ctrl-C / SIGTERM
+bsms queue history --state sent --limit 5
+bsms queue cancel 12               # « 12 » ou « #12 »
+bsms queue priority 12 urgent
+```
+
+- **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
+  est relu avant chaque SMS, donc un `urgent` mis en file pendant une passe part
+  juste après le SMS en cours. À priorité égale, le plus ancien part d'abord.
+- **Rien ne part tout seul** : mettre en file n'envoie rien. Un rappel s'affiche
+  pour un SMS `urgent` ; pensez à lancer `bsms queue poll`, ou mieux le service
+  ci-dessous.
+- **TTL** (`--ttl`) : `30m`, `2h`, `3d` ou une date RFC 3339
+  (`2026-12-31T18:00:00+11:00`) ; 24h par défaut. Un SMS échu passe « expiré »
+  et n'est jamais envoyé.
+- **Un seul transfert Bluetooth à la fois** sur la machine, quelle que soit la
+  base : un `bsms send` immédiat lancé pendant une passe attend son tour, dans
+  la limite de son `--timeout`. Avec `queue poll`, `--timeout` borne chaque
+  étape (connexion, envoi d'un SMS), pas la passe.
+- Téléphone injoignable : seul le SMS en tête compte une tentative, la passe
+  s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
+  30 s, et immédiatement si un SMS arrive.
+- **Journal** de `--watch` : une ligne par événement (envoyé, rejeté, résultat
+  inconnu, expiré, connexion impossible…), **sans numéro ni texte** ; sur
+  stderr, ou en JSON Lines sur stdout avec `--json`.
+
+### DLQ et rejeu
+
+Les SMS rejetés, au résultat inconnu ou expirés forment la DLQ ; ils ne sont
+**jamais relancés automatiquement** (risque de doublon).
+
+```bash
+bsms queue dlq                     # une ligne par SMS + total par état
+bsms queue dlq --state unknown
+bsms queue replay 11 --ttl 1h      # nouveau SMS #N lié au #11, nouvelle échéance
+```
+
+Vérifiez sur le téléphone qu'un SMS « résultat inconnu » n'est pas parti avant
+de le rejouer.
+
+### Base de données
+
+- SQLite dans `~/.config/bsms/bsms.db` (dossier `0700`, fichiers `0600`) ;
+  autre chemin : `BSMS_DB=/chemin/bsms.db`. Elle contient les numéros et les
+  textes : ne la partagez pas.
+- Les SMS terminés sont purgés après 30 jours : `BSMS_RETENTION=7d` (ou `72h`).
+- Pas de fichier de configuration : options et variables d'environnement
+  (`BSMS_DEVICE`, `BSMS_DB`, `BSMS_RETENTION`).
+
+### Service systemd (utilisateur)
+
+`~/.config/systemd/user/bsms-queue.service` :
+
+```ini
+[Unit]
+Description=bsms : envoi continu de la file de SMS
+
+[Service]
+ExecStart=%h/go/bin/bsms queue poll --watch
+Environment=BSMS_DEVICE=AA:BB:CC:DD:EE:FF
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user enable --now bsms-queue
+journalctl --user -u bsms-queue -f
+```
+
 ## Codes de sortie
 
 | Code | Sens |
 |---|---|
 | 0 | Succès (`send` : message accepté par le téléphone, pas forcément livré) |
-| 1 | Échec (aucun téléphone, refus, BlueZ…) |
+| 1 | Échec (aucun téléphone, refus, BlueZ, base inaccessible, SMS rejeté…) |
 | 2 | Erreur d'usage (option, numéro ou texte invalide, texte trop long) |
 | 3 | Résultat inconnu : vérifier sur le téléphone avant de relancer, pour éviter un doublon |
+| 4 | `queue poll` : SMS encore en attente (téléphone injoignable) |
 
 ## Développement
 

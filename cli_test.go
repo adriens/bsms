@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"charm.land/fang/v2"
 )
@@ -18,47 +21,124 @@ type fakePhone struct {
 	openErr    error
 	folders    []string
 	sendErr    error
+	// onSend, if set, decides the outcome of each Send instead of sendErr.
+	onSend func(ctx context.Context, number, text string) error
 
-	opened  int
-	sent    []string // number + "|" + text
-	verbose io.Writer
+	mu        sync.Mutex
+	opened    int
+	active    int // sessions open right now
+	maxActive int
+	sent      []string // number + "|" + text
+	verbose   io.Writer
 }
 
 func (f *fakePhone) Devices(context.Context) ([]device, error) { return f.devices, f.devicesErr }
 
 func (f *fakePhone) Open(context.Context, string) (session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.opened++
 	if f.openErr != nil {
 		return nil, f.openErr
 	}
-	return fakeSession{f}, nil
+	f.active++
+	f.maxActive = max(f.maxActive, f.active)
+	return &fakeSession{f: f}, nil
 }
 
 type fakeSession struct{ f *fakePhone }
 
-func (s fakeSession) Folders(context.Context) ([]string, error) { return s.f.folders, nil }
-func (s fakeSession) Close()                                    {}
-func (s fakeSession) Send(_ context.Context, number, text string) error {
+func (s *fakeSession) Folders(context.Context) ([]string, error) { return s.f.folders, nil }
+func (s *fakeSession) Close() {
+	s.f.mu.Lock()
+	s.f.active--
+	s.f.mu.Unlock()
+}
+func (s *fakeSession) Send(ctx context.Context, number, text string) error {
+	s.f.mu.Lock()
 	s.f.sent = append(s.f.sent, number+"|"+text)
-	return s.f.sendErr
+	onSend, err := s.f.onSend, s.f.sendErr
+	s.f.mu.Unlock()
+	if onSend != nil {
+		return onSend(ctx, number, text)
+	}
+	return err
 }
 
 var onePhone = []device{{Address: "AA:BB:CC:DD:EE:FF", Name: "Pixel", Connected: true}}
 
-// runCLI runs bsms like main does, with a fake phone. A nil stdin is an
-// empty pipe.
-func runCLI(t *testing.T, f *fakePhone, stdin io.Reader, args ...string) (stdout, stderr string, code int) {
+// fakeClock is the clock of the test databases.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// testEnv is a throwaway database and transfer lock directory.
+type testEnv struct {
+	t       *testing.T
+	db      string
+	lockDir string
+	clock   *fakeClock
+}
+
+func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("BSMS_DEVICE", "")
+	dir := t.TempDir()
+	return &testEnv{t, filepath.Join(dir, "bsms.db"), filepath.Join(dir, "lock"),
+		&fakeClock{t: time.Date(2026, 12, 30, 22, 30, 0, 0, time.UTC)}}
+}
+
+func (e *testEnv) openStore() (*store, error) { return openStore(e.db, e.clock.now, 30*24*time.Hour) }
+
+// open returns a store closed at the end of the test.
+func (e *testEnv) open() *store {
+	e.t.Helper()
+	st, err := e.openStore()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// run runs bsms like main does, with a fake phone. A nil stdin is an empty
+// pipe.
+func (e *testEnv) run(f *fakePhone, stdin io.Reader, args ...string) (stdout, stderr string, code int) {
+	e.t.Helper()
 	if stdin == nil {
 		stdin = strings.NewReader("")
 	}
 	var out, errOut bytes.Buffer
 	opts := &options{json: wantsJSON(args)}
-	root := newRootCmd(func(w io.Writer) phone { f.verbose = w; return f }, opts, stdin, &out, &errOut)
+	root := newRootCmd(func(w io.Writer) phone {
+		f.mu.Lock()
+		f.verbose = w
+		f.mu.Unlock()
+		return f
+	}, e.openStore, e.lockDir,
+		opts, stdin, &out, &errOut)
 	root.SetArgs(args)
 	err := fang.Execute(context.Background(), root, fang.WithErrorHandler(errorHandler(opts, &out, &errOut)))
 	return out.String(), errOut.String(), exitCode(err)
+}
+
+// runCLI runs bsms with a fresh database.
+func runCLI(t *testing.T, f *fakePhone, stdin io.Reader, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	return newTestEnv(t).run(f, stdin, args...)
 }
 
 func decode(t *testing.T, s string) map[string]any {
@@ -255,5 +335,208 @@ func TestDevices(t *testing.T) {
 	out, _, code = runCLI(t, &fakePhone{}, nil, "devices", "--json")
 	if m := decode(t, out); code != 1 || m["error"] != "aucun téléphone appairé compatible" {
 		t.Errorf("aucun : code %d, %v", code, m)
+	}
+}
+
+func TestSendQueue(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devicesErr: errors.New("pas de Bluetooth")}
+	start := time.Now()
+	out, errOut, code := e.run(f, nil, "send", "--queue", "+687 000 001", "Bonjour")
+	if elapsed := time.Since(start); code != 0 || f.opened != 0 || elapsed > time.Second {
+		t.Fatalf("code %d, ouvert %d, %v, stderr %q", code, f.opened, elapsed, errOut)
+	}
+	if !strings.HasPrefix(out, "en file #1 (file default, priorité low) pour +687000001, échéance ") || errOut != "" {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+	out, errOut, code = e.run(f, nil, "send", "--queue", "--json", "--priority", "urgent", "--ttl", "2h", "+687000002", "Alerte")
+	m := decode(t, out)
+	sms, _ := m["sms"].(map[string]any)
+	if code != 0 || errOut != "" || m["queued"] != true || sms["id"] != 2.0 || sms["priority"] != "urgent" ||
+		sms["state"] != "pending" || sms["last_error"] != nil {
+		t.Errorf("code %d, JSON %v, stderr %q", code, m, errOut)
+	}
+	if _, errOut, _ = e.run(f, nil, "send", "--queue", "--priority", "urgent", "+687000003", "x"); !strings.Contains(errOut, "rappel : ce SMS urgent") {
+		t.Errorf("rappel urgent absent : %q", errOut)
+	}
+	for _, args := range [][]string{
+		{"send", "--queue", "12+34", "x"},
+		{"send", "--queue", "+687000001", strings.Repeat("a", 460)},
+		{"send", "--queue", "--dry-run", "+687000001", "x"},
+		{"send", "--ttl", "1h", "+687000001", "x"},
+		{"send", "--priority", "high", "+687000001", "x"},
+		{"send", "--queue", "--priority", "max", "+687000001", "x"},
+		{"send", "--queue", "--ttl", "-1h", "+687000001", "x"},
+	} {
+		if _, _, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%q : code %d", args, code)
+		}
+	}
+	if list, _ := e.open().listPending(); len(list) != 3 {
+		t.Errorf("%d SMS en file", len(list))
+	}
+	t.Setenv("BSMS_RETENTION", "jamais")
+	if _, err := defaultStore(); exitCode(err) != 2 {
+		t.Errorf("BSMS_RETENTION invalide : %v", err)
+	}
+}
+
+func TestQueuePoll(t *testing.T) {
+	e := newTestEnv(t)
+	down := &fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")}
+	up := &fakePhone{devices: onePhone}
+	if out, _, code := e.run(up, nil, "queue", "poll"); code != 0 || out != "file default : 0 envoyé, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente\n" {
+		t.Errorf("file vide : code %d, %q", code, out)
+	}
+	e.run(up, nil, "send", "--queue", "+687000001", "a")
+	e.run(up, nil, "send", "--queue", "+687000002", "b")
+	out, errOut, code := e.run(down, nil, "queue", "poll", "--json")
+	m := decode(t, out)
+	if code != 4 || errOut != "" || m["pending"] != 2.0 || m["code"] != 4.0 || m["device"] != nil {
+		t.Errorf("injoignable : code %d, %v", code, m)
+	}
+	out, _, code = e.run(up, nil, "queue", "poll")
+	if code != 0 || out != "file default : 2 envoyés, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente\n" || len(up.sent) != 2 {
+		t.Errorf("joignable : code %d, %q", code, out)
+	}
+	for err, want := range map[error]int{errRefused: 1, errUnknown: 3} {
+		e.run(up, nil, "send", "--queue", "+687000003", "c")
+		out, _, code := e.run(&fakePhone{devices: onePhone, sendErr: err}, nil, "queue", "poll", "--json")
+		if m := decode(t, out); code != want || m["code"] != float64(want) || m["device"] != onePhone[0].Address {
+			t.Errorf("%v : code %d, %v", err, code, m)
+		}
+	}
+	// --verbose shows the id, never the number nor the text.
+	e.run(up, nil, "send", "--queue", "+687000004", "confidentiel")
+	_, errOut, _ = e.run(up, nil, "queue", "poll", "--verbose")
+	if !strings.Contains(errOut, "#5 : envoyé") || strings.Contains(errOut, "687000004") || strings.Contains(errOut, "confidentiel") {
+		t.Errorf("--verbose %q", errOut)
+	}
+}
+
+// One Bluetooth transfer at a time, whatever the database (FR-010).
+func TestTransferLockCLI(t *testing.T) {
+	e := newTestEnv(t)
+	release, err := acquireTransferLock(context.Background(), e.lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePhone{devices: onePhone}
+	if _, errOut, code := e.run(f, nil, "send", "--timeout", "300ms", "+687000001", "x"); code != 1 || f.opened != 0 ||
+		!strings.Contains(errOut, "un autre transfert Bluetooth est en cours") {
+		t.Errorf("send : code %d, stderr %q", code, errOut)
+	}
+	release()
+
+	other := newTestEnv(t)
+	other.lockDir = e.lockDir
+	for _, env := range []*testEnv{e, other} {
+		for range 20 {
+			env.run(f, nil, "send", "--queue", "+687000001", "x")
+		}
+	}
+	var wg sync.WaitGroup
+	for _, env := range []*testEnv{e, other, e, other} {
+		wg.Go(func() { env.run(f, nil, "queue", "poll") })
+	}
+	wg.Go(func() { e.run(f, nil, "send", "+687000002", "y") })
+	wg.Wait()
+	if f.maxActive != 1 || len(f.sent) != 41 {
+		t.Errorf("%d sessions simultanées, %d envois", f.maxActive, len(f.sent))
+	}
+}
+
+func TestQueueManage(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	if out, _, code := e.run(f, nil, "queue", "list"); code != 0 || out != "file default : vide\n" {
+		t.Errorf("list vide : %d %q", code, out)
+	}
+	e.run(f, nil, "send", "--queue", "+687000001", "premier SMS assez long pour être tronqué")
+	e.run(f, nil, "send", "--queue", "+687000002", "second")
+	e.run(f, nil, "send", "--queue", "+687000003", "troisième")
+
+	if out, _, code := e.run(f, nil, "queue", "priority", "#3", "urgent"); code != 0 || out != "#3 : priorité low → urgent\n" {
+		t.Errorf("priority : %d %q", code, out)
+	}
+	out, _, _ := e.run(f, nil, "queue", "list")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "#3  urgent") ||
+		!strings.Contains(lines[1], "« premier SMS assez lo… »  échéance ") {
+		t.Errorf("list %q", out)
+	}
+	if out, _, code := e.run(f, nil, "queue", "cancel", "2"); code != 0 || out != "#2 annulé\n" {
+		t.Errorf("cancel : %d %q", code, out)
+	}
+	for args, want := range map[string]int{
+		"queue cancel 2":          1,
+		"queue cancel 99":         1,
+		"queue cancel x":          2,
+		"queue priority 2 high":   1,
+		"queue priority 1 max":    2,
+		"queue replay 1":          1,
+		"queue history --state x": 2,
+		"queue dlq --state sent":  2,
+		"queue history --limit 0": 2,
+		"queue":                   2,
+		"queue bogus":             2,
+	} {
+		if _, _, code := e.run(f, nil, strings.Fields(args)...); code != want {
+			t.Errorf("%s : code %d, attendu %d", args, code, want)
+		}
+	}
+
+	f.sendErr = errUnknown
+	e.run(f, nil, "queue", "poll") // stops at #3: session presumed lost
+	e.run(f, nil, "queue", "poll")
+	out, _, _ = e.run(f, nil, "queue", "dlq")
+	if !strings.Contains(out, "#3  résultat inconnu  ") || !strings.Contains(out, "tentatives 1  interrompu pendant le transfert") ||
+		!strings.HasSuffix(out, "DLQ file default : 2 SMS (résultat inconnu 2, expiré 0, rejeté 0)\n") {
+		t.Errorf("dlq %q", out)
+	}
+	out, errOut, code := e.run(f, nil, "queue", "replay", "3", "--ttl", "1h")
+	if code != 0 || !strings.HasPrefix(out, "#3 rejoué en #4 (priorité urgent, échéance ") || !strings.Contains(errOut, "rappel") {
+		t.Errorf("replay : %d %q %q", code, out, errOut)
+	}
+	out, _, _ = e.run(f, nil, "queue", "dlq", "--json", "--state", "unknown", "--limit", "1")
+	m := decode(t, out)
+	list, _ := m["sms"].([]any)
+	totals, _ := m["totals"].(map[string]any)
+	if len(list) != 1 || totals["unknown"] != 2.0 || totals["rejected"] != 0.0 || list[0].(map[string]any)["replayed_as"] != 4.0 {
+		t.Errorf("dlq JSON %v", m)
+	}
+	out, _, _ = e.run(f, nil, "queue", "replay", "3", "--priority", "low", "--json")
+	if m := decode(t, out); m["replayed"] != 3.0 || m["sms"].(map[string]any)["replay_of"] != 3.0 {
+		t.Errorf("replay JSON %v", m)
+	}
+	out, _, _ = e.run(f, nil, "queue", "history", "--state", "cancelled")
+	if !strings.HasPrefix(out, "#2  annulé") {
+		t.Errorf("history %q", out)
+	}
+	for _, cmd := range []string{"list", "history", "dlq"} {
+		out, _, code := e.run(f, nil, "queue", cmd, "--json")
+		if m := decode(t, out); code != 0 || m["queue"] != "default" || m["sms"] == nil {
+			t.Errorf("%s --json : %v", cmd, m)
+		}
+	}
+	out, _, code = e.run(f, nil, "queue", "cancel", "1", "--json")
+	if m := decode(t, out); code != 1 || !strings.Contains(m["error"].(string), "#1 n'est pas en attente (état : résultat inconnu)") {
+		t.Errorf("cancel JSON %v", m)
+	}
+}
+
+func TestHelpExamples(t *testing.T) {
+	for _, args := range [][]string{
+		{"send"}, {"check"}, {"devices"}, {"queue"}, {"queue", "list"}, {"queue", "history"},
+		{"queue", "dlq"}, {"queue", "poll"}, {"queue", "cancel"}, {"queue", "priority"}, {"queue", "replay"},
+	} {
+		out, _, code := runCLI(t, &fakePhone{}, nil, append(args, "--help")...)
+		if code != 0 || !strings.Contains(strings.ToLower(out), "example") || !strings.Contains(out, "bsms ") {
+			t.Errorf("%q : code %d, %q", args, code, out)
+		}
+	}
+	out, _, _ := runCLI(t, &fakePhone{}, nil, "--help")
+	if !strings.Contains(out, "4 SMS encore en attente") || !strings.Contains(out, "BSMS_DB") {
+		t.Errorf("aide racine %q", out)
 	}
 }

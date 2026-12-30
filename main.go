@@ -5,6 +5,9 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
+	"syscall"
+	"time"
 
 	"charm.land/fang/v2"
 )
@@ -15,13 +18,30 @@ var version string
 func main() {
 	opts := &options{json: wantsJSON(os.Args[1:])}
 	root := newRootCmd(func(w io.Writer) phone { return dbusPhone{verbose: w} },
-		opts, os.Stdin, os.Stdout, os.Stderr)
+		defaultStore, transferLockDir(), opts, os.Stdin, os.Stdout, os.Stderr)
 	fangOpts := []fang.Option{
 		fang.WithErrorHandler(errorHandler(opts, os.Stdout, os.Stderr)),
-		fang.WithNotifySignal(os.Interrupt),
+		fang.WithNotifySignal(os.Interrupt, syscall.SIGTERM),
 	}
 	if version != "" {
 		fangOpts = append(fangOpts, fang.WithVersion(version))
 	}
 	os.Exit(exitCode(fang.Execute(context.Background(), root, fangOpts...)))
+}
+
+// defaultStore opens $BSMS_DB, by default ~/.config/bsms/bsms.db.
+func defaultStore() (*store, error) {
+	retention, err := parseRetention(os.Getenv("BSMS_RETENTION"))
+	if err != nil {
+		return nil, err
+	}
+	path := os.Getenv("BSMS_DB")
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(dir, "bsms", "bsms.db")
+	}
+	return openStore(path, time.Now, retention)
 }

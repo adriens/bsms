@@ -1,0 +1,366 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// parseDays parses a Go duration or a number of days such as "30d".
+func parseDays(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, err
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
+
+// parseRetention parses BSMS_RETENTION (default 30 days).
+func parseRetention(s string) (time.Duration, error) {
+	if s == "" {
+		return 30 * 24 * time.Hour, nil
+	}
+	d, err := parseDays(s)
+	if err != nil || d <= 0 {
+		return 0, usagef("BSMS_RETENTION invalide : %q (exemples : 30d, 72h)", s)
+	}
+	return d, nil
+}
+
+// parseTTL returns the deadline of an SMS: now + 24 h by default, now + a
+// duration ("30m", "3d") or an RFC 3339 date. It must be in the future.
+func parseTTL(s string, now time.Time) (time.Time, error) {
+	if s == "" {
+		return now.Add(24 * time.Hour), nil
+	}
+	deadline, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		d, derr := parseDays(s)
+		if derr != nil {
+			return time.Time{}, usagef("--ttl invalide : %q (exemples : 30m, 2h, 3d, 2026-12-31T18:00:00+11:00)", s)
+		}
+		deadline = now.Add(d)
+	}
+	if !deadline.After(now) {
+		return time.Time{}, usagef("--ttl doit désigner un instant futur : %q", s)
+	}
+	return deadline.UTC(), nil
+}
+
+func parsePriority(s string) (priority, error) {
+	for i, name := range priorityNames {
+		if s == name {
+			return priority(i), nil
+		}
+	}
+	return 0, usagef("priorité invalide : %q (low, high ou urgent)", s)
+}
+
+// parseID accepts "12" and "#12".
+func parseID(s string) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(s, "#"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, usagef("identifiant invalide : %q", s)
+	}
+	return id, nil
+}
+
+// event is one line of the continuous processing log. It never holds a
+// phone number or a text.
+type event struct {
+	Time     instant `json:"time"`
+	Event    string  `json:"event"`
+	ID       int64   `json:"id,omitempty"`
+	Queue    string  `json:"queue"`
+	Priority string  `json:"priority,omitempty"`
+	State    string  `json:"state,omitempty"`
+	Cause    string  `json:"cause,omitempty"`
+	RetryIn  string  `json:"retry_in,omitempty"`
+}
+
+func (st *store) event(name string, m *queuedSMS) event {
+	e := event{Time: instant{st.now()}, Event: name, Queue: st.queue}
+	if m != nil {
+		e.ID, e.Priority, e.State = m.ID, m.Priority.String(), m.State
+		if m.LastError != nil && name != "sent" {
+			e.Cause = *m.LastError
+		}
+	}
+	return e
+}
+
+// passSummary is the outcome of one processing pass.
+type passSummary struct {
+	Queue    string  `json:"queue"`
+	Device   *string `json:"device"`
+	Sent     int     `json:"sent"`
+	Rejected int     `json:"rejected"`
+	Unknown  int     `json:"unknown"`
+	Expired  int     `json:"expired"`
+	Pending  int     `json:"pending"`
+
+	pickErr    error      // no phone could be chosen
+	connectErr error      // the phone could not be reached
+	failed     *queuedSMS // SMS charged with the connection failure
+}
+
+// err maps the summary to the exit code of queue poll (research R8).
+func (s passSummary) err() error {
+	switch {
+	case s.pickErr != nil:
+		return s.pickErr
+	case s.Unknown > 0:
+		return fmt.Errorf("%d SMS : %w (bsms queue dlq)", s.Unknown, errUnknown)
+	case s.Rejected > 0:
+		return fmt.Errorf("%d SMS rejeté(s) par le téléphone (bsms queue dlq)", s.Rejected)
+	case s.Pending > 0 && s.connectErr != nil:
+		return fmt.Errorf("%d %w : %s", s.Pending, errPending, causeOf(s.connectErr))
+	case s.Pending > 0:
+		return fmt.Errorf("%d %w", s.Pending, errPending)
+	}
+	return nil
+}
+
+// pollError carries the summary of a pass that did not fully succeed.
+type pollError struct {
+	err error
+	sum passSummary
+}
+
+func (e pollError) Error() string { return e.err.Error() }
+func (e pollError) Unwrap() error { return e.err }
+
+// causeOf describes an error for last_error and the logs. bsms and BlueZ
+// errors never contain the number or the text of the SMS.
+func causeOf(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "téléphone injoignable (délai dépassé)"
+	case errors.Is(err, errUnknown):
+		return "interrompu pendant le transfert"
+	case errors.Is(err, errRefused):
+		return "refusé par le téléphone"
+	}
+	return err.Error()
+}
+
+// pass sends the queued SMS through a single MAP session.
+type pass struct {
+	st      *store
+	phone   phone
+	pick    func(context.Context) (string, error)
+	lockDir string
+	step    time.Duration // timeout of each step: session, one SMS
+	verbose io.Writer
+	log     func(event)
+	opened  func() // called once the session is open
+}
+
+func (ps pass) emit(e event) {
+	if ps.log != nil {
+		ps.log(e)
+	}
+}
+
+// run performs one pass. Its error is a database, lock or context error;
+// the sending outcomes are in the summary.
+func (ps pass) run(ctx context.Context) (passSummary, error) {
+	st := ps.st
+	sum := passSummary{Queue: st.queue}
+	expire := func() error {
+		expired, err := st.expireDue()
+		for i := range expired {
+			stepf(ps.verbose, "#%d : expiré", expired[i].ID)
+			ps.emit(st.event("expired", &expired[i]))
+		}
+		sum.Expired += len(expired)
+		return err
+	}
+	countPending := func() error {
+		var err error
+		sum.Pending, _, err = st.countActive()
+		return err
+	}
+	if err := expire(); err != nil {
+		return sum, err
+	}
+	pending, sending, err := st.countActive()
+	if err != nil || pending+sending == 0 {
+		return sum, err
+	}
+
+	release, err := acquireTransferLock(ctx, ps.lockDir)
+	if err != nil {
+		return sum, err
+	}
+	defer release()
+	orphans, err := st.recoverOrphans()
+	for i := range orphans {
+		stepf(ps.verbose, "#%d : interrompu pendant le transfert, résultat inconnu", orphans[i].ID)
+		ps.emit(st.event("unknown", &orphans[i]))
+	}
+	sum.Unknown += len(orphans)
+	if err != nil {
+		return sum, err
+	}
+	head, ok, err := st.head()
+	if err != nil || !ok {
+		return sum, errors.Join(err, countPending())
+	}
+
+	stepCtx, cancel := context.WithTimeout(ctx, ps.step)
+	addr, err := ps.pick(stepCtx)
+	var s session
+	if err == nil {
+		s, err = ps.phone.Open(stepCtx, addr)
+	}
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return sum, ctx.Err()
+		}
+		if addr == "" {
+			sum.pickErr = err
+		}
+		sum.connectErr = err
+		stepf(ps.verbose, "#%d : connexion impossible : %s", head.ID, causeOf(err))
+		if err := st.recordConnectFailure(head.ID, causeOf(err)); err != nil {
+			return sum, err
+		}
+		if head, err = st.get(head.ID); err != nil {
+			return sum, err
+		}
+		sum.failed = &head
+		return sum, countPending()
+	}
+	defer s.Close()
+	sum.Device = &addr
+	stepf(ps.verbose, "session MAP ouverte")
+	if ps.opened != nil {
+		ps.opened()
+	}
+
+	for ctx.Err() == nil {
+		if err := expire(); err != nil {
+			return sum, err
+		}
+		m, ok, err := st.claimNext(addr)
+		if err != nil {
+			return sum, err
+		}
+		if !ok {
+			break
+		}
+		stepf(ps.verbose, "#%d : envoi (%s, %d SMS)", m.ID, m.Encoding, m.Segments)
+		sendCtx, cancel := context.WithTimeout(ctx, ps.step)
+		err = s.Send(sendCtx, m.Number, m.Text)
+		cancel()
+		sendErr := err
+		state, name, cause := stateSent, "sent", ""
+		switch {
+		case err == nil:
+			sum.Sent++
+		case errors.Is(err, errRefused):
+			state, name, cause = stateRejected, "rejected", causeOf(err)
+			sum.Rejected++
+		default:
+			state, name, cause = stateUnknown, "unknown", causeOf(err)
+			sum.Unknown++
+		}
+		if m, err = st.finish(m.ID, state, cause); err != nil {
+			return sum, err
+		}
+		stepf(ps.verbose, "#%d : %s", m.ID, stateLabels[state])
+		ps.emit(st.event(name, &m))
+		if state == stateUnknown {
+			// The session is probably lost: the next SMS keep their rank
+			// and attempts instead of all ending up unknown.
+			sum.connectErr = sendErr
+			break
+		}
+	}
+	return sum, countPending()
+}
+
+const (
+	watchPoll   = 2 * time.Second
+	backoffMin  = time.Second
+	backoffMax  = 30 * time.Second
+	minDuration = time.Duration(0)
+)
+
+// watch runs passes until ctx is done: it polls the database every 2 s and,
+// while the phone is unreachable, retries after 1 s, 2 s, 4 s… up to 30 s.
+// A new SMS in the queue resets the delay. It returns nil once stopped.
+func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Duration) error) error {
+	st := ps.st
+	ps.emit(st.event("started", nil))
+	stopped := func() error {
+		ps.emit(st.event("stopped", nil))
+		return nil
+	}
+	backoff, down := minDuration, false
+	ps.opened = func() {
+		if down {
+			ps.emit(st.event("phone_back", nil))
+		}
+		down = false
+	}
+	last, err := st.maxID()
+	if err != nil {
+		return err
+	}
+	for {
+		sum, err := ps.run(ctx)
+		if ctx.Err() != nil {
+			return stopped()
+		}
+		if err != nil {
+			return err
+		}
+		wait := watchPoll
+		if sum.connectErr != nil {
+			down = true
+			backoff = min(max(2*backoff, backoffMin), backoffMax)
+			wait = backoff
+			e := st.event("connect_failed", sum.failed)
+			e.Cause, e.RetryIn = causeOf(sum.connectErr), wait.String()
+			ps.emit(e)
+		} else if sum.Device != nil {
+			backoff = minDuration
+		}
+		for waited := minDuration; waited < wait; {
+			d := min(watchPoll, wait-waited)
+			if sleep(ctx, d) != nil {
+				return stopped()
+			}
+			waited += d
+			id, err := st.maxID()
+			if err != nil {
+				return err
+			}
+			if id != last {
+				last, backoff = id, minDuration
+				break
+			}
+		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}

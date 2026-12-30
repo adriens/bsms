@@ -248,8 +248,8 @@ mêmes validations qu'en ligne de commande.
 - **FR-003**: Un alias MUST commencer par une lettre et ne contenir que des lettres, chiffres,
   `-`, `_` et `.` (1 à 32 caractères) ; tout autre alias est refusé avec la règle (code 2).
 - **FR-004**: Partout où bsms accepte un numéro de destinataire (`send`, `send --queue`), il MUST
-  accepter un alias. Un destinataire commençant par `+` ou un chiffre est un numéro ; sinon
-  c'est un alias.
+  accepter un alias. Un destinataire commençant par `+`, un chiffre ou `(` est un numéro ;
+  sinon c'est un alias.
 - **FR-005**: Un alias inconnu MUST empêcher tout envoi et toute mise en file ; le message cite
   jusqu'à 3 alias proches et la commande d'ajout ; le code est 2.
 - **FR-006**: Avant un envoi ou une mise en file par alias, bsms MUST afficher le numéro retenu
@@ -302,7 +302,9 @@ mêmes validations qu'en ligne de commande.
   converti au format international avec cet indicatif, en retirant un éventuel `0` initial de
   préfixe national (ex. `+33` et `0612345678` → `+33612345678`). Sans indicatif configuré, le
   numéro local est gardé tel quel et un avertissement indique comment configurer l'indicatif.
-  Les doublons (groupes, import) MUST être détectés sur le numéro ainsi normalisé. Un numéro
+  Les doublons (groupes, import) MUST être détectés sur le numéro ainsi normalisé : un groupe
+  n'envoie qu'un SMS par numéro ; une fiche importée dont le numéro appartient déjà à un contact
+  est ignorée (« numéro déjà présent : alias »), sauf `--replace` si l'alias est le même. Un numéro
   littéral passé à `send` reste traité comme aujourd'hui, sans conversion.
 
 ### Key Entities

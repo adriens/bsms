@@ -41,7 +41,7 @@ aucune nouvelle dépendance.
 | Principe | Vérification | État |
 |----------|--------------|------|
 | I. Local et Bluetooth uniquement | carnet dans la base locale ; import d'un fichier local, pas de PBAP ni de réseau | ✅ |
-| II. Données protégées | contacts dans `bsms.db` (`0700`/`0600` de la 002) ; journaux `--watch` et étapes `--verbose` sans alias, nom ni numéro (R10) ; alias, nom et numéro seulement dans les résultats demandés ; tests et exemples fictifs (`+687000xxx`) | ✅ |
+| II. Données protégées | contacts dans `bsms.db` (`0700`/`0600` de la 002) ; journaux `--watch` et étapes `--verbose` sans alias, nom ni numéro (R10, y compris l'étape existante de `send`) ; alias, nom et numéro seulement dans les résultats demandés et les messages d'erreur interactifs (suggestions), permis par la v1.0.1 ; tests et exemples fictifs (`+687000xxx`) | ✅ |
 | III. Envoi sûr (NN) | alias inconnu → refus code 2 sans envoi, suggestions seulement dans l'erreur, jamais de correspondance floue ; numéro et nom affichés avant/au résultat ; groupe : confirmation ou `--force`, arrêt au premier résultat inconnu, aucune relance | ✅ |
 | IV. Tests sans effet réel (NN) | téléphone simulé, bases temporaires, `BSMS_DB` dans le quickstart | ✅ |
 | V. CLI simple et stable | `send <numéro>` inchangé ; nouvelles commandes `contact`, `group`, `config` et option `--force` ; codes inchangés ; stdout/stderr respectés ; aucune dépendance | ✅ |

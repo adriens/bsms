@@ -69,6 +69,9 @@ le package `main` plat. **Aucune nouvelle dépendance.**
   fiche), puis appliqué dans **une** transaction. Conflit d'alias avec un contact existant ou
   avec une fiche précédente du même fichier → ignorée, sauf `--replace` (met à jour le numéro
   et le nom du contact existant ; un conflit avec un **groupe** est toujours ignoré).
+  sans conflit d'alias, dont le numéro normalisé appartient déjà à un **autre** contact → ignorée
+  (« numéro déjà présent : paul ») ; l'ajout manuel du même numéro sous un autre alias reste
+  permis. Nom d'affichage de plus de 100 caractères → tronqué à 100, mentionné dans le résumé.
   `--dry-run` affiche le plan sans écrire.
 - **Rationale** : tout ou rien en cas d'erreur de base ; l'essai à blanc et l'import réel
   partagent le même calcul, donc affichent la même chose.
@@ -133,8 +136,9 @@ le package `main` plat. **Aucune nouvelle dépendance.**
 ## R10 — Journaux et affichage
 
 - **Decision** : les événements de `queue poll --watch` restent inchangés (identifiants
-  seulement : FR-010, SC-006) ; les étapes `--verbose` des nouvelles commandes ne citent ni
-  alias, ni nom, ni numéro. Les **résultats** demandés (sortie de `send`, `contact list`,
+  seulement : FR-010, SC-006) ; les étapes `--verbose` (stderr) ne citent ni alias, ni nom, ni
+  numéro : l'étape existante « envoi à +687… » de `send` devient « envoi (gsm7, 1 SMS) », et un
+  envoi à un groupe indique le rang (« destinataire 2/3 ») (constitution II, v1.0.1). Les **résultats** demandés (sortie de `send`, `contact list`,
   `queue list`, confirmation) affichent alias, nom et numéro (constitution II, permis). Dans
   `queue list|history|dlq`, le destinataire s'écrit `michele (+687000001)` quand un alias est
   connu, `famille/michele (+687000001)` pour un envoi à un groupe.

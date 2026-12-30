@@ -28,8 +28,9 @@
 ## R3 — Un transfert Bluetooth à la fois, tous processus confondus
 
 - **Decision** : verrou de fichier `flock(2)` exclusif (`syscall.Flock`) sur
-  `$XDG_RUNTIME_DIR/bsms/transfer.lock` (dossier `0700`, repli `~/.config/bsms/` si la variable
-  est absente), **indépendant de `BSMS_DB`** : deux processus utilisant des bases différentes
+  `~/.config/bsms/transfer.lock` (`os.UserConfigDir`, dossier `0700`), **indépendant de
+  `BSMS_DB`** et de `XDG_RUNTIME_DIR` (souvent absente sous cron mais présente pour un service) :
+  deux processus utilisant des bases différentes ou lancés différemment
   partagent le même verrou. Pris autour de toute session MAP : `send` immédiat et passe de
   traitement. Le dossier du verrou est injectable pour les tests. Attente par essais non bloquants (`LOCK_NB`) toutes les 200 ms jusqu'à
   la fin du contexte (`--timeout` pour `send`). Le noyau libère le verrou si le processus meurt.

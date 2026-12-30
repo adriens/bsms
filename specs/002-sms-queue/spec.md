@@ -257,8 +257,7 @@ file depuis un autre terminal ; ramener le téléphone → le SMS part sans autr
 - **FR-013**: Le stockage de la file MUST n'être lisible que par l'utilisateur ; son
   emplacement par défaut est dans le dossier de configuration utilisateur et peut être changé
   par variable d'environnement. Les numéros et textes ne quittent jamais la machine, hors
-  transfert au téléphone. Les SMS terminés sont purgés automatiquement après une durée de
-  conservation configurable, 30 jours par défaut.
+  transfert au téléphone (conservation : FR-017).
 - **FR-014**: Les codes de sortie MUST rester ceux de bsms (0, 1, 2, 3) ; une passe qui laisse
   des SMS en attente (téléphone injoignable) se termine avec un code dédié, 4.
 - **FR-015**: Les nouvelles commandes MUST suivre les conventions de bsms : `--json` (un objet

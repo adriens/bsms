@@ -28,12 +28,16 @@
 ## R3 — Un transfert Bluetooth à la fois, tous processus confondus
 
 - **Decision** : verrou de fichier `flock(2)` exclusif (`syscall.Flock`) sur
-  `<dossier de la base>/transfer.lock`, pris autour de toute session MAP : `send` immédiat et
-  passe de traitement. Attente par essais non bloquants (`LOCK_NB`) toutes les 200 ms jusqu'à
+  `$XDG_RUNTIME_DIR/bsms/transfer.lock` (dossier `0700`, repli `~/.config/bsms/` si la variable
+  est absente), **indépendant de `BSMS_DB`** : deux processus utilisant des bases différentes
+  partagent le même verrou. Pris autour de toute session MAP : `send` immédiat et passe de
+  traitement. Le dossier du verrou est injectable pour les tests. Attente par essais non bloquants (`LOCK_NB`) toutes les 200 ms jusqu'à
   la fin du contexte (`--timeout` pour `send`). Le noyau libère le verrou si le processus meurt.
 - **Rationale** : bibliothèque standard, robuste aux plantages, couvre `send` qui n'ouvre pas
   forcément la base. Un verrou SQLite ne couvrirait pas un `send` sans file et serait tenu
-  pendant tout le transfert, bloquant les mises en file (SC-005).
+  pendant tout le transfert, bloquant les mises en file (SC-005). Un verrou placé à côté de la base serait contourné par
+  un second `BSMS_DB`. Le verrou est tenu pendant toute une passe (session unique) : un `send`
+  immédiat attend dans la limite de son `--timeout` (comportement prévu par FR-010).
 - **Alternatives** : verrou applicatif en base (bail à expiration : complexe, faux positifs) ;
   socket abstraite Unix (moins lisible, même effet).
 

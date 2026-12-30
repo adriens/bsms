@@ -40,8 +40,8 @@ transfert Bluetooth à la fois sur la machine, `send` immédiat compris. Le mote
 | Principe | Vérification | État |
 |----------|--------------|------|
 | I. Local et Bluetooth uniquement | base locale, aucun port ni service réseau, sondage de fichier local | ✅ |
-| II. Données protégées | SQLite sous `~/.config/bsms`, `0700`/`0600` (y compris `-wal`/`-shm`) ; journaux de `--watch` et causes d'erreur sans numéro ni texte ; exemples et tests avec numéros fictifs `+687000xxx` | ✅ |
-| III. Envoi sûr (NN) | validations de `send` à la mise en file ; `unknown` final, jamais relancé (orphelins `sending` → `unknown`) ; numéro affiché à la mise en file ; « accepté par le téléphone », jamais « livré » | ✅ |
+| II. Données protégées | SQLite sous `~/.config/bsms`, `0700`/`0600` (y compris `-wal`/`-shm`) ; journaux de `--watch`, étapes `--verbose` des commandes `queue` et causes d'erreur sans numéro ni texte (identifiant `#id` seulement) ; exemples et tests avec numéros fictifs `+687000xxx` | ✅ |
+| III. Envoi sûr (NN) | validations de `send` à la mise en file ; `unknown` final, jamais relancé (orphelins `sending` → `unknown`) ; numéro affiché à la mise en file et dans `list`/`history`/`dlq` (résultats demandés, permis par II), jamais dans les journaux ; « accepté par le téléphone », jamais « livré » | ✅ |
 | IV. Tests sans effet réel (NN) | téléphone simulé, base `t.TempDir()`, `BSMS_DB` dans le quickstart ; envoi réel seulement manuel et accepté | ✅ |
 | V. CLI simple et stable | stdout résultats / stderr erreurs et rappels ; messages français avec action ; 0–3 inchangés ; **code 4 ajouté** (FR-014) ; une dépendance justifiée (R1, R2) | ✅ (voir Complexity Tracking) |
 | Contraintes techniques | migration versionnée dès la v1 du schéma | ✅ |
@@ -73,7 +73,8 @@ store.go           # NOUVEAU : ouverture SQLite (droits, WAL), migrations, requ�
                    #   claim, finish, list, history, dlq, cancel, priority, replay, purge, expire)
 queue.go           # NOUVEAU : passe (verrou, session unique, boucle claim/send), watch
                    #   (relance 1 s→30 s, sondage 2 s), journal d'événements, parsing TTL/priorité
-lock.go            # NOUVEAU : verrou de transfert flock(2) avec attente bornée par contexte
+lock.go            # NOUVEAU : verrou de transfert flock(2) dans $XDG_RUNTIME_DIR/bsms (indépendant
+                   #   de BSMS_DB), attente bornée par contexte
 queue_cli.go       # NOUVEAU : commandes `queue list|history|dlq|poll|cancel|priority|replay`
 cli.go             # MODIFIÉ : `send --queue/--ttl/--priority`, verrou autour de `send`,
                    #   délai par étape pour `queue poll`, aide (code 4, variables)

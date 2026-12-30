@@ -2,3 +2,6 @@
 bin/
 dist/
 .task/
+*.db
+*.db-wal
+*.db-shm

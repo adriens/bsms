@@ -68,9 +68,14 @@ func exitCode(err error) int {
 		return 2
 	case errors.Is(err, errUnknown):
 		return 3
+	case errors.Is(err, errPending):
+		return 4
 	}
 	return 1
 }
+
+// errPending means that SMS are still waiting in the queue: exit code 4.
+var errPending = errors.New("SMS encore en attente")
 
 // errorHandler prints errors in JSON on stdout when --json is set, in the
 // Fang style on a terminal stderr, and as a plain "bsms: …" line otherwise.
@@ -82,6 +87,15 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			} else {
 				fmt.Fprintln(stderr, "bsms:", err)
 			}
+			return
+		}
+		var pe pollError
+		if errors.As(err, &pe) {
+			printJSON(stdout, struct {
+				Error string `json:"error"`
+				Code  int    `json:"code"`
+				passSummary
+			}{err.Error(), exitCode(err), pe.sum})
 			return
 		}
 		out := struct {

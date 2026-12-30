@@ -1,0 +1,486 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	defaultQueue = "default"
+	// tsLayout has a fixed width so that the lexical order of the stored
+	// instants is their chronological order.
+	tsLayout = "2006-01-02T15:04:05.000000000Z"
+)
+
+// store is the SMS queue, kept in a SQLite database.
+type store struct {
+	db        *sql.DB
+	now       func() time.Time
+	retention time.Duration
+	queue     string
+}
+
+// migrations are applied in order, once each; never edit a published one.
+var migrations = []string{`
+CREATE TABLE queue (
+	name       TEXT PRIMARY KEY,
+	created_at TEXT NOT NULL
+);
+INSERT INTO queue (name, created_at) VALUES ('default', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+CREATE TABLE sms (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	queue       TEXT NOT NULL REFERENCES queue(name),
+	number      TEXT NOT NULL,
+	text        TEXT NOT NULL,
+	encoding    TEXT NOT NULL CHECK (encoding IN ('gsm7', 'ucs2')),
+	segments    INTEGER NOT NULL CHECK (segments BETWEEN 1 AND 3),
+	priority    INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 2),
+	state       TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'rejected', 'unknown', 'expired', 'cancelled')),
+	enqueued_at TEXT NOT NULL,
+	deadline    TEXT NOT NULL CHECK (deadline > enqueued_at),
+	attempts    INTEGER NOT NULL DEFAULT 0,
+	last_error  TEXT,
+	device      TEXT,
+	finished_at TEXT,
+	replay_of   INTEGER REFERENCES sms(id) ON DELETE SET NULL,
+	replayed_as INTEGER REFERENCES sms(id) ON DELETE SET NULL
+);
+CREATE INDEX sms_order ON sms (queue, state, priority DESC, enqueued_at, id);
+CREATE INDEX sms_finished ON sms (state, finished_at);
+`}
+
+// openStore opens (creating it if needed) and migrates the database at path,
+// then purges the finished SMS older than retention.
+func openStore(path string, now func() time.Time, retention time.Duration) (*store, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("dossier de la base non inscriptible : %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("dossier de la base : %w", err)
+	}
+	// SQLite gives its -wal and -shm files the permissions of the database.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("base de la file illisible : %w", err)
+	}
+	f.Close()
+
+	dsn := "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) +
+		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)" +
+		"&_pragma=synchronous(FULL)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("base de la file illisible : %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	st := &store{db: db, now: now, retention: retention, queue: defaultQueue}
+	if err := st.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("base de la file illisible : %w", err)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err := st.purge(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+func (st *store) Close() error { return st.db.Close() }
+
+func (st *store) migrate() error {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	var version int
+	switch err := tx.QueryRow(`SELECT version FROM schema_version`).Scan(&version); {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := tx.Exec(`INSERT INTO schema_version (version) VALUES (0)`); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("schéma %d créé par une version plus récente de bsms", version)
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			return fmt.Errorf("migration %d : %w", i+1, err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE schema_version SET version = ?`, len(migrations)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type priority int
+
+const (
+	low priority = iota
+	high
+	urgent
+)
+
+var priorityNames = []string{"low", "high", "urgent"}
+
+func (p priority) String() string               { return priorityNames[p] }
+func (p priority) MarshalText() ([]byte, error) { return []byte(p.String()), nil }
+
+const (
+	statePending   = "pending"
+	stateSending   = "sending"
+	stateSent      = "sent"
+	stateRejected  = "rejected"
+	stateUnknown   = "unknown"
+	stateExpired   = "expired"
+	stateCancelled = "cancelled"
+)
+
+var stateLabels = map[string]string{
+	statePending:   "en attente",
+	stateSending:   "en cours",
+	stateSent:      "envoyé",
+	stateRejected:  "rejeté",
+	stateUnknown:   "résultat inconnu",
+	stateExpired:   "expiré",
+	stateCancelled: "annulé",
+}
+
+// instant is shown in local time, to the second, in JSON.
+type instant struct{ time.Time }
+
+func (t instant) MarshalJSON() ([]byte, error) {
+	return json.Marshal(t.Local().Format(time.RFC3339))
+}
+
+// queuedSMS is one row of the sms table.
+type queuedSMS struct {
+	ID         int64    `json:"id"`
+	Queue      string   `json:"queue"`
+	Number     string   `json:"number"`
+	Text       string   `json:"text"`
+	Encoding   string   `json:"encoding"`
+	Segments   int      `json:"segments"`
+	Priority   priority `json:"priority"`
+	State      string   `json:"state"`
+	EnqueuedAt instant  `json:"enqueued_at"`
+	Deadline   instant  `json:"deadline"`
+	Attempts   int      `json:"attempts"`
+	LastError  *string  `json:"last_error"`
+	Device     *string  `json:"device"`
+	FinishedAt *instant `json:"finished_at"`
+	ReplayOf   *int64   `json:"replay_of"`
+	ReplayedAs *int64   `json:"replayed_as"`
+}
+
+const smsColumns = `id, queue, number, text, encoding, segments, priority, state, enqueued_at,
+	deadline, attempts, last_error, device, finished_at, replay_of, replayed_as`
+
+func ts(t time.Time) string { return t.UTC().Format(tsLayout) }
+
+func parseTS(s string) (instant, error) {
+	t, err := time.Parse(tsLayout, s)
+	return instant{t}, err
+}
+
+type scanner interface{ Scan(...any) error }
+
+func scanSMS(row scanner) (queuedSMS, error) {
+	var (
+		m                    queuedSMS
+		enq, dl              string
+		lastErr, dev, fin    sql.NullString
+		replayOf, replayedAs sql.NullInt64
+	)
+	err := row.Scan(&m.ID, &m.Queue, &m.Number, &m.Text, &m.Encoding, &m.Segments, &m.Priority,
+		&m.State, &enq, &dl, &m.Attempts, &lastErr, &dev, &fin, &replayOf, &replayedAs)
+	if err != nil {
+		return m, err
+	}
+	if m.EnqueuedAt, err = parseTS(enq); err != nil {
+		return m, err
+	}
+	if m.Deadline, err = parseTS(dl); err != nil {
+		return m, err
+	}
+	if fin.Valid {
+		t, err := parseTS(fin.String)
+		if err != nil {
+			return m, err
+		}
+		m.FinishedAt = &t
+	}
+	if lastErr.Valid {
+		m.LastError = &lastErr.String
+	}
+	if dev.Valid {
+		m.Device = &dev.String
+	}
+	if replayOf.Valid {
+		m.ReplayOf = &replayOf.Int64
+	}
+	if replayedAs.Valid {
+		m.ReplayedAs = &replayedAs.Int64
+	}
+	return m, nil
+}
+
+func (st *store) query(query string, args ...any) ([]queuedSMS, error) {
+	rows, err := st.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []queuedSMS{}
+	for rows.Next() {
+		m, err := scanSMS(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, m)
+	}
+	return list, rows.Err()
+}
+
+// get returns one SMS of the queue.
+func (st *store) get(id int64) (queuedSMS, error) {
+	m, err := scanSMS(st.db.QueryRow(`SELECT `+smsColumns+` FROM sms WHERE id = ? AND queue = ?`, id, st.queue))
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, fmt.Errorf("#%d introuvable", id)
+	}
+	return m, err
+}
+
+// enqueue records a validated SMS as pending.
+func (st *store) enqueue(number, text, encoding string, segments int, p priority, deadline time.Time) (queuedSMS, error) {
+	res, err := st.db.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline)
+		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+		st.queue, number, text, encoding, segments, p, ts(st.now()), ts(deadline))
+	if err != nil {
+		return queuedSMS{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return queuedSMS{}, err
+	}
+	return st.get(id)
+}
+
+// expireDue moves the pending SMS whose deadline has passed to expired.
+func (st *store) expireDue() ([]queuedSMS, error) {
+	now := ts(st.now())
+	return st.query(`UPDATE sms SET state = 'expired', finished_at = ?
+		WHERE queue = ? AND state = 'pending' AND deadline <= ? RETURNING `+smsColumns, now, st.queue, now)
+}
+
+// recoverOrphans moves the SMS left in sending by a dead process to unknown.
+// It must be called with the transfer lock held.
+func (st *store) recoverOrphans() ([]queuedSMS, error) {
+	return st.query(`UPDATE sms SET state = 'unknown', finished_at = ?, last_error = 'interrompu pendant le transfert'
+		WHERE queue = ? AND state = 'sending' RETURNING `+smsColumns, ts(st.now()), st.queue)
+}
+
+const sendOrder = `queue = ? AND state = 'pending' AND deadline > ? ORDER BY priority DESC, enqueued_at, id`
+
+// head returns the next SMS to send, without reserving it.
+func (st *store) head() (queuedSMS, bool, error) {
+	m, err := scanSMS(st.db.QueryRow(`SELECT `+smsColumns+` FROM sms WHERE `+sendOrder+` LIMIT 1`, st.queue, ts(st.now())))
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, false, nil
+	}
+	return m, err == nil, err
+}
+
+// claimNext reserves the next SMS to send (state sending) for device.
+func (st *store) claimNext(device string) (queuedSMS, bool, error) {
+	m, err := scanSMS(st.db.QueryRow(`UPDATE sms SET state = 'sending', device = ?, attempts = attempts + 1
+		WHERE id = (SELECT id FROM sms WHERE `+sendOrder+` LIMIT 1) RETURNING `+smsColumns,
+		device, st.queue, ts(st.now())))
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, false, nil
+	}
+	return m, err == nil, err
+}
+
+// recordConnectFailure counts a failed connection against one pending SMS.
+func (st *store) recordConnectFailure(id int64, cause string) error {
+	_, err := st.db.Exec(`UPDATE sms SET attempts = attempts + 1, last_error = ? WHERE id = ? AND state = 'pending'`, cause, id)
+	return err
+}
+
+// finish moves a reserved SMS to a final state.
+func (st *store) finish(id int64, state, cause string) (queuedSMS, error) {
+	var lastErr any
+	if cause != "" {
+		lastErr = cause
+	}
+	m, err := scanSMS(st.db.QueryRow(`UPDATE sms SET state = ?, finished_at = ?, last_error = coalesce(?, last_error)
+		WHERE id = ? AND state = 'sending' RETURNING `+smsColumns, state, ts(st.now()), lastErr, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return st.get(id) // already settled elsewhere: never overwrite it
+	}
+	return m, err
+}
+
+// countActive counts the SMS pending (sendable or not) or being sent.
+func (st *store) countActive() (pending, sending int, err error) {
+	err = st.db.QueryRow(`SELECT count(*) FILTER (WHERE state = 'pending'), count(*) FILTER (WHERE state = 'sending')
+		FROM sms WHERE queue = ?`, st.queue).Scan(&pending, &sending)
+	return
+}
+
+// maxID changes whenever an SMS is enqueued.
+func (st *store) maxID() (int64, error) {
+	var id int64
+	err := st.db.QueryRow(`SELECT coalesce(max(id), 0) FROM sms`).Scan(&id)
+	return id, err
+}
+
+// purge deletes the finished SMS older than the retention period.
+func (st *store) purge() error {
+	_, err := st.db.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`,
+		ts(st.now().Add(-st.retention)))
+	return err
+}
+
+// listPending returns the SMS being sent, then the pending ones in send order.
+func (st *store) listPending() ([]queuedSMS, error) {
+	return st.query(`SELECT `+smsColumns+` FROM sms WHERE queue = ? AND state IN ('pending', 'sending')
+		ORDER BY state = 'sending' DESC, priority DESC, enqueued_at, id`, st.queue)
+}
+
+var (
+	finalStates = []string{stateSent, stateRejected, stateUnknown, stateExpired, stateCancelled}
+	dlqStates   = []string{stateRejected, stateUnknown, stateExpired}
+)
+
+func (st *store) finished(states []string, state string, limit int) ([]queuedSMS, error) {
+	if state != "" {
+		states = []string{state}
+	}
+	args := []any{st.queue}
+	for _, s := range states {
+		args = append(args, s)
+	}
+	args = append(args, limit)
+	return st.query(`SELECT `+smsColumns+` FROM sms WHERE queue = ? AND state IN (?`+
+		strings.Repeat(", ?", len(states)-1)+`) ORDER BY finished_at DESC, id DESC LIMIT ?`, args...)
+}
+
+// history returns the finished SMS, most recent first.
+func (st *store) history(state string, limit int) ([]queuedSMS, error) {
+	return st.finished(finalStates, state, limit)
+}
+
+// dlq returns the SMS that were not accepted by the phone, most recent first.
+func (st *store) dlq(state string, limit int) ([]queuedSMS, error) {
+	return st.finished(dlqStates, state, limit)
+}
+
+// dlqTotals counts the SMS of the dead letter queue by state.
+func (st *store) dlqTotals() (map[string]int, error) {
+	totals := map[string]int{stateRejected: 0, stateUnknown: 0, stateExpired: 0}
+	rows, err := st.db.Query(`SELECT state, count(*) FROM sms WHERE queue = ?
+		AND state IN ('rejected', 'unknown', 'expired') GROUP BY state`, st.queue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s string
+		var n int
+		if err := rows.Scan(&s, &n); err != nil {
+			return nil, err
+		}
+		totals[s] = n
+	}
+	return totals, rows.Err()
+}
+
+// updatePending applies set to a pending SMS, or explains why it cannot.
+func (st *store) updatePending(id int64, set string, args ...any) (queuedSMS, error) {
+	m, err := scanSMS(st.db.QueryRow(`UPDATE sms SET `+set+` WHERE id = ? AND queue = ? AND state = 'pending' RETURNING `+smsColumns,
+		append(args, id, st.queue)...))
+	if errors.Is(err, sql.ErrNoRows) {
+		if m, err = st.get(id); err == nil {
+			err = fmt.Errorf("#%d n'est pas en attente (état : %s)", id, stateLabels[m.State])
+		}
+	}
+	return m, err
+}
+
+// cancel moves a pending SMS to cancelled.
+func (st *store) cancel(id int64) (queuedSMS, error) {
+	return st.updatePending(id, `state = 'cancelled', finished_at = ?`, ts(st.now()))
+}
+
+// setPriority changes the priority of a pending SMS.
+func (st *store) setPriority(id int64, p priority) (queuedSMS, error) {
+	return st.updatePending(id, `priority = ?`, p)
+}
+
+// replay enqueues again an SMS of the dead letter queue, with a new deadline,
+// and links the two.
+func (st *store) replay(id int64, p *priority, deadline time.Time) (queuedSMS, error) {
+	ctx := context.Background()
+	tx, err := st.db.BeginTx(ctx, nil)
+	if err != nil {
+		return queuedSMS{}, err
+	}
+	defer tx.Rollback()
+	orig, err := scanSMS(tx.QueryRow(`SELECT `+smsColumns+` FROM sms WHERE id = ? AND queue = ?`, id, st.queue))
+	if errors.Is(err, sql.ErrNoRows) {
+		return orig, fmt.Errorf("#%d introuvable", id)
+	}
+	if err != nil {
+		return orig, err
+	}
+	switch orig.State {
+	case stateRejected, stateUnknown, stateExpired:
+	default:
+		return orig, fmt.Errorf("#%d n'est pas dans la DLQ (état : %s)", id, stateLabels[orig.State])
+	}
+	prio := orig.Priority
+	if p != nil {
+		prio = *p
+	}
+	res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline, replay_of)
+		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+		st.queue, orig.Number, orig.Text, orig.Encoding, orig.Segments, prio, ts(st.now()), ts(deadline), id)
+	if err != nil {
+		return orig, err
+	}
+	newID, err := res.LastInsertId()
+	if err != nil {
+		return orig, err
+	}
+	if _, err := tx.Exec(`UPDATE sms SET replayed_as = ? WHERE id = ?`, newID, id); err != nil {
+		return orig, err
+	}
+	if err := tx.Commit(); err != nil {
+		return orig, err
+	}
+	return st.get(newID)
+}

@@ -1,0 +1,54 @@
+version: "3"
+
+vars:
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  LDFLAGS: -s -w -X main.version={{.VERSION}}
+  GORELEASER:
+    sh: command -v goreleaser || echo 'go run github.com/goreleaser/goreleaser/v2@latest'
+
+tasks:
+  default:
+    desc: lint, tests et build
+    cmds:
+      - task: lint
+      - task: test
+      - task: build
+
+  build:
+    desc: compile bin/bsms
+    sources: ["**/*.go", go.mod, go.sum]
+    generates: [bin/bsms]
+    cmds:
+      - go build -trimpath -ldflags '{{.LDFLAGS}}' -o bin/bsms .
+
+  test:
+    desc: lance les tests
+    cmds:
+      - go test ./...
+
+  lint:
+    desc: go vet et vérification gofmt
+    cmds:
+      - go vet ./...
+      - cmd: test -z "$(gofmt -l .)" || (gofmt -l . && echo "gofmt - fichiers à formater" && exit 1)
+
+  install:
+    desc: installe bsms dans $GOBIN (ou $GOPATH/bin)
+    cmds:
+      - go install -trimpath -ldflags '{{.LDFLAGS}}' .
+
+  release:check:
+    desc: valide .goreleaser.yaml
+    cmds:
+      - '{{.GORELEASER}} check'
+
+  release:snapshot:
+    desc: construit les archives localement dans dist/, sans publier
+    cmds:
+      - '{{.GORELEASER}} release --snapshot --clean'
+
+  clean:
+    desc: supprime bin/ et dist/
+    cmds:
+      - rm -rf bin dist

@@ -20,6 +20,14 @@
   alias et envoie un SMS par membre.
 - Q: Quelle aide à la saisie dans le terminal ? → A: complétion shell (Tab) des alias et
   groupes, et assistant interactif pas à pas pour créer un contact ou un groupe.
+- Q: Comment enregistrer un numéro sans indicatif dans le carnet ? → A: un indicatif par défaut
+  configurable convertit les numéros locaux au format international à l'enregistrement ; sans
+  indicatif configuré, le numéro est gardé tel quel avec un avertissement.
+- Q: Où configurer l'indicatif par défaut ? → A: réglage stocké dans la base (commande de
+  configuration), identique pour le shell, cron et les services utilisant la même base.
+- Q: Faut-il une confirmation avant un envoi à un groupe ? → A: oui, dans un terminal (o/N avec
+  la liste des destinataires) ; hors terminal, refus sans `--force` ; `--force` passe sans
+  confirmation.
 
 ### User Story 1 - Envoyer un SMS à un alias (Priority: P1)
 
@@ -69,8 +77,8 @@ Bluetooth.
 **Acceptance Scenarios**:
 
 1. **Given** un carnet vide, **When** l'utilisateur ajoute un contact (alias, numéro, nom
-   facultatif), **Then** le contact est enregistré et confirmé, numéro normalisé au format
-   international.
+   facultatif), **Then** le contact est enregistré et confirmé, avec le numéro normalisé selon
+   FR-021 (format international si un indicatif par défaut est configuré).
 2. **Given** un alias déjà utilisé (quelle que soit la casse), **When** l'utilisateur ajoute un
    contact avec cet alias, **Then** rien n'est enregistré et le code est 2.
 3. **Given** un numéro ou un alias invalide, **When** l'utilisateur ajoute le contact, **Then**
@@ -155,6 +163,15 @@ par numéro, avec la même priorité et la même échéance ; la sortie liste le
 7. **Given** un contact supprimé, **When** il était membre de groupes, **Then** il en est retiré.
 8. **Given** `--dry-run`, **When** l'utilisateur envoie à un groupe, **Then** bsms liste les
    destinataires retenus sans rien envoyer ni mettre en file.
+9. **Given** un envoi (immédiat ou en file) à un groupe depuis un terminal, **When**
+   l'utilisateur le lance sans `--force`, **Then** bsms affiche la liste des destinataires et
+   demande une confirmation (o/N) ; toute réponse autre que « o » annule sans rien envoyer ni
+   mettre en file (code 1).
+10. **Given** un envoi à un groupe hors terminal (script, cron, pipe), **When** `--force` est
+    absent, **Then** rien n'est envoyé ni mis en file, le message indique `--force`, et le code
+    est 2.
+11. **Given** `--force`, **When** l'utilisateur envoie à un groupe, **Then** aucune confirmation
+    n'est demandée ; la liste des destinataires est toujours affichée.
 
 ---
 
@@ -213,6 +230,10 @@ mêmes validations qu'en ligne de commande.
   façon.
 - Contact modifié ou supprimé pendant que l'assistant de groupe est ouvert : la validation
   finale refuse les membres disparus et l'indique.
+- Indicatif par défaut configuré après coup : les contacts déjà enregistrés avec un numéro local
+  ne sont pas convertis automatiquement ; les modifier ou les réimporter les convertit.
+- Fiche vCard au numéro écrit `+687 74.18.06` ou `(687) 741806` : espaces et ponctuation sont
+  retirés avant la conversion.
 - Nom de groupe renommé alors que des SMS envoyés à ce groupe sont en file : ces SMS gardent
   l'ancien nom à l'affichage.
 
@@ -260,6 +281,10 @@ mêmes validations qu'en ligne de commande.
 - **FR-016**: L'envoi immédiat à un groupe MUST utiliser une seule session, s'arrêter au premier
   résultat inconnu (membres restants « non envoyés ») et renvoyer le code le plus grave (3, puis
   1, puis 0) ; `--json` MUST donner le résultat par destinataire.
+- **FR-020**: Tout envoi à un groupe (immédiat ou en file) MUST être confirmé : dans un terminal,
+  par « o » après affichage des destinataires (sinon annulation, code 1) ; hors terminal, il est
+  refusé (code 2) sauf avec `--force`, qui supprime la confirmation. `--dry-run` ne demande
+  rien. L'envoi à un contact seul ne demande pas de confirmation.
 - **FR-017**: bsms MUST proposer la complétion shell (bash, zsh, fish) des alias et noms de
   groupe pour le destinataire de `send` et les arguments des commandes de contact et de groupe ;
   une erreur de base MUST rendre une complétion vide, sans message.
@@ -269,11 +294,22 @@ mêmes validations qu'en ligne de commande.
   en indiquant les options équivalentes.
 - **FR-019**: L'aide des commandes de contact et de groupe MUST contenir des exemples avec des
   données fictives.
+- **FR-021**: L'utilisateur MUST pouvoir configurer un indicatif par défaut (ex. `+687`), stocké
+  dans la base de bsms et réglé par une commande de configuration (afficher, définir, effacer),
+  pour qu'il s'applique quel que soit le mode de lancement (shell, cron, service). Un indicatif
+  invalide (pas `+` suivi de 1 à 3 chiffres) est refusé (code 2). À
+  l'ajout, la modification et l'import d'un contact, un numéro local (sans `+`) MUST être
+  converti au format international avec cet indicatif, en retirant un éventuel `0` initial de
+  préfixe national (ex. `+33` et `0612345678` → `+33612345678`). Sans indicatif configuré, le
+  numéro local est gardé tel quel et un avertissement indique comment configurer l'indicatif.
+  Les doublons (groupes, import) MUST être détectés sur le numéro ainsi normalisé. Un numéro
+  littéral passé à `send` reste traité comme aujourd'hui, sans conversion.
 
 ### Key Entities
 
-- **Contact** : alias (unique, insensible à la casse), nom d'affichage facultatif, numéro au
-  format international, note facultative, dates de création et de modification.
+- **Contact** : alias (unique, insensible à la casse), nom d'affichage facultatif, numéro
+  normalisé (FR-021), note facultative, dates de création et de modification.
+- **Réglage** : paire nom/valeur stockée dans la base (ex. `country` = `+687`).
 - **SMS en file** (existant) : gagne l'alias du contact utilisé à la mise en file, en plus du
   numéro figé, et le nom du groupe quand il a été envoyé à un groupe.
 - **Groupe** : nom (même règles et même espace de noms que les alias), description facultative,
@@ -309,7 +345,8 @@ mêmes validations qu'en ligne de commande.
 - Le carnet est commun à toutes les files ; il vit dans la base désignée par `BSMS_DB`.
 - Pas de synchronisation automatique ni bidirectionnelle avec le téléphone dans cette version ;
   pas d'import Bluetooth (PBAP) ni d'export du carnet.
-- Pas de limite de taille de groupe ; la liste des destinataires affichée sert de contrôle.
+- Pas de limite de taille de groupe ; la confirmation avec la liste des destinataires sert de
+  contrôle.
 - La complétion s'appuie sur le mécanisme de complétion déjà fourni par le CLI ; l'utilisateur
   installe le script de son shell une fois.
 - Le numéro affiché à l'utilisateur dans le résultat d'une commande reste permis (constitution

@@ -30,6 +30,9 @@ bsms man                           (caché)
 | 2 | usage : commande/option inconnue, mauvais nombre d'arguments, texte omis sans pipe, numéro ou texte invalide, texte de plus de 3 SMS |
 | 3 | résultat inconnu (délai ou interruption pendant l'envoi) |
 
+`bsms` seul (ou un groupe seul : `bsms queue`, `contact`, `group`, `config`) affiche l'aide
+sur stdout, code 0 ; avec `--json`, c'est une erreur d'usage (code 2).
+
 ## Sortie humaine (exemples, couleurs omises)
 
 ```text

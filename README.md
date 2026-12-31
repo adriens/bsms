@@ -129,19 +129,19 @@ accepte un alias à la place du numéro.
 
 ```bash
 bsms config set country +687                  # indicatif des numéros locaux
-bsms contact add michele +687000001 --name "Michèle"
+bsms contact add rastadidi +687000001 --name "Rastadidi"
 bsms contact add                              # assistant interactif (terminal)
-bsms contact list mich                        # filtre sur alias ou nom
-bsms contact show michele --json
-bsms contact edit michele --number +687000003
-bsms contact rm michele
-bsms send michele "À ce soir"                 # alias au lieu du numéro
+bsms contact list rasta                        # filtre sur alias ou nom
+bsms contact show rastadidi --json
+bsms contact edit rastadidi --number +687000003
+bsms contact rm rastadidi
+bsms send rastadidi "À ce soir"                 # alias au lieu du numéro
 ```
 
 - **Alias** : une lettre d'abord, puis lettres, chiffres, `-`, `_` ou `.`
   (32 caractères au plus). Unique sans tenir compte de la casse, et partagé
   avec les noms de groupe. Un alias inconnu propose les plus proches
-  (`vouliez-vous dire : michele ?`, code 2).
+  (`vouliez-vous dire : rastadidi ?`, code 2).
 - **Numéros** : `+` international, `00…` converti en `+…`, sinon l'indicatif
   `country` est ajouté (un `0` initial est retiré).
 - Modifier un contact ne change pas les SMS déjà en file.
@@ -149,7 +149,7 @@ bsms send michele "À ce soir"                 # alias au lieu du numéro
 ### Groupes
 
 ```bash
-bsms group create famille michele paul        # ou sans membre, puis :
+bsms group create famille rastadidi paul        # ou sans membre, puis :
 bsms group add famille zoe
 bsms group remove famille paul
 bsms group rename famille proches
@@ -395,7 +395,7 @@ P=$(bsms config get api.password | sed 's/^api.password : //')
 http -a "bsms:$P" POST :8080/messages textMessage[text]='Bonjour' phoneNumbers[]=+687000001
 http -a "bsms:$P" :8080/messages/ID
 curl -u "bsms:$P" -H 'Content-Type: application/json' \
-  -d '{"textMessage":{"text":"Bonjour"},"phoneNumbers":["michele"],"priority":"urgent"}' \
+  -d '{"textMessage":{"text":"Bonjour"},"phoneNumbers":["rastadidi"],"priority":"urgent"}' \
   http://127.0.0.1:8080/messages
 ```
 

@@ -158,8 +158,9 @@ func decode(t *testing.T, s string) map[string]any {
 
 func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
-		{},
+		{"--json"},
 		{"bogus"},
+		{"queue", "bogus"},
 		{"send", "--bogus", "+687123456", "x"},
 		{"send"},
 		{"send", "+687123456", "a", "b"},
@@ -169,6 +170,19 @@ func TestUsageErrors(t *testing.T) {
 		f := &fakePhone{devices: onePhone}
 		if _, _, code := runCLI(t, f, nil, args...); code != 2 {
 			t.Errorf("%q : code %d, attendu 2", args, code)
+		}
+		if f.opened != 0 {
+			t.Errorf("%q : téléphone ouvert", args)
+		}
+	}
+}
+
+func TestBareCommandShowsHelp(t *testing.T) {
+	for _, args := range [][]string{{}, {"queue"}, {"contact"}, {"group"}, {"config"}} {
+		f := &fakePhone{devices: onePhone}
+		out, errOut, code := runCLI(t, f, nil, args...)
+		if code != 0 || errOut != "" || !strings.Contains(out, "Usage") && !strings.Contains(out, "USAGE") {
+			t.Errorf("%q : code %d, stdout %q, stderr %q", args, code, out, errOut)
 		}
 		if f.opened != 0 {
 			t.Errorf("%q : téléphone ouvert", args)
@@ -485,7 +499,7 @@ func TestQueueManage(t *testing.T) {
 		"queue history --state x": 2,
 		"queue dlq --state sent":  2,
 		"queue history --limit 0": 2,
-		"queue":                   2,
+		"queue":                   0,
 		"queue bogus":             2,
 	} {
 		if _, _, code := e.run(f, nil, strings.Fields(args)...); code != want {
@@ -540,7 +554,7 @@ func TestHelpExamples(t *testing.T) {
 		{"contact"}, {"contact", "add"}, {"contact", "list"}, {"contact", "show"}, {"contact", "edit"},
 		{"contact", "rm"}, {"contact", "import"}, {"group"}, {"group", "create"}, {"group", "list"},
 		{"group", "show"}, {"group", "add"}, {"group", "remove"}, {"group", "rename"}, {"group", "rm"},
-		{"config"}, {"config", "get"}, {"config", "set"}, {"config", "unset"},
+		{"config"}, {"config", "get"}, {"config", "set"}, {"config", "unset"}, {"serve"}, {"tui"}, {},
 	} {
 		out, _, code := runCLI(t, &fakePhone{}, nil, append(args, "--help")...)
 		if code != 0 || !strings.Contains(strings.ToLower(out), "example") || !strings.Contains(out, "bsms ") {

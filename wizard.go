@@ -125,7 +125,7 @@ func (p *prompter) askValid(ctx context.Context, question string, check func(str
 // contactWizard asks the fields of a new contact, each validated like the
 // command line, then records it after a summary (FR-018).
 func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error) {
-	alias, err := p.askValid(ctx, "Alias (ex. michele) : ", func(s string) (string, error) {
+	alias, err := p.askValid(ctx, "Alias (ex. rastadidi) : ", func(s string) (string, error) {
 		if err := validAlias(s, "alias"); err != nil {
 			return "", err
 		}

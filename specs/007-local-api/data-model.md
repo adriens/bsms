@@ -43,5 +43,5 @@ destinataire (une requête peut mêler numéros, alias et groupes).
 
 ## Instance `serve`
 
-Fichier `<base>.serve.lock` (0600) : verrou exclusif + JSON `{"pid":…, "port":…, "poll":true}`.
+Fichier `<base>.serve.lock` (0600) : verrou exclusif + JSON `{"port":…, "poll":true}` (aucun pid : R7).
 Libre = pas de `serve`.

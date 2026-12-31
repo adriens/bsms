@@ -16,7 +16,7 @@ une ligne `api_message` qui regroupe un SMS de la file par numéro (migration 3)
 La validation des destinataires et du texte est extraite de `send` pour être partagée (principe
 III). Une requête acceptée est commitée en base, puis réveille la boucle (canal interne). Quand
 `serve` tourne, `send --queue` le détecte (verrou `serve.lock` + fichier d'état), le réveille par
-SIGUSR1 et suit l'état de ses propres SMS jusqu'à `--timeout`, sans HTTP (décision B).
+dépose ses SMS (pris en moins de 0,5 s par le sondage de `serve`) et suit l'état de ses propres SMS jusqu'à `--timeout`, sans HTTP (décision B).
 `serve --no-poll` expose l'API sans envoyer. OpenAPI 3.1 écrit à la main et Swagger UI
 (fichiers statiques épinglés) sont embarqués dans le binaire et servis hors ligne.
 
@@ -89,7 +89,7 @@ specs/007-local-api/
 ### Source Code (repository root)
 
 ```text
-serve.go          # commande serve : écoute 127.0.0.1/::1, serve.lock + état, SIGUSR1, arrêt propre
+serve.go          # commande serve : écoute 127.0.0.1/::1, serve.lock + état, sondage 500 ms, arrêt propre
 serve_test.go     # écoute locale, instance unique, --no-poll, arrêt
 api.go            # http.Handler : routes, auth Basic, Host, JSON, correspondance des états
 api_test.go       # contrat HTTP via httptest

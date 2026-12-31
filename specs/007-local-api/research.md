@@ -59,7 +59,7 @@ Source : OpenAPI officiel 1.81 (capcom6.github.io/android-sms-gateway/swagger.js
 ## R6 — Instance unique et détection par la CLI
 
 - **Decision**: `serve` prend un verrou exclusif non bloquant sur `<base>.serve.lock` (à côté
-  de la base) et y écrit `{pid, port, poll}`. Verrou tenu → second `serve` refusé (code 1).
+  de la base) et y écrit `{port, poll}`. Verrou tenu → second `serve` refusé (code 1).
   `send --queue` tente le même verrou : libre → `serve` absent → passe 006 ; tenu → lit l'état.
   Le verrou meurt avec le processus (pas d'état périmé).
 - **Rationale**: même mécanisme fiable que `transfer.lock`.
@@ -67,9 +67,15 @@ Source : OpenAPI officiel 1.81 (capcom6.github.io/android-sms-gateway/swagger.js
 ## R7 — Réveil de la boucle
 
 - **Decision**: `pass.watch` reçoit un canal `wake` ; l'API y écrit (non bloquant) après chaque
-  mise en file ; `serve` traduit SIGUSR1 en réveil. La CLI envoie SIGUSR1 au `pid` du fichier
-  d'état. Le sondage de la base toutes les 2 s reste en filet de sécurité.
-- **Rationale**: réveil immédiat sans IPC nouvelle ; SC-001.
+  mise en file : envoi immédiat. Pour les SMS déposés par un autre processus (CLI), `serve`
+  sonde la base toutes les 500 ms (`SELECT max(id)`, quasi gratuit) au lieu de 2 s : aucun
+  signal ni pid. Délai CLI → `serve` < 0,5 s.
+- **Rationale**: `serve` doit pouvoir tourner en conteneur (Podman/Quadlet) : le pid vu par le
+  conteneur n'a pas de sens sur l'hôte, et SIGUSR1 envoyé à un mauvais processus le tuerait.
+  Le sondage marche à l'identique en conteneur, avec la base montée.
+- **Alternatives**: SIGUSR1 au pid de `serve.lock` (dangereux hors espace de pid commun),
+  SIGUSR1 vérifié par `/proc` (fragile), FIFO/inotify (plus de code, inotify peu fiable sur
+  certains montages).
 
 ## R8 — Correspondance des états
 
@@ -111,7 +117,7 @@ destinataire `{id: n, state: <état exact>, alias, group}`.
 
 ## R12 — CLI quand `serve` tourne (décision B)
 
-- **Decision**: `send --queue` sans `--no-poll` : `serve` actif avec envoi → SIGUSR1, puis suivi
+- **Decision**: `send --queue` sans `--no-poll` : `serve` actif avec envoi → suivi
   de ses propres SMS (relecture de la base toutes les 250 ms) jusqu'à ce qu'ils soient tous
   terminés ou `--timeout` écoulé. Bilan construit sur ses SMS seulement → mêmes codes
   (0/1/3/4) et JSON `poll` + `"via": "serve"`. Affichage : ligne animée « pris en charge par
@@ -128,3 +134,13 @@ destinataire `{id: n, state: <état exact>, alias, group}`.
 
 - **Decision**: README : unité systemd `--user` `bsms-serve.service` (`ExecStart=bsms serve`),
   remplaçant l'exemple `queue poll --watch` comme configuration recommandée.
+
+## R15 — Conteneur (Podman/Quadlet)
+
+- **Decision**: `serve` tourne aussi en conteneur, documenté dans le README : `Network=host`
+  (la boucle locale du conteneur est alors celle de l'hôte ; un `-p` publierait vers
+  l'interface du conteneur, où `serve` n'écoute pas), sockets D-Bus système et de session
+  montés, `UserNS=keep-id`, `~/.config/bsms` monté (base, `serve.lock`, `transfer.lock`
+  partagés avec la CLI de l'hôte ; `flock` traverse les montages). Journal : `--json` sur
+  stdout, récupéré par `podman logs`/journald.
+- **Rationale**: aucune exception au principe I ; aucun pid échangé entre espaces (R7).

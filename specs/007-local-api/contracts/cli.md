@@ -21,7 +21,7 @@ traitement de la file : actif
 - Codes : 0 arrêt par Ctrl+C/SIGTERM ; 1 port occupé, autre `serve` sur la base, base
   illisible ; 2 usage (`--port` hors 0–65535).
 - Erreurs : « port 8080 occupé : choisis-en un autre avec --port », « bsms serve tourne déjà
-  pour cette base (pid 1234) ».
+  pour cette base (port 8080) ».
 
 ## bsms send --queue avec serve
 

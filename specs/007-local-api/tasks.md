@@ -69,13 +69,13 @@
 
 ## Phase 5: User Story 3 - Démon unique avec traitement de fond (P1)
 
-**Goal**: instance unique, `--no-poll`, `/health`, arrêt propre, réveil SIGUSR1.
+**Goal**: instance unique, `--no-poll`, `/health`, arrêt propre, sondage 500 ms.
 
 **Independent Test**: `serve` sur base jetable : SMS déposé par `send --queue --no-poll` envoyé sans HTTP ; second `serve` refusé ; SIGTERM → code 0.
 
-- [ ] T022 [P] [US3] Tests : second `serve` sur la même base → code 1 « tourne déjà (pid n) » ; port occupé → code 1 citant `--port` ; `--port 70000` → code 2 ; passe au démarrage si SMS en attente ; SMS ajouté hors API envoyé ; `--no-poll` → rien n'est envoyé, avertissement, `/health` `poll: warn` ; `/health` `pass` et `queue:pending` ; annulation du contexte → arrêt, code 0, dans serve_test.go
-- [ ] T023 [US3] Verrou `<base>.serve.lock` + état JSON `{pid, port, poll}` (data-model.md `Instance serve` ; research.md R6) : `openStore` garde le chemin de la base ; `serveLock(path)` et `readServeState(path)` dans serve.go et store.go
-- [ ] T024 [US3] `--no-poll` (FR-009b), `GET /health` (contracts/http.md), SIGUSR1 → réveil, arrêt propre (`Shutdown` 5 s puis fin de `watch`), journal `eventLogger` + requêtes, `--json` en JSON Lines (research.md R13) dans serve.go et api.go
+- [ ] T022 [P] [US3] Tests : second `serve` sur la même base → code 1 « tourne déjà (port n) » ; port occupé → code 1 citant `--port` ; `--port 70000` → code 2 ; passe au démarrage si SMS en attente ; SMS ajouté hors API envoyé ; `--no-poll` → rien n'est envoyé, avertissement, `/health` `poll: warn` ; `/health` `pass` et `queue:pending` ; annulation du contexte → arrêt, code 0, dans serve_test.go
+- [ ] T023 [US3] Verrou `<base>.serve.lock` + état JSON `{port, poll}` (data-model.md `Instance serve` ; research.md R6) : `openStore` garde le chemin de la base ; `serveLock(path)` et `readServeState(path)` dans serve.go et store.go
+- [ ] T024 [US3] `--no-poll` (FR-009b), `GET /health` (contracts/http.md), sondage de la base toutes les 500 ms (research.md R7), arrêt propre (`Shutdown` 5 s puis fin de `watch`), journal `eventLogger` + requêtes, `--json` en JSON Lines (research.md R13) dans serve.go et api.go
 
 ---
 
@@ -83,10 +83,10 @@
 
 **Goal**: `send --queue` réveille `serve` et suit ses SMS, sans HTTP.
 
-**Independent Test**: état `serve` simulé (verrou tenu par le test, `poll: true`, pid du test) : SIGUSR1 reçu, SMS passés `sent` par le test → code 0 ; rien ne bouge → code 4 après `--timeout`.
+**Independent Test**: état `serve` simulé (verrou tenu par le test, `poll: true`) : SMS passés `sent` par le test → code 0 ; rien ne bouge → code 4 après `--timeout`.
 
 - [ ] T025 [P] [US4] Tests : `serve` actif → « pris en charge par bsms serve », signal reçu, codes 0/1/3/4 selon l'état final de ses SMS, JSON `poll` + `"via": "serve"` ; `serve --no-poll` actif → passe 006 ; absent → passe 006 ; `--no-poll` inchangé, dans queue_test.go
-- [ ] T026 [US4] Dans `pollQueued` : si `readServeState` indique un `serve` avec envoi, SIGUSR1 puis `followQueued(ctx, st, ids)` (relecture toutes les 250 ms jusqu'à états finaux ou `--timeout`), bilan `passSummary` de ses SMS, affichage animé « pris en charge par bsms serve » ou ligne brute (research.md R12 ; contracts/cli.md) dans cli.go
+- [ ] T026 [US4] Dans `pollQueued` : si `readServeState` indique un `serve` avec envoi, `followQueued(ctx, st, ids)` (relecture toutes les 250 ms jusqu'à états finaux ou `--timeout`), bilan `passSummary` de ses SMS, affichage animé « pris en charge par bsms serve » ou ligne brute (research.md R12 ; contracts/cli.md) dans cli.go
 
 ---
 
@@ -104,7 +104,7 @@
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T030 [P] README : section « API locale (bsms serve) » (démarrage, identifiants, httpie et curl à numéros fictifs, compatibilité SMS Gateway et écarts, états, `--no-poll`, sécurité boucle locale), unité systemd `--user` `bsms-serve.service` recommandée, `send --queue` avec `serve`, réglages `api.*` dans README.md
+- [ ] T030 [P] README : section « API locale (bsms serve) » (démarrage, conteneur Podman/Quadlet selon research.md R15, identifiants, httpie et curl à numéros fictifs, compatibilité SMS Gateway et écarts, états, `--no-poll`, sécurité boucle locale), unité systemd `--user` `bsms-serve.service` recommandée, `send --queue` avec `serve`, réglages `api.*` dans README.md
 - [ ] T031 [P] Aide : `Long`/`Example` de `serve`, mention de `serve` dans le `Long` de la racine, de `send` et de `queue` dans serve.go, cli.go, queue_cli.go
 - [ ] T032 Vérifier SC-005 : aucun numéro, alias, nom ni texte dans les journaux de `serve` (test dédié sur le journal complet d'un scénario) dans serve_test.go
 - [ ] T033 `gofmt -l .`, `go vet ./...`, `go test ./...` ; binaire `CGO_ENABLED=0` ; quickstart.md étapes 1–11 sur base jetable avec faux téléphone

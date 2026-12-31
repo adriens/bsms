@@ -35,6 +35,9 @@ func (m *tuiModel) renderCells(v *tuiView) {
 	case viewContacts, viewGroups:
 		m.renderBookCells(v)
 		return
+	case viewInbox:
+		m.renderInboxCells(v)
+		return
 	case viewQueue:
 		headers, row = pendingHeaders, r.pendingRow
 	case viewHistory:
@@ -115,6 +118,8 @@ func (m *tuiModel) screen() string {
 		body = m.formLines(page)
 	case m.detail != nil:
 		body = m.detailLines()
+	case m.received != nil:
+		body = m.receivedLines()
 	case m.card != nil:
 		body = m.cardLines()
 	case m.members != nil:
@@ -179,7 +184,11 @@ func (m *tuiModel) tabsLine() string {
 	active := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(animPurple)
 	var b strings.Builder
 	for i, kind := range tuiViewOrder {
-		tab := fmt.Sprintf(" %d %s ", i+1, tuiViewTitles[kind])
+		title := tuiViewTitles[kind]
+		if kind == viewInbox && m.inboxUnread > 0 {
+			title += fmt.Sprintf(" (%d)", m.inboxUnread)
+		}
+		tab := fmt.Sprintf(" %d %s ", i+1, title)
 		if kind == m.cur {
 			tab = active.Render(tab)
 		} else {
@@ -226,6 +235,9 @@ func shortPath(p string) string {
 // countsLine shows the counters of every state (data-model.md,
 // tuiHeader.compteurs).
 func (m *tuiModel) countsLine() string {
+	if m.cur == viewInbox {
+		return fmt.Sprintf("%s · %s", plural(m.view().total, "reçu"), plural(m.inboxUnread, "non lu"))
+	}
 	if m.isBook() {
 		b := m.book
 		return fmt.Sprintf("%s · %d refus · %s", plural(b.contacts, "contact"), b.optedOut, plural(b.groups, "groupe"))
@@ -251,6 +263,9 @@ func (m *tuiModel) titleLeft() string {
 	if m.detail != nil {
 		return fmt.Sprintf("%s › #%d", tuiViewTitles[m.cur], m.detail.ID)
 	}
+	if m.received != nil {
+		return fmt.Sprintf("%s › #%d", tuiViewTitles[m.cur], m.received.ID)
+	}
 	if m.cur == viewQueue {
 		return tuiViewTitles[m.cur] + " · ordre d'envoi"
 	}
@@ -263,7 +278,7 @@ func (m *tuiModel) titleRight() string {
 	switch {
 	case m.form != nil:
 		return "Tab/Maj-Tab : champ · Ctrl-S : enregistrer · Échap : annuler"
-	case m.detail != nil, m.card != nil:
+	case m.detail != nil, m.card != nil, m.received != nil:
 		return ""
 	case m.members != nil:
 		ms := m.members
@@ -313,7 +328,7 @@ func (m *tuiModel) statusLine() string {
 func (m *tuiModel) listLines(page int) []string {
 	v := m.view()
 	if v.len() == 0 {
-		what := map[string]string{viewContacts: "aucun contact", viewGroups: "aucun groupe"}[v.kind]
+		what := map[string]string{viewContacts: "aucun contact", viewGroups: "aucun groupe", viewInbox: "aucun SMS reçu"}[v.kind]
 		if what == "" {
 			what = "aucun SMS"
 		}
@@ -324,6 +339,8 @@ func (m *tuiModel) listLines(page int) []string {
 			return []string{"  carnet vide : a ajoute un contact, ou bsms contact import <fichier.vcf>"}
 		case v.kind == viewGroups:
 			return []string{"  aucun groupe : a en crée un"}
+		case v.kind == viewInbox:
+			return m.inboxEmpty()
 		}
 		return []string{"  " + what}
 	}
@@ -478,6 +495,12 @@ func (m *tuiModel) helpLines() []string {
 			"  e                              modifier le contact sélectionné",
 			"  x                              marquer ou lever le refus des SMS",
 			"  Suppr, Ctrl-D                  supprimer le contact sélectionné")
+	case m.cur == viewInbox:
+		lines = append(lines,
+			"  Entrée / Échap                 SMS en entier (le marque lu) / retour",
+			"  /                              filtrer sur alias, nom ou numéro de l'expéditeur",
+			"  ●  non lu · ⚑ demande de désinscription (bsms inbox stop <id> pour l'appliquer)",
+			"  lecture seule : rien n'est modifié sur le téléphone")
 	case m.cur == viewGroups:
 		lines = append(lines,
 			"  Entrée                         membres du groupe (Espace coche ou décoche)",
@@ -499,7 +522,7 @@ func (m *tuiModel) helpLines() []string {
 		lines = append(lines, "  Suppr, Ctrl-D                  effacer définitivement le SMS sélectionné")
 	}
 	return append(lines,
-		"  1 2 3 4 5, :file :history :dlq :contacts :groups   changer de vue",
+		"  1 à 6, :file :history :dlq :contacts :groups :inbox   changer de vue",
 		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
 		"  p                              lancer une passe d'envoi",
 		"  m                              masquer ou démasquer noms et numéros (démos)",

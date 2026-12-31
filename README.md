@@ -130,7 +130,8 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   date du commit, outil de build, version de Go, plateforme ; tout en `--json`) ;
   `bsms about` présente version, build et liens, après une courte animation dans
   un terminal (une touche la passe).
-- `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
+- `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm ; sinon
+  `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
 ## Carnet d'adresses

@@ -88,13 +88,13 @@ func (c *fakeClock) add(d time.Duration) {
 
 // testEnv is a throwaway database and transfer lock directory.
 type testEnv struct {
-	t       *testing.T
+	t       testing.TB
 	db      string
 	lockDir string
 	clock   *fakeClock
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func newTestEnv(t testing.TB) *testEnv {
 	t.Helper()
 	t.Setenv("BSMS_DEVICE", "")
 	dir := t.TempDir()

@@ -161,6 +161,13 @@ type pass struct {
 	verbose io.Writer
 	log     func(event)
 	opened  func() // called once the session is open
+	status  func(liveStatus)
+}
+
+func (ps pass) publish(s liveStatus) {
+	if ps.status != nil {
+		ps.status(s)
+	}
 }
 
 func (ps pass) emit(e event) {
@@ -174,6 +181,7 @@ func (ps pass) emit(e event) {
 func (ps pass) run(ctx context.Context) (passSummary, error) {
 	st := ps.st
 	sum := passSummary{Queue: st.queue}
+	start := time.Now()
 	expire := func() error {
 		expired, err := st.expireDue()
 		for i := range expired {
@@ -215,6 +223,7 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		return sum, errors.Join(err, countPending())
 	}
 
+	ps.publish(liveStatus{Phase: phaseConnecting, Since: start})
 	stepCtx, cancel := context.WithTimeout(ctx, ps.step)
 	addr, err := ps.pick(stepCtx)
 	var s session
@@ -247,6 +256,7 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		ps.opened()
 	}
 
+	done := 0
 	for ctx.Err() == nil {
 		if err := expire(); err != nil {
 			return sum, err
@@ -258,6 +268,15 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		if !ok {
 			break
 		}
+		if ps.status != nil {
+			pending, sending, err := st.countActive()
+			if err != nil {
+				return sum, err
+			}
+			ps.publish(liveStatus{Phase: phaseSending, ID: m.ID, Priority: m.Priority.String(),
+				Done: done, Total: done + pending + sending, Since: start})
+		}
+		done++
 		stepf(ps.verbose, "#%d : envoi (%s, %d SMS)", m.ID, m.Encoding, m.Segments)
 		sendCtx, cancel := context.WithTimeout(ctx, ps.step)
 		err = s.Send(sendCtx, m.Number, m.Text)
@@ -302,9 +321,20 @@ const (
 func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Duration) error) error {
 	st := ps.st
 	ps.emit(st.event("started", nil))
+	show := ps.publish // watch's own statuses do not mark a pass as busy
 	stopped := func() error {
+		show(liveStatus{Phase: phaseStopping})
 		ps.emit(st.event("stopped", nil))
 		return nil
+	}
+	// busy tells whether a pass did something since the last wait, so that
+	// "waiting since" survives the empty passes.
+	busy, idleSince := true, time.Time{}
+	if inner := ps.status; inner != nil {
+		ps.status = func(s liveStatus) {
+			busy = true
+			inner(s)
+		}
 	}
 	backoff, down := minDuration, false
 	ps.opened = func() {
@@ -332,9 +362,17 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 			wait = backoff
 			e := st.event("connect_failed", sum.failed)
 			e.Cause, e.RetryIn = causeOf(sum.connectErr), wait.String()
+			show(liveStatus{Phase: phaseRetrying, RetryAt: time.Now().Add(wait)})
 			ps.emit(e)
-		} else if sum.Device != nil {
-			backoff = minDuration
+			busy = true
+		} else {
+			if sum.Device != nil {
+				backoff = minDuration
+			}
+			if busy {
+				idleSince, busy = time.Now(), false
+			}
+			show(liveStatus{Phase: phaseWaiting, Since: idleSince})
 		}
 		for waited := minDuration; waited < wait; {
 			d := min(watchPoll, wait-waited)

@@ -31,9 +31,13 @@ func main() {
 
 // defaultStore opens $BSMS_DB, by default ~/.config/bsms/bsms.db.
 func defaultStore() (*store, error) {
-	retention, err := parseRetention(os.Getenv("BSMS_RETENTION"))
-	if err != nil {
-		return nil, err
+	// BSMS_RETENTION overrides the setting retention; 0 lets openStore read it.
+	var retention time.Duration
+	if env := os.Getenv("BSMS_RETENTION"); env != "" {
+		var err error
+		if retention, err = parseRetention("BSMS_RETENTION", env); err != nil {
+			return nil, err
+		}
 	}
 	path := os.Getenv("BSMS_DB")
 	if path == "" {

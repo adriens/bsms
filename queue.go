@@ -22,14 +22,17 @@ func parseDays(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
-// parseRetention parses BSMS_RETENTION (default 30 days).
-func parseRetention(s string) (time.Duration, error) {
+const defaultRetention = 30 * 24 * time.Hour
+
+// parseRetention parses a retention period ("30d", "72h"), from the setting
+// retention or BSMS_RETENTION (source, for the error); "" is the default.
+func parseRetention(source, s string) (time.Duration, error) {
 	if s == "" {
-		return 30 * 24 * time.Hour, nil
+		return defaultRetention, nil
 	}
 	d, err := parseDays(s)
 	if err != nil || d <= 0 {
-		return 0, usagef("BSMS_RETENTION invalide : %q (exemples : 30d, 72h)", s)
+		return 0, usagef("%s invalide : %q (exemples : 30d, 72h)", source, s)
 	}
 	return d, nil
 }

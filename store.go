@@ -115,7 +115,8 @@ CREATE INDEX sms_message ON sms (message_id);
 `}
 
 // openStore opens (creating it if needed) and migrates the database at path,
-// then purges the finished SMS older than retention.
+// then purges the finished SMS older than retention; 0 means the setting
+// retention (30 days by default).
 func openStore(path string, now func() time.Time, retention time.Duration) (*store, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -146,6 +147,16 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 	}
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			db.Close()
+			return nil, err
+		}
+	}
+	if st.retention == 0 {
+		v, err := getSetting(db, "retention")
+		if err == nil {
+			st.retention, err = parseRetention("réglage retention", v)
+		}
+		if err != nil {
 			db.Close()
 			return nil, err
 		}

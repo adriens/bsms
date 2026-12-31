@@ -529,3 +529,47 @@ func TestDataVersion(t *testing.T) {
 		t.Error("data_version inchangé après le commit d'une autre connexion")
 	}
 }
+
+func TestRetentionSetting(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	if err := st.setSetting("retention", "2d"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"0d", "-3d", "toujours"} {
+		if err := st.setSetting("retention", bad); exitCode(err) != 2 {
+			t.Errorf("%q accepté : %v", bad, err)
+		}
+	}
+	sent := func() int64 {
+		m := enqueue(t, st, "+687000001", low)
+		st.claimNext("AA:BB:CC:DD:EE:FF")
+		st.finish(m.ID, stateSent, "")
+		return m.ID
+	}
+	// kept reopens the database, as a new command does: override is
+	// BSMS_RETENTION, 0 when it is not set.
+	kept := func(id int64, override time.Duration) bool {
+		t.Helper()
+		st, err := openStore(e.db, e.clock.now, override)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		_, err = st.get(id)
+		return err == nil
+	}
+	a := sent()
+	e.clock.add(36 * time.Hour)
+	if !kept(a, 0) {
+		t.Error("purgé avant les 2 jours du réglage")
+	}
+	if kept(a, 24*time.Hour) {
+		t.Error("BSMS_RETENTION=1d n'a pas pris le dessus")
+	}
+	b := sent()
+	e.clock.add(49 * time.Hour)
+	if kept(b, 0) {
+		t.Error("conservé au-delà des 2 jours du réglage")
+	}
+}

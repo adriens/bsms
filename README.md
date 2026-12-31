@@ -302,16 +302,20 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
   à partir d'un SMS effacé, ainsi que les contacts, groupes et réglages.
 - `delete` traite chaque numéro : un numéro introuvable est signalé comme avec
   `queue cancel`, les autres sont effacés, et le code de sortie vaut 1.
-- La purge automatique des SMS terminés (`BSMS_RETENTION`) est inchangée.
+- La purge automatique des SMS terminés (réglage `retention`) est inchangée.
 
 ### Base de données
 
 - SQLite dans `~/.config/bsms/bsms.db` (dossier `0700`, fichiers `0600`) ;
   autre chemin : `BSMS_DB=/chemin/bsms.db`. Elle contient les numéros et les
   textes : ne la partagez pas.
-- Les SMS terminés sont purgés après 30 jours : `BSMS_RETENTION=7d` (ou `72h`).
-- Pas de fichier de configuration : options et variables d'environnement
-  (`BSMS_DEVICE`, `BSMS_DB`, `BSMS_RETENTION`).
+- Les SMS terminés (envoyés, rejetés, expirés…) sont supprimés après 30 jours :
+  `bsms config set retention 7d` (ou `72h`, `90d`) ; `bsms config unset
+  retention` revient aux 30 jours. La variable `BSMS_RETENTION`, si elle est
+  définie, prend le dessus (`bsms config get` le signale).
+- Pas de fichier de configuration : réglages dans la base (`bsms config`),
+  options et variables d'environnement (`BSMS_DEVICE`, `BSMS_DB`,
+  `BSMS_RETENTION`).
 
 ### Service systemd (utilisateur)
 

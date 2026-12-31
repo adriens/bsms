@@ -22,6 +22,7 @@ var eventLevels = map[string]slog.Level{
 	"expired":        slog.LevelWarn,
 	"connect_failed": slog.LevelWarn,
 	"unknown":        slog.LevelError,
+	"inbox_failed":   slog.LevelWarn,
 }
 
 func requestLevel(status int) slog.Level {
@@ -130,7 +131,13 @@ func (l *logSink) event(e event) {
 	}
 	attrs := []slog.Attr{slog.String("event", e.Event), slog.String("queue", e.Queue)}
 	if e.ID != 0 {
-		attrs = append(attrs, slog.Int64("id", e.ID), slog.String("priority", e.Priority))
+		attrs = append(attrs, slog.Int64("id", e.ID))
+	}
+	if e.Priority != "" {
+		attrs = append(attrs, slog.String("priority", e.Priority))
+	}
+	if e.Count != 0 {
+		attrs = append(attrs, slog.Int("count", e.Count))
 	}
 	if e.Cause != "" {
 		attrs = append(attrs, slog.String("cause", e.Cause))
@@ -149,13 +156,18 @@ func eventText(e event, st styles) string {
 	switch e.Event {
 	case "sent", "phone_back":
 		label = st.success.Render(label)
-	case "rejected", "unknown", "connect_failed":
+	case "rejected", "unknown", "connect_failed", "inbox_failed":
 		label = st.warning.Render(label)
 	}
 	parts := []string{label}
-	if e.ID != 0 {
+	switch {
+	case e.ID != 0 && e.Priority != "":
 		parts = append(parts, fmt.Sprintf("#%d %s", e.ID, e.Priority))
-	} else {
+	case e.ID != 0:
+		parts = append(parts, fmt.Sprintf("#%d", e.ID))
+	case e.Count != 0:
+		parts = append(parts, fmt.Sprintf("%d SMS", e.Count))
+	case !isInboxEvent(e.Event):
 		parts = append(parts, "file "+e.Queue)
 	}
 	if e.Cause != "" {
@@ -165,6 +177,11 @@ func eventText(e event, st styles) string {
 		parts = append(parts, "nouvel essai dans "+e.RetryIn)
 	}
 	return strings.Join(parts, "  ")
+}
+
+// isInboxEvent tells the events of the reception, which have no queue.
+func isInboxEvent(name string) bool {
+	return name == "sms_received" || strings.HasPrefix(name, "inbox_")
 }
 
 var eventLabelWidth = func() int {

@@ -86,6 +86,7 @@ type event struct {
 	State    string  `json:"state,omitempty"`
 	Cause    string  `json:"cause,omitempty"`
 	RetryIn  string  `json:"retry_in,omitempty"`
+	Count    int     `json:"count,omitempty"`
 }
 
 func (st *store) event(name string, m *queuedSMS) event {

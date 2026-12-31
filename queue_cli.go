@@ -326,6 +326,11 @@ var eventLabels = map[string]string{
 	"connect_failed": "connexion impossible",
 	"phone_back":     "téléphone de retour",
 	"stopped":        "arrêté",
+
+	"sms_received":          "SMS reçu",
+	"inbox_fetched":         "relève",
+	"inbox_failed":          "relève impossible",
+	"inbox_unread_restored": "remis en non lu",
 }
 
 // eventLogger writes one line per event: JSON Lines on stdout with --json,

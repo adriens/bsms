@@ -50,3 +50,37 @@ func bmessage(number, text string) string {
 		fmt.Sprintf("LENGTH:%d\r\n", len(msg)) + msg +
 		"END:BBODY\r\nEND:BENV\r\nEND:BMSG\r\n"
 }
+
+// parseBMessage returns the text of a received bMessage: the content of
+// each BEGIN:MSG … END:MSG block, joined, without the final CRLF (research
+// R2). It fails when the bMessage has no body.
+func parseBMessage(b []byte) (string, error) {
+	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	var parts []string
+	for {
+		start := strings.Index(s, "BEGIN:MSG\n")
+		if start < 0 {
+			break
+		}
+		s = s[start+len("BEGIN:MSG\n"):]
+		end := strings.Index(s, "\nEND:MSG")
+		if end < 0 {
+			if strings.HasPrefix(s, "END:MSG") {
+				parts = append(parts, "")
+				s = s[len("END:MSG"):]
+				continue
+			}
+			return "", errors.New("bMessage tronqué")
+		}
+		parts = append(parts, s[:end])
+		s = s[end+len("\nEND:MSG"):]
+	}
+	if len(parts) == 0 {
+		return "", errors.New("bMessage sans corps")
+	}
+	text := strings.Join(parts, "")
+	if !utf8.ValidString(text) {
+		return "", errors.New("bMessage : texte non UTF-8")
+	}
+	return text, nil
+}

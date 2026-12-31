@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -54,6 +55,8 @@ var apiRoutes = []apiRoute{
 	{"GET", "/messages/{id}", true, true, (*apiServer).getMessage},
 	{"GET", "/message/{id}", true, true, (*apiServer).getMessage},
 	{"DELETE", "/messages/{id}", true, true, (*apiServer).deleteMessage},
+	{"GET", "/inbox", true, true, (*apiServer).listInbox},
+	{"GET", "/inbox/{id}", true, true, (*apiServer).getInbox},
 	{"GET", "/health", false, true, (*apiServer).health},
 	{"GET", "/openapi.json", false, false, (*apiServer).openAPI},
 	{"GET", "/docs", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {
@@ -484,6 +487,103 @@ func (s *apiServer) listMessages(w http.ResponseWriter, r *http.Request) {
 	start := min(offset, len(docs))
 	docs = docs[start : start+min(limit, len(docs)-start)]
 	writeJSON(w, http.StatusOK, docs)
+}
+
+// listInbox lists the received SMS (contracts/api.md); it never marks them
+// read.
+func (s *apiServer) listInbox(w http.ResponseWriter, r *http.Request) {
+	f, err := s.inboxFilter(r.URL.Query())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	list, total, unread, err := s.st.listReceived(f)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	items, _, err := s.st.receivedWithSenders(list)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	doc := map[string]any{"sms": items, "total": total, "unread": unread}
+	if s.simulation {
+		doc["simulation"] = true
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (s *apiServer) inboxFilter(q url.Values) (inboxFilter, error) {
+	f := inboxFilter{Limit: 50}
+	for _, name := range []string{"since", "until"} {
+		v := q.Get(name)
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return f, badRequestf("%s invalide : date RFC 3339 attendue", name)
+		}
+		if name == "since" {
+			f.Since = t
+		} else {
+			f.Until = t
+		}
+	}
+	for name, dst := range map[string]*bool{"unread": &f.Unread, "stop": &f.Stop} {
+		if v := q.Get(name); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return f, badRequestf("%s invalide : true ou false", name)
+			}
+			*dst = b
+		}
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 100 {
+			return f, badRequestf("limit invalide : de 1 à 100")
+		}
+		f.Limit = n
+	}
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return f, badRequestf("offset invalide : entier positif ou nul")
+		}
+		f.Offset = n
+	}
+	if from := q["from"]; len(from) > 0 {
+		f.HasFrom = true
+		var err error
+		if f.Numbers, f.Senders, err = s.st.fromFilter(from); err != nil {
+			return f, badRequestf("from invalide : %v", err)
+		}
+	}
+	return f, nil
+}
+
+func (s *apiServer) getInbox(w http.ResponseWriter, r *http.Request) {
+	var m receivedSMS
+	err := errReceivedNotFound
+	if id, perr := strconv.ParseInt(r.PathValue("id"), 10, 64); perr == nil {
+		m, err = s.st.getReceived(id)
+	}
+	switch {
+	case errors.Is(err, errReceivedNotFound):
+		apiError(w, http.StatusNotFound, errReceivedNotFound.Error(), nil)
+		return
+	case err != nil:
+		writeError(w, err)
+		return
+	}
+	sd, err := resolveSender(s.st.db, m)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newReceivedJSON(m, sd))
 }
 
 func containsString(list []string, s string) bool {

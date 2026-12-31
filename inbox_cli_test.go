@@ -1,0 +1,164 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// receivedBook is the address book with five received SMS, the most
+// recent last: michele, paul|paulo (STOP, ambiguous), INFO, zoe (STOP),
+// an unknown number (stop).
+func receivedBook(t *testing.T) *testEnv {
+	t.Helper()
+	e := newTestEnv(t)
+	addressBook(e)
+	e.mustRun(&fakePhone{}, nil, "contact", "edit", "michele", "--client-id", "CRM-0001")
+	st := e.open()
+	now := st.now()
+	for i, m := range []struct {
+		sender, text string
+		ago          time.Duration
+	}{
+		{"+687000001", "Bonjour, à demain pour la livraison du colis", 3 * time.Hour},
+		{"+687000002", "STOP", 2 * time.Hour},
+		{"INFO", "Votre forfait", time.Hour},
+		{"+687000003", "STOP", 30 * time.Minute},
+		{"+687000099", "stop", 10 * time.Minute},
+	} {
+		if _, _, err := st.insertReceived(onePhone[0].Address, string(rune('1'+i)), m.sender, now.Add(-m.ago), m.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e
+}
+
+func TestInboxList(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{}
+	out := e.mustRun(f, nil, "inbox", "list")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 7 || !strings.HasPrefix(strings.TrimSpace(lines[1]), "5") ||
+		!strings.HasPrefix(strings.TrimSpace(lines[5]), "1") || lines[6] != "5 non lus" {
+		t.Fatalf("liste :\n%s", out)
+	}
+	for _, want := range []string{"michele — Michèle", "paul|paulo (ambigu)", "INFO", "+687000099", "⚑ désinscription",
+		"●", "« Bonjour, à demain po… »"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("manque %q :\n%s", want, out)
+		}
+	}
+	for args, want := range map[string]string{
+		"--from famille":               "4,2,1",
+		"--from INFO":                  "3",
+		"--from +687000099 --from zoe": "5,4",
+		"--stop":                       "5,4,2",
+		"--since 90m":                  "5,4,3",
+		"--until 2026-12-29":           "",
+		"--limit 2":                    "5,4",
+		"--unread --since 2026-12-30":  "5,4,3,2,1",
+	} {
+		doc := decode(t, e.mustRun(f, nil, append([]string{"inbox", "list", "--json"}, strings.Fields(args)...)...))
+		var ids []string
+		for _, s := range doc["sms"].([]any) {
+			ids = append(ids, fmt.Sprint(s.(map[string]any)["id"]))
+		}
+		if strings.Join(ids, ",") != want {
+			t.Errorf("%s : %v", args, ids)
+		}
+	}
+	// list never marks read; the JSON is that of the API.
+	doc := decode(t, e.mustRun(f, nil, "inbox", "list", "--json", "--from", "michele"))
+	m := doc["sms"].([]any)[0].(map[string]any)
+	from := m["from"].(map[string]any)
+	c := from["contact"].(map[string]any)
+	if doc["total"] != 1.0 || doc["unread"] != 1.0 || m["read"] != false ||
+		c["alias"] != "michele" || c["name"] != "Michèle" || c["client_id"] != "CRM-0001" || from["number"] != "+687000001" {
+		t.Errorf("JSON %v", doc)
+	}
+	doc = decode(t, e.mustRun(f, nil, "inbox", "list", "--json", "--from", "INFO"))
+	from = doc["sms"].([]any)[0].(map[string]any)["from"].(map[string]any)
+	if from["number"] != nil || from["contact"] != nil || from["sender"] != "INFO" {
+		t.Errorf("alphanumérique %v", from)
+	}
+	for _, args := range [][]string{{"--limit", "0"}, {"--since", "hier"}, {"--until", "7d"}} {
+		if _, _, code := e.run(f, nil, append([]string{"inbox", "list"}, args...)...); code != 2 {
+			t.Errorf("%v : code %d", args, code)
+		}
+	}
+	if _, _, code := e.run(f, nil, "inbox", "list", "--from", "inconnu"); code == 0 {
+		t.Errorf("--from inconnu : code %d", code)
+	}
+	// Masked: neither the full number nor the full text.
+	out = e.mustRun(f, nil, "inbox", "list", "--mask")
+	if strings.Contains(out, "+687000099") || strings.Contains(out, "livraison") {
+		t.Errorf("masqué :\n%s", out)
+	}
+}
+
+func TestInboxListEmpty(t *testing.T) {
+	e := newTestEnv(t)
+	out, errOut, code := e.run(&fakePhone{}, nil, "inbox", "list")
+	if code != 0 || out != "aucun SMS reçu\n" || !strings.Contains(errOut, inboxDisabledHint) {
+		t.Errorf("code %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestInboxShow(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{}
+	out := e.mustRun(f, nil, "inbox", "show", "1", "--keep-unread")
+	for _, want := range []string{"michele — Michèle (+687000001)", "CRM-0001", "Bonjour, à demain pour la livraison du colis"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("manque %q :\n%s", want, out)
+		}
+	}
+	if doc := decode(t, e.mustRun(f, nil, "inbox", "list", "--json")); doc["unread"] != 5.0 {
+		t.Errorf("--keep-unread a marqué lu : %v", doc["unread"])
+	}
+	if doc := decode(t, e.mustRun(f, nil, "inbox", "show", "1", "--json")); doc["read"] != true {
+		t.Errorf("show --json ne marque pas lu : %v", doc)
+	}
+	if out := e.mustRun(f, nil, "inbox", "list"); !strings.Contains(out, "4 non lus") {
+		t.Errorf("après show :\n%s", out)
+	}
+	if out := e.mustRun(f, nil, "inbox", "show", "4"); !strings.Contains(out, "demandée — bsms inbox stop 4 pour l'appliquer") {
+		t.Errorf("STOP :\n%s", out)
+	}
+	out = e.mustRun(f, nil, "inbox", "show", "1", "--mask")
+	if strings.Contains(out, "+687000001") || strings.Contains(out, "livraison") || strings.Contains(out, "CRM-0001") {
+		t.Errorf("masqué :\n%s", out)
+	}
+	if _, errOut, code := e.run(f, nil, "inbox", "show", "99"); code != 1 || !strings.Contains(errOut, "SMS reçu #99 introuvable") {
+		t.Errorf("inconnu : %d %s", code, errOut)
+	}
+}
+
+func TestInboxStop(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{}
+	out := e.mustRun(f, nil, "inbox", "stop", "4")
+	if !strings.Contains(out, "zoe refuse désormais les SMS (depuis le 31/12/2026, date du SMS reçu)") {
+		t.Errorf("stop :\n%s", out)
+	}
+	if c := decode(t, e.mustRun(f, nil, "contact", "show", "zoe", "--json")); c["contact"].(map[string]any)["sms_opt_out"] != true {
+		t.Errorf("contact %v", c)
+	}
+	if out := e.mustRun(f, nil, "inbox", "show", "4"); !strings.Contains(out, "appliquée le") {
+		t.Errorf("show après stop :\n%s", out)
+	}
+	if out := e.mustRun(f, nil, "inbox", "stop", "4"); !strings.Contains(out, "zoe refusait déjà les SMS depuis le 31/12/2026 : rien de changé") {
+		t.Errorf("déjà :\n%s", out)
+	}
+	for id, want := range map[string]string{
+		"1":  "le SMS #1 n'est pas une demande de désinscription",
+		"2":  "expéditeur ambigu : paul, paulo",
+		"5":  "expéditeur inconnu du carnet",
+		"99": "SMS reçu #99 introuvable",
+	} {
+		if _, errOut, code := e.run(f, nil, "inbox", "stop", id); code != 1 || !strings.Contains(errOut, want) {
+			t.Errorf("stop %s : %d %s", id, code, errOut)
+		}
+	}
+}

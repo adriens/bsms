@@ -27,6 +27,10 @@
     },
     {
       "name": "santé"
+    },
+    {
+      "name": "inbox",
+      "description": "SMS reçus (bsms 013)."
     }
   ],
   "paths": {
@@ -383,6 +387,144 @@
         "deprecated": true
       }
     },
+    "/inbox": {
+      "get": {
+        "summary": "SMS reçus",
+        "operationId": "listInbox",
+        "tags": [
+          "inbox"
+        ],
+        "description": "SMS reçus relevés par bsms serve, du plus récent au plus ancien. Ne marque jamais un SMS comme lu.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true,
+            "description": "Expéditeur : alias, groupe, numéro ou nom (répétable)."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "unread",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "stop",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Seulement les demandes de désinscription."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Les SMS reçus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/inbox/{id}": {
+      "get": {
+        "summary": "Un SMS reçu",
+        "operationId": "getInbox",
+        "tags": [
+          "inbox"
+        ],
+        "description": "Ne marque pas le SMS comme lu.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Le SMS reçu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedSMS"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Santé du service",
@@ -691,6 +833,107 @@
                 ]
               }
             }
+          }
+        }
+      },
+      "ReceivedSMS": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "sender": {
+                "type": "string",
+                "description": "Expéditeur tel que reçu (numéro ou nom alphanumérique)."
+              },
+              "number": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Numéro normalisé ; null pour un nom alphanumérique."
+              },
+              "contact": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "Le seul contact du carnet ayant ce numéro.",
+                "properties": {
+                  "alias": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "client_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "ambiguous": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Alias, si plusieurs contacts ont ce numéro."
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "stop_request": {
+            "type": "boolean",
+            "description": "Demande de désinscription (STOP…)."
+          },
+          "stop_applied_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "InboxList": {
+        "type": "object",
+        "properties": {
+          "sms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceivedSMS"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "unread": {
+            "type": "integer"
+          },
+          "simulation": {
+            "type": "boolean",
+            "description": "Présent avec bsms demo."
           }
         }
       }

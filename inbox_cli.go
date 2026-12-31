@@ -1,0 +1,305 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/spf13/cobra"
+)
+
+func newInboxCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "inbox",
+		Short: "Lit les SMS reçus par le téléphone (list, show, stop)",
+		Long: "Lit les SMS reçus, relevés depuis le téléphone par bsms serve et gardés dans la\n" +
+			"base locale. Rien n'est jamais modifié ni effacé sur le téléphone.\n\n" +
+			"La réception est désactivée par défaut : bsms config set inbox.enabled true. Seuls\n" +
+			"les SMS reçus après l'activation sont relevés. Réglages : inbox.interval (60s par\n" +
+			"défaut), inbox.retention (30d par défaut, 0 = illimitée).\n\n" +
+			"bsms inbox list ne marque rien comme lu ; bsms inbox show marque lu. Un SMS « STOP »\n" +
+			"est signalé (⚑) ; bsms inbox stop l'applique au contact.",
+		Example: "  bsms config set inbox.enabled true\n  bsms inbox list --unread\n" +
+			"  bsms inbox show 7\n  bsms inbox stop 6",
+		Args: cobra.ArbitraryArgs,
+		RunE: helpOrUsage(a.opts, a.stderr),
+	}
+	cmd.AddCommand(newInboxListCmd(a), newInboxShowCmd(a), newInboxStopCmd(a))
+	return cmd
+}
+
+// receivedJSON is a received SMS in the JSON outputs and the API
+// (contracts/api.md).
+type receivedJSON struct {
+	ID            int64        `json:"id"`
+	ReceivedAt    instant      `json:"received_at"`
+	FetchedAt     instant      `json:"fetched_at"`
+	From          receivedFrom `json:"from"`
+	Text          string       `json:"text"`
+	Read          bool         `json:"read"`
+	StopRequest   bool         `json:"stop_request"`
+	StopAppliedAt *instant     `json:"stop_applied_at"`
+}
+
+type receivedFrom struct {
+	Sender    string           `json:"sender"`
+	Number    *string          `json:"number"`
+	Contact   *receivedContact `json:"contact"`
+	Ambiguous []string         `json:"ambiguous"`
+}
+
+type receivedContact struct {
+	Alias    string  `json:"alias"`
+	Name     *string `json:"name"`
+	ClientID *string `json:"client_id"`
+}
+
+func newReceivedJSON(r receivedSMS, s sender) receivedJSON {
+	j := receivedJSON{ID: r.ID, ReceivedAt: r.ReceivedAt, FetchedAt: r.FetchedAt, Text: r.Text,
+		Read: r.ReadAt != nil, StopRequest: r.StopRequest, StopAppliedAt: r.StopAppliedAt,
+		From: receivedFrom{Sender: s.Raw, Number: s.Number, Ambiguous: s.Ambiguous}}
+	if c := s.Contact; c != nil {
+		j.From.Contact = &receivedContact{Alias: c.Alias, Name: contactRecipient(*c).Name, ClientID: c.ClientID}
+	}
+	return j
+}
+
+// receivedWithSenders resolves the sender of each SMS.
+func (st *store) receivedWithSenders(list []receivedSMS) ([]receivedJSON, []sender, error) {
+	out, senders := make([]receivedJSON, 0, len(list)), make([]sender, 0, len(list))
+	for _, r := range list {
+		s, err := resolveSender(st.db, r)
+		if err != nil {
+			return nil, nil, err
+		}
+		out, senders = append(out, newReceivedJSON(r, s)), append(senders, s)
+	}
+	return out, senders, nil
+}
+
+// parseInstant reads --since and --until: an RFC 3339 date, a day
+// (2027-01-01, local midnight; the next one with end) or, if ago, a
+// duration before now (30m, 7d).
+func parseInstant(flag, s string, now time.Time, ago, end bool) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation(time.DateOnly, s, time.Local); err == nil {
+		if end {
+			t = t.AddDate(0, 0, 1)
+		}
+		return t, nil
+	}
+	if ago {
+		if d, err := parseDays(s); err == nil && d > 0 {
+			return now.Add(-d), nil
+		}
+		return time.Time{}, usagef("%s invalide : %q (exemples : 2h, 7d, 2027-01-01, 2027-01-01T09:00:00+11:00)", flag, s)
+	}
+	return time.Time{}, usagef("%s invalide : %q (exemples : 2027-01-01, 2027-01-01T09:00:00+11:00)", flag, s)
+}
+
+const inboxDisabledHint = "réception désactivée : bsms config set inbox.enabled true"
+
+func newInboxListCmd(a *app) *cobra.Command {
+	var (
+		from         []string
+		since, until string
+		unread, stop bool
+		limit        int
+	)
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "Liste les SMS reçus, du plus récent au plus ancien (sans les marquer lus)",
+		Example: "  bsms inbox list\n  bsms inbox list --unread\n  bsms inbox list --from famille --since 7d\n" +
+			"  bsms inbox list --stop --json",
+		Args: usageArgs(cobra.NoArgs),
+	}
+	cmd.Flags().StringArrayVar(&from, "from", nil, "expéditeur : alias, groupe, numéro ou nom (répétable)")
+	cmd.Flags().StringVar(&since, "since", "", "reçus depuis : durée (2h, 7d) ou date (2027-01-01, RFC 3339)")
+	cmd.Flags().StringVar(&until, "until", "", "reçus jusqu'à cette date incluse (2027-01-01, RFC 3339)")
+	cmd.Flags().BoolVar(&unread, "unread", false, "seulement les non lus")
+	cmd.Flags().BoolVar(&stop, "stop", false, "seulement les demandes de désinscription")
+	cmd.Flags().IntVar(&limit, "limit", 20, "nombre maximal de SMS affichés")
+	cmd.RunE = func(*cobra.Command, []string) error {
+		if limit <= 0 {
+			return usagef("--limit doit être positif")
+		}
+		return a.withStore(func(st *store) error {
+			f := inboxFilter{Unread: unread, Stop: stop, Limit: limit}
+			var err error
+			if since != "" {
+				if f.Since, err = parseInstant("--since", since, st.now(), true, false); err != nil {
+					return err
+				}
+			}
+			if until != "" {
+				if f.Until, err = parseInstant("--until", until, st.now(), false, true); err != nil {
+					return err
+				}
+			}
+			if len(from) > 0 {
+				f.HasFrom = true
+				if f.Numbers, f.Senders, err = st.fromFilter(from); err != nil {
+					return err
+				}
+			}
+			list, total, unreadN, err := st.listReceived(f)
+			if err != nil {
+				return err
+			}
+			items, senders, err := st.receivedWithSenders(list)
+			if err != nil {
+				return err
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, map[string]any{"sms": items, "total": total, "unread": unreadN})
+			}
+			if len(list) == 0 {
+				printHuman(a.stdout, "aucun SMS reçu")
+				if c, err := st.inboxConfig(); err == nil && !c.Enabled {
+					printHuman(a.stderr, humanStyles(a.stderr).warning.Render(inboxDisabledHint))
+				}
+				return nil
+			}
+			r := newRenderer(a.stdout, st.now(), a.show())
+			rows := make([][]string, len(list))
+			for i, m := range list {
+				rows[i] = r.receivedRow(m, senders[i])
+			}
+			writeTable(a.stdout, receivedHeaders, rows)
+			if total > len(list) {
+				printHuman(a.stdout, fmt.Sprintf("%d sur %d affichés (--limit)", len(list), total))
+			}
+			if unreadN > 0 {
+				printHuman(a.stdout, plural(unreadN, "non lu"))
+			}
+			return nil
+		})
+	}
+	return cmd
+}
+
+var receivedHeaders = []string{"ID", "REÇU", "", "DE", "TEXTE", ""}
+
+func (r renderer) receivedRow(m receivedSMS, s sender) []string {
+	dot, flag := "", ""
+	if m.ReadAt == nil {
+		dot = r.st.success.Render("●")
+	}
+	if m.StopRequest {
+		flag = r.st.warning.Render("⚑ désinscription")
+		if m.StopAppliedAt != nil {
+			flag = r.st.disconnected.Render("⚑ appliquée")
+		}
+	}
+	return []string{fmt.Sprint(m.ID), r.when(m.ReceivedAt), dot, s.label(r.d), preview(cleanText(m.Text, false)), flag}
+}
+
+func newInboxShowCmd(a *app) *cobra.Command {
+	var keep bool
+	cmd := &cobra.Command{
+		Use:     "show <id>",
+		Short:   "Affiche un SMS reçu en entier et le marque lu",
+		Example: "  bsms inbox show 7\n  bsms inbox show 7 --keep-unread --json",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+	}
+	cmd.Flags().BoolVar(&keep, "keep-unread", false, "ne marque pas le SMS comme lu")
+	cmd.RunE = func(_ *cobra.Command, args []string) error {
+		id, err := parseID(args[0])
+		if err != nil {
+			return err
+		}
+		return a.withStore(func(st *store) error {
+			r, err := st.getReceived(id)
+			if errors.Is(err, errReceivedNotFound) {
+				return fmt.Errorf("SMS reçu #%d introuvable", id)
+			}
+			if err != nil {
+				return err
+			}
+			if !keep && r.ReadAt == nil {
+				if err := st.markReceivedRead(id); err != nil {
+					return err
+				}
+				if r, err = st.getReceived(id); err != nil {
+					return err
+				}
+			}
+			s, err := resolveSender(st.db, r)
+			if err != nil {
+				return err
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, newReceivedJSON(r, s))
+			}
+			d := a.show()
+			from := s.label(d)
+			if s.Contact != nil && s.Number != nil || len(s.Ambiguous) > 0 {
+				from += " (" + d.number(*s.Number) + ")"
+			}
+			var client, stopLine string
+			if s.Contact != nil {
+				client = d.secret(deref(s.Contact.ClientID))
+			}
+			switch {
+			case r.StopAppliedAt != nil:
+				stopLine = "appliquée le " + r.StopAppliedAt.Local().Format("2006-01-02 15:04")
+			case r.StopRequest:
+				stopLine = fmt.Sprintf("demandée — bsms inbox stop %d pour l'appliquer", r.ID)
+			}
+			writeFields(a.stdout,
+				[2]string{"id", fmt.Sprint(r.ID)},
+				[2]string{"reçu le", r.ReceivedAt.Local().Format("2006-01-02 15:04")},
+				[2]string{"de", from},
+				[2]string{"identifiant client", client},
+				[2]string{"texte", d.text(r.Text)},
+				[2]string{"désinscription", stopLine})
+			return nil
+		})
+	}
+	return cmd
+}
+
+func newInboxStopCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop <id>",
+		Short: "Applique une demande de désinscription reçue : le contact refuse désormais les SMS",
+		Long: "Applique la demande de désinscription d'un SMS reçu (STOP, ARRET, DESINSCRIRE…) :\n" +
+			"le seul contact du carnet ayant ce numéro refuse désormais les SMS, depuis la date du\n" +
+			"SMS reçu. Expéditeur inconnu ou partagé par plusieurs contacts : rien n'est fait.\n" +
+			"Annuler : bsms contact edit <alias> --sms-opt-out=false.",
+		Example: "  bsms inbox list --stop\n  bsms inbox stop 6",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			return a.withStore(func(st *store) error {
+				out, err := st.applyStop(id)
+				if errors.Is(err, errReceivedNotFound) {
+					return fmt.Errorf("SMS reçu #%d introuvable", id)
+				}
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]any{"contact": out.Contact, "already": out.Already})
+				}
+				since := "?"
+				if at := out.Contact.SMSOptOutAt; at != nil {
+					since = at.Local().Format("02/01/2006")
+				}
+				if out.Already {
+					printHuman(a.stdout, fmt.Sprintf("%s refusait déjà les SMS depuis le %s : rien de changé",
+						out.Contact.Alias, since))
+					return nil
+				}
+				printHuman(a.stdout, humanStyles(a.stdout).success.Render(fmt.Sprintf(
+					"%s refuse désormais les SMS (depuis le %s, date du SMS reçu)", out.Contact.Alias, since)))
+				return nil
+			})
+		},
+	}
+}

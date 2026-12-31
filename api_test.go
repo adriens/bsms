@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -443,5 +444,63 @@ func TestAPIOptOut(t *testing.T) {
 	if code, got, _ := at.do("GET", "/messages/"+doc["id"].(string), nil); code != 200 ||
 		!strings.Contains(fmt.Sprint(got), causeOptOut) {
 		t.Errorf("annulé : %d %v", code, got)
+	}
+}
+
+func TestAPIInbox(t *testing.T) {
+	at := newAPITest(t)
+	now := at.st.now()
+	for i, m := range [][2]string{{"+687000001", "Bonjour"}, {"INFO", "Votre forfait"}, {"+687000003", "STOP"}} {
+		if _, _, err := at.st.insertReceived(onePhone[0].Address, fmt.Sprint(i), m[0], now.Add(time.Duration(i-3)*time.Hour), m[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, doc, _ := at.do("GET", "/inbox", nil)
+	list, _ := doc["sms"].([]any)
+	if code != 200 || doc["total"] != 3.0 || doc["unread"] != 3.0 || len(list) != 3 || doc["simulation"] != nil {
+		t.Fatalf("%d %v", code, doc)
+	}
+	first := list[0].(map[string]any)
+	if first["text"] != "STOP" || first["stop_request"] != true || first["read"] != false {
+		t.Errorf("%v", first)
+	}
+	for query, want := range map[string]float64{
+		"?from=michele": 1, "?from=INFO&from=zoe": 2, "?stop=true": 1, "?unread=true&limit=1": 3,
+		"?since=" + url.QueryEscape(now.Add(-150*time.Minute).Format(time.RFC3339)): 2,
+		"?until=" + url.QueryEscape(now.Add(-150*time.Minute).Format(time.RFC3339)): 1,
+	} {
+		if code, doc, _ := at.do("GET", "/inbox"+query, nil); code != 200 || doc["total"] != want {
+			t.Errorf("%s : %d %v", query, code, doc)
+		}
+	}
+	if _, doc, _ := at.do("GET", "/inbox?limit=1&offset=1", nil); len(doc["sms"].([]any)) != 1 ||
+		doc["sms"].([]any)[0].(map[string]any)["text"] != "Votre forfait" {
+		t.Errorf("pagination %v", doc)
+	}
+	for _, q := range []string{"limit=0", "limit=101", "offset=-1", "since=hier", "unread=peut-être", "from=inconnu"} {
+		if code, doc, _ := at.do("GET", "/inbox?"+q, nil); code != 400 || doc["code"] != 400.0 {
+			t.Errorf("%s : %d %v", q, code, doc)
+		}
+	}
+	id := fmt.Sprint(first["id"])
+	code, doc, _ = at.do("GET", "/inbox/"+id, nil)
+	if c := doc["from"].(map[string]any)["contact"].(map[string]any); code != 200 || c["alias"] != "zoe" {
+		t.Errorf("%d %v", code, doc)
+	}
+	// The API never marks read.
+	if _, doc, _ := at.do("GET", "/inbox", nil); doc["unread"] != 3.0 {
+		t.Errorf("lu par l'API : %v", doc["unread"])
+	}
+	for _, bad := range []string{"99", "abc", "0"} {
+		if code, doc, _ := at.do("GET", "/inbox/"+bad, nil); code != 404 || doc["message"] != "SMS reçu introuvable" {
+			t.Errorf("%s : %d %v", bad, code, doc)
+		}
+	}
+	if code, _, _ := at.do("GET", "/inbox", nil, func(r *http.Request) { r.Header.Del("Authorization") }); code != 401 {
+		t.Errorf("sans authentification : %d", code)
+	}
+	at.api.simulation = true
+	if _, doc, _ := at.do("GET", "/inbox", nil); doc["simulation"] != true {
+		t.Errorf("démo %v", doc)
 	}
 }

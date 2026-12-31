@@ -93,7 +93,7 @@ func TestContactCLI(t *testing.T) {
 		t.Errorf("list vide : %q", out)
 	}
 
-	e.mustRun(f, nil, "send", "--queue", "michele", "Test")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "michele", "Test")
 	e.mustRun(f, nil, "contact", "edit", "michele", "--alias", "mimi", "--name", "", "--number", "+687000003")
 	out = e.mustRun(f, nil, "contact", "show", "mimi", "--json")
 	c := decode(t, out)["contact"].(map[string]any)

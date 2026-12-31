@@ -34,8 +34,8 @@ file default : 1 envoyé, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente
 affichage animé dans un terminal. Code 4 :
 
 ```text
-bsms: 1 SMS encore en attente : <cause>
 le SMS reste en file : il partira à la prochaine passe (bsms queue poll, ou le service)
+bsms: 1 SMS encore en attente : <cause>
 ```
 
 Le rappel « urgent » n'apparaît qu'avec `--no-poll`.

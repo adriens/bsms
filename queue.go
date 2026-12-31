@@ -109,6 +109,7 @@ type passSummary struct {
 	pickErr    error      // no phone could be chosen
 	connectErr error      // the phone could not be reached
 	failed     *queuedSMS // SMS charged with the connection failure
+	busy       bool       // the transfer lock was not obtained within lockWait
 }
 
 // err maps the summary to the exit code of queue poll (research R8).
@@ -120,6 +121,8 @@ func (s passSummary) err() error {
 		return fmt.Errorf("%d SMS : %w (bsms queue dlq)", s.Unknown, errUnknown)
 	case s.Rejected > 0:
 		return fmt.Errorf("%d SMS rejeté(s) par le téléphone (bsms queue dlq)", s.Rejected)
+	case s.Pending > 0 && s.busy:
+		return fmt.Errorf("%d %w : %w", s.Pending, errPending, errTransferBusy)
 	case s.Pending > 0 && s.connectErr != nil:
 		return fmt.Errorf("%d %w : %s", s.Pending, errPending, causeOf(s.connectErr))
 	case s.Pending > 0:
@@ -157,11 +160,13 @@ type pass struct {
 	phone   phone
 	pick    func(context.Context) (string, error)
 	lockDir string
-	step    time.Duration // timeout of each step: session, one SMS
-	verbose io.Writer
-	log     func(event)
-	opened  func() // called once the session is open
-	status  func(liveStatus)
+	// lockWait bounds the wait for the transfer lock; 0 waits until ctx is done.
+	lockWait time.Duration
+	step     time.Duration // timeout of each step: session, one SMS
+	verbose  io.Writer
+	log      func(event)
+	opened   func() // called once the session is open
+	status   func(liveStatus)
 }
 
 func (ps pass) publish(s liveStatus) {
@@ -204,7 +209,16 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		return sum, err
 	}
 
-	release, err := acquireTransferLock(ctx, ps.lockDir)
+	lockCtx, cancelLock := ctx, context.CancelFunc(func() {})
+	if ps.lockWait > 0 {
+		lockCtx, cancelLock = context.WithTimeout(ctx, ps.lockWait)
+	}
+	release, err := acquireTransferLock(lockCtx, ps.lockDir)
+	cancelLock()
+	if errors.Is(err, errTransferBusy) && ctx.Err() == nil && ps.lockWait > 0 {
+		sum.busy = true
+		return sum, countPending()
+	}
 	if err != nil {
 		return sum, err
 	}

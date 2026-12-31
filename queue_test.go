@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -352,7 +353,7 @@ func TestWatchJSON(t *testing.T) {
 func TestWatchHidesAlias(t *testing.T) {
 	e := newTestEnv(t)
 	addressBook(e)
-	e.mustRun(&fakePhone{}, nil, "send", "--queue", "--force", "famille", "Repas")
+	e.mustRun(&fakePhone{}, nil, "send", "--queue", "--no-poll", "--force", "famille", "Repas")
 	defer func(s func(context.Context, time.Duration) error) { watchSleep = s }(watchSleep)
 	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
 	for _, args := range [][]string{{"--json"}, {}} {
@@ -572,9 +573,9 @@ func TestQueuePurgeCLI(t *testing.T) {
 		t.Errorf("vide : %d %q", code, out)
 	}
 	e.mustRun(f, nil, "contact", "add", "michele", "+687000001")
-	e.mustRun(f, nil, "send", "--queue", "--priority", "urgent", "michele", "secret 1")
-	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 2")
-	e.mustRun(f, nil, "send", "--queue", "+687000003", "secret 3")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "--priority", "urgent", "michele", "secret 1")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000002", "secret 2")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000003", "secret 3")
 
 	for _, args := range [][]string{{"queue", "purge"}, {"queue", "purge", "--json"}} {
 		out, errOut, code := e.run(f, nil, args...)
@@ -607,8 +608,8 @@ func TestQueuePurgeCLI(t *testing.T) {
 
 	// --force --json, with one SMS being sent left in place.
 	setInteractive(t, false)
-	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 4")
-	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 5")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000002", "secret 4")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000002", "secret 5")
 	st := e.open()
 	st.claimNext("AA:BB:CC:DD:EE:FF")
 	out, _, code = e.run(f, nil, "queue", "purge", "--force", "--json")
@@ -628,12 +629,12 @@ func TestQueuePurgeCLI(t *testing.T) {
 func TestQueuePurgeAllCLI(t *testing.T) {
 	e := newTestEnv(t)
 	f := &fakePhone{devices: onePhone}
-	e.mustRun(f, nil, "send", "--queue", "+687000001", "a")
-	e.mustRun(f, nil, "send", "--queue", "+687000002", "b")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000001", "a")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000002", "b")
 	e.mustRun(f, nil, "queue", "poll")
-	e.mustRun(f, nil, "send", "--queue", "+687000003", "c")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000003", "c")
 	e.mustRun(f, nil, "queue", "cancel", "3")
-	e.mustRun(f, nil, "send", "--queue", "+687000003", "d")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000003", "d")
 
 	setInteractive(t, true)
 	out, errOut, code := e.run(f, strings.NewReader("o\n"), "queue", "purge", "--all")
@@ -657,7 +658,7 @@ func TestQueueDeleteCLI(t *testing.T) {
 	e := newTestEnv(t)
 	f := &fakePhone{devices: onePhone}
 	for i := range 5 {
-		e.mustRun(f, nil, "send", "--queue", fmt.Sprintf("+68700000%d", i+1), "secret")
+		e.mustRun(f, nil, "send", "--queue", "--no-poll", fmt.Sprintf("+68700000%d", i+1), "secret")
 	}
 	e.mustRun(f, nil, "queue", "cancel", "1")
 	e.mustRun(f, nil, "queue", "cancel", "2")
@@ -711,5 +712,156 @@ func TestQueueDeleteCLI(t *testing.T) {
 	}
 	if out, _, _ := e.run(f, nil, "queue", "list"); out != "file default : vide\n" {
 		t.Errorf("list %q", out)
+	}
+}
+
+// A bounded wait for the transfer lock leaves the SMS pending (research R3).
+func TestPassLockWait(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	m := enqueue(t, st, "+687000001", low)
+	release, err := acquireTransferLock(context.Background(), e.lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	f := &fakePhone{devices: onePhone}
+	ps := e.pass(st, f)
+	ps.lockWait = 200 * time.Millisecond
+	start := time.Now()
+	sum, err := ps.run(context.Background())
+	if err != nil || !sum.busy || sum.Pending != 1 || exitCode(sum.err()) != 4 || f.opened != 0 ||
+		!strings.Contains(sum.err().Error(), "un autre transfert Bluetooth est en cours") || time.Since(start) > time.Second {
+		t.Fatalf("%+v, %v, %v", sum, err, sum.err())
+	}
+	if m, _ = st.get(m.ID); m.State != statePending || m.Attempts != 0 {
+		t.Errorf("%+v", m)
+	}
+}
+
+// send --queue enqueues, then processes the whole queue (FR-001, FR-003, FR-006).
+func TestSendQueuePoll(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	up := &fakePhone{devices: onePhone}
+	e.mustRun(up, nil, "send", "--queue", "--no-poll", "+687000009", "ancien")
+	e.mustRun(up, nil, "send", "--queue", "--no-poll", "--priority", "urgent", "+687000008", "urgent")
+	out, errOut, code := e.run(up, nil, "send", "--queue", "michele", "secret")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "en file #3 ") ||
+		lines[1] != "file default : 3 envoyés, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if want := []string{"+687000008|urgent", "+687000009|ancien", "+687000001|secret"}; !slices.Equal(up.sent, want) {
+		t.Errorf("ordre %v", up.sent)
+	}
+	hidesContacts(t, errOut, lines[1])
+
+	// Unreachable phone: the SMS stays queued, exit code 4.
+	down := &fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")}
+	out, errOut, code = e.run(down, nil, "send", "--queue", "+687000002", "secret")
+	if code != 4 || !strings.Contains(out, "1 en attente") || !strings.Contains(errOut, stillQueuedHint) ||
+		!strings.Contains(errOut, "hôte injoignable") {
+		t.Errorf("injoignable : code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	st := e.open()
+	if m, _ := st.get(4); m.State != statePending {
+		t.Errorf("injoignable : %+v", m)
+	}
+	// Rejected: exit code 1; the reminder of an urgent SMS is only for --no-poll.
+	refused := &fakePhone{devices: onePhone, sendErr: errRefused}
+	if _, errOut, code := e.run(refused, nil, "send", "--queue", "--priority", "urgent", "+687000003", "x"); code != 1 ||
+		strings.Contains(errOut, "rappel") || len(refused.sent) != 2 {
+		t.Errorf("rejet : code %d, stderr %q, envois %v", code, errOut, refused.sent)
+	}
+	// A group is enqueued then sent in the same pass.
+	grp := &fakePhone{devices: onePhone}
+	if out := e.mustRun(grp, nil, "send", "--queue", "--force", "famille", "Repas"); len(grp.sent) != 4 ||
+		!strings.Contains(out, "4 SMS mis en file pour le groupe famille") || !strings.Contains(out, "4 envoyés") {
+		t.Errorf("groupe : %q, envois %v", out, grp.sent)
+	}
+}
+
+// One JSON document: the enqueued SMS and the summary of the pass (FR-009).
+func TestSendQueuePollJSON(t *testing.T) {
+	e := newTestEnv(t)
+	m := decode(t, e.mustRun(&fakePhone{devices: onePhone}, nil, "send", "--queue", "--json", "+687000001", "x"))
+	sms, _ := m["sms"].(map[string]any)
+	poll, _ := m["poll"].(map[string]any)
+	if m["queued"] != true || sms["id"] != 1.0 || poll["sent"] != 1.0 || poll["pending"] != 0.0 || poll["device"] != onePhone[0].Address {
+		t.Errorf("%v", m)
+	}
+	out, errOut, code := e.run(&fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")}, nil,
+		"send", "--queue", "--json", "+687000002", "x")
+	m = decode(t, out)
+	sms, _ = m["sms"].(map[string]any)
+	poll, _ = m["poll"].(map[string]any)
+	if code != 4 || errOut != "" || m["code"] != 4.0 || !strings.Contains(m["error"].(string), "encore en attente") ||
+		m["queued"] != true || sms["id"] != 2.0 || poll["pending"] != 1.0 {
+		t.Errorf("code %d, %v, stderr %q", code, m, errOut)
+	}
+}
+
+// --no-poll keeps the v0.5.0 behaviour (FR-004).
+func TestSendQueueNoPoll(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	out := e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000001", "x")
+	if f.opened != 0 || len(f.sent) != 0 || strings.Count(out, "\n") != 1 {
+		t.Errorf("ouvert %d, stdout %q", f.opened, out)
+	}
+	m := decode(t, e.mustRun(f, nil, "send", "--queue", "--no-poll", "--json", "+687000001", "x"))
+	if _, ok := m["poll"]; ok || f.opened != 0 {
+		t.Errorf("%v", m)
+	}
+	if _, errOut, code := e.run(f, nil, "send", "--no-poll", "+687000001", "x"); code != 2 ||
+		!strings.Contains(errOut, "--no-poll n'a de sens qu'avec --queue") || f.opened != 0 {
+		t.Errorf("sans --queue : code %d, %q", code, errOut)
+	}
+}
+
+// Another pass holds the transfer lock: send --queue returns within
+// --timeout, the SMS stays queued and is never sent twice (US3).
+func TestSendQueueBusy(t *testing.T) {
+	e := newTestEnv(t)
+	release, err := acquireTransferLock(context.Background(), e.lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePhone{devices: onePhone}
+	start := time.Now()
+	out, errOut, code := e.run(f, nil, "send", "--queue", "--timeout", "300ms", "+687000001", "x")
+	if code != 4 || f.opened != 0 || time.Since(start) > 1300*time.Millisecond ||
+		!strings.Contains(errOut, "un autre transfert Bluetooth est en cours") || !strings.Contains(out, "1 en attente") {
+		t.Fatalf("code %d, ouvert %d, stdout %q, stderr %q", code, f.opened, out, errOut)
+	}
+	release()
+	// The other pass sends it; the next send --queue does not send it again.
+	e.mustRun(f, nil, "queue", "poll")
+	e.mustRun(f, nil, "send", "--queue", "+687000002", "y")
+	if want := []string{"+687000001|x", "+687000002|y"}; !slices.Equal(f.sent, want) {
+		t.Errorf("envois %v", f.sent)
+	}
+}
+
+// Ctrl+C during send --queue: the SMS stays queued, code 4, and the JSON
+// still names it.
+func TestSendQueueInterrupted(t *testing.T) {
+	e := newTestEnv(t)
+	release, err := acquireTransferLock(context.Background(), e.lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	e.ctx = ctx
+	time.AfterFunc(100*time.Millisecond, cancel)
+	f := &fakePhone{devices: onePhone}
+	out, _, code := e.run(f, nil, "send", "--queue", "--json", "--timeout", "5s", "+687000001", "x")
+	m := decode(t, out)
+	sms, _ := m["sms"].(map[string]any)
+	poll, _ := m["poll"].(map[string]any)
+	if code != 4 || f.opened != 0 || sms["id"] != 1.0 || poll["pending"] != 1.0 || !strings.Contains(m["error"].(string), "passe interrompue") {
+		t.Errorf("code %d, %v", code, m)
 	}
 }

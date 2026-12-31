@@ -158,6 +158,7 @@ const urgentReminder = "rappel : ce SMS urgent partira au prochain traitement de
 func newSendCmd(a *app) *cobra.Command {
 	var (
 		dryRun, queued, force bool
+		noPoll                bool
 		prio, ttl             string
 	)
 	opts, stdout, stderr := a.opts, a.stdout, a.stderr
@@ -165,6 +166,11 @@ func newSendCmd(a *app) *cobra.Command {
 		Use:   "send <destinataire> [texte|-]",
 		Short: "Envoie un SMS à un numéro, un contact ou un groupe, ou le met en file avec --queue",
 		Long: "Envoie un SMS, ou le met en file avec --queue (voir bsms queue).\n\n" +
+			"Avec --queue, le SMS est enregistré dans la file, puis une passe de traitement part\n" +
+			"aussitôt (toute la file, par priorité, comme bsms queue poll) : s'il ne peut pas partir\n" +
+			"(téléphone injoignable, autre transfert en cours), il reste en file pour la passe suivante.\n" +
+			"Codes : ceux de bsms queue poll (0 envoyé, 4 encore en attente, 1 rejeté, 3 inconnu).\n" +
+			"--no-poll met seulement en file, sans contacter le téléphone.\n\n" +
 			"Le destinataire est un numéro (commence par +, un chiffre ou « ( », envoyé tel quel),\n" +
 			"ou l'alias d'un contact ou d'un groupe du carnet (voir bsms contact, bsms group).\n" +
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
@@ -175,6 +181,7 @@ func newSendCmd(a *app) *cobra.Command {
   uptime | bsms send +687000001
   bsms send --dry-run 06.00.00.00.01 -- "-1 °C ce matin"
   bsms send --queue --priority urgent --ttl 2h michele "Alerte"
+  bsms send --queue --no-poll michele "Plus tard"
   echo ok | bsms send --queue --force famille`,
 		Args:              usageArgs(cobra.RangeArgs(1, 2)),
 		Annotations:       map[string]string{stepTimeout: "true"},
@@ -187,6 +194,8 @@ func newSendCmd(a *app) *cobra.Command {
 				return usagef("--ttl n'a de sens qu'avec --queue")
 			case !queued && cmd.Flags().Changed("priority"):
 				return usagef("--priority n'a de sens qu'avec --queue")
+			case !queued && noPoll:
+				return usagef("--no-poll n'a de sens qu'avec --queue")
 			}
 			p, err := parsePriority(prio)
 			if err != nil {
@@ -245,7 +254,20 @@ func newSendCmd(a *app) *cobra.Command {
 					if err != nil {
 						return err
 					}
-					return a.printQueued(groupName, recipients, list, p)
+					if noPoll {
+						if opts.json {
+							return printJSON(stdout, queuedDoc(groupName, list))
+						}
+						a.printQueued(groupName, recipients, list)
+						if p == urgent {
+							printHuman(stderr, humanStyles(stderr).warning.Render(urgentReminder))
+						}
+						return nil
+					}
+					if !opts.json {
+						a.printQueued(groupName, recipients, list)
+					}
+					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list))
 				})
 			case dryRun && groupName != "":
 				if opts.json {
@@ -315,41 +337,79 @@ func newSendCmd(a *app) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&dryRun, "dry-run", false, "affiche le bMessage (ou les destinataires d'un groupe) sans rien envoyer")
-	f.BoolVar(&queued, "queue", false, "met le SMS en file d'attente au lieu de l'envoyer (voir bsms queue)")
+	f.BoolVar(&queued, "queue", false, "met le SMS en file d'attente puis traite la file (voir bsms queue)")
+	f.BoolVar(&noPoll, "no-poll", false, "avec --queue : met seulement en file, sans traiter la file")
 	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (avec --queue)")
 	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h (avec --queue)")
 	f.BoolVar(&force, "force", false, "envoie à un groupe sans demander confirmation")
 	return cmd
 }
 
-// printQueued reports the SMS just enqueued.
-func (a *app) printQueued(groupName string, recipients []recipient, list []queuedSMS, p priority) error {
-	if a.opts.json {
-		if groupName != "" {
-			return printJSON(a.stdout, map[string]any{"queued": true, "group": groupName, "sms": list})
-		}
-		return printJSON(a.stdout, map[string]any{"queued": true, "sms": list[0]})
+// queuedDoc is the JSON document of the SMS just enqueued.
+func queuedDoc(groupName string, list []queuedSMS) map[string]any {
+	if groupName != "" {
+		return map[string]any{"queued": true, "group": groupName, "sms": list}
 	}
+	return map[string]any{"queued": true, "sms": list[0]}
+}
+
+// printQueued reports the SMS just enqueued.
+func (a *app) printQueued(groupName string, recipients []recipient, list []queuedSMS) {
 	ok := humanStyles(a.stdout).success
 	if groupName != "" {
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("%s pour le groupe %s (#%d à #%d), priorité %s, échéance %s",
 			fmt.Sprintf("%d SMS mis en file", len(list)), groupName, list[0].ID, list[len(list)-1].ID,
-			p, list[0].Deadline.Local().Format("2006-01-02 15:04"))))
+			list[0].Priority, list[0].Deadline.Local().Format("2006-01-02 15:04"))))
 		ids := make([]int64, len(list))
 		for i, m := range list {
 			ids[i] = m.ID
 		}
 		writeRecipients(a.stdout, recipients, ids...)
-	} else {
-		m := list[0]
-		printHuman(a.stdout, ok.Render(fmt.Sprintf("en file #%d (file %s, priorité %s) pour %s, échéance %s",
-			m.ID, m.Queue, m.Priority, recipients[0].label(), m.Deadline.Local().Format("2006-01-02 15:04"))))
+		return
 	}
-	if p == urgent {
-		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(urgentReminder))
-	}
-	return nil
+	m := list[0]
+	printHuman(a.stdout, ok.Render(fmt.Sprintf("en file #%d (file %s, priorité %s) pour %s, échéance %s",
+		m.ID, m.Queue, m.Priority, recipients[0].label(), m.Deadline.Local().Format("2006-01-02 15:04"))))
 }
+
+const stillQueuedHint = "le SMS reste en file : il partira à la prochaine passe (bsms queue poll, ou le service)"
+
+// pollQueued runs the pass that follows send --queue (research R1–R6). The
+// lock wait is bounded by --timeout: a running service may hold it.
+func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any) error {
+	sum, perr := a.runPass(ctx, st, a.opts.timeout, false)
+	switch {
+	case perr != nil && ctx.Err() != nil:
+		// Interrupted (Ctrl+C, SIGTERM): the SMS is safely queued.
+		if n, _, err := st.countActive(); err == nil && n > 0 {
+			sum.Pending = n
+			perr = fmt.Errorf("%d %w : passe interrompue", sum.Pending, errPending)
+		}
+	case perr == nil:
+		perr = sum.err()
+	}
+	if a.opts.json {
+		doc["poll"] = sum
+		if perr != nil {
+			return queuedPollError{perr, doc}
+		}
+		return printJSON(a.stdout, doc)
+	}
+	if errors.Is(perr, errPending) {
+		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(stillQueuedHint))
+	}
+	return perr
+}
+
+// queuedPollError is a pass error after a successful send --queue: the JSON
+// error carries the enqueued SMS and the summary.
+type queuedPollError struct {
+	err error
+	doc map[string]any
+}
+
+func (e queuedPollError) Error() string { return e.err.Error() }
+func (e queuedPollError) Unwrap() error { return e.err }
 
 // groupResult is the outcome of a group send for one recipient.
 type groupResult struct {

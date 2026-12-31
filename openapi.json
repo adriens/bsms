@@ -669,6 +669,28 @@
           },
           "checks": {
             "type": "object"
+          },
+          "inbox": {
+            "type": "object",
+            "description": "Réception des SMS (jamais de numéro ni de texte).",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "last_fetch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "last_error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           }
         }
       }

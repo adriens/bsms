@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -209,4 +210,89 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		}
 	}
 	return res, nil
+}
+
+// inboxLockWait bounds serve's wait for the transfer lock: busy, the fetch
+// waits for the next loop.
+const inboxLockWait = 2 * time.Second
+
+// inboxLoop runs the fetches of serve, at most every inbox.interval, and
+// keeps the outcome of the last one for /health.
+type inboxLoop struct {
+	fetcher
+	mu        sync.Mutex
+	next      time.Time // zero: at once
+	lastFetch *instant
+	lastError *string
+}
+
+func (a *app) newInboxLoop(st *store, log func(event)) *inboxLoop {
+	l := &inboxLoop{fetcher: fetcher{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir,
+		lockWait: inboxLockWait, step: a.opts.timeout, verbose: a.verbose, log: log}}
+	l.yield = func() bool {
+		pending, sending, err := st.countActive()
+		return err == nil && pending+sending > 0
+	}
+	return l
+}
+
+// tick fetches if the reception is enabled and the interval elapsed. A
+// fetch stopped early is followed by another one at the next tick.
+func (l *inboxLoop) tick(ctx context.Context) {
+	c, err := l.st.inboxConfig()
+	if err != nil || !c.Enabled {
+		return
+	}
+	now := l.st.now()
+	l.mu.Lock()
+	due := !now.Before(l.next)
+	l.mu.Unlock()
+	if !due {
+		return
+	}
+	res, err := l.run(ctx)
+	if ctx.Err() != nil || errors.Is(err, errTransferBusy) {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.next = now.Add(c.Interval)
+	if res.StoppedEarly {
+		l.next = time.Time{}
+	}
+	l.lastFetch, l.lastError = &instant{now}, nil
+	if err != nil {
+		cause := causeOf(err)
+		l.lastError = &cause
+	}
+}
+
+// loop fetches until ctx is done, for serve --no-poll which has no
+// sending loop.
+func (l *inboxLoop) loop(ctx context.Context, every time.Duration) {
+	for ctx.Err() == nil {
+		l.tick(ctx)
+		if sleepCtx(ctx, every) != nil {
+			return
+		}
+	}
+}
+
+// inboxHealth is the reception in /health (contracts/api.md): never a
+// number nor a text.
+type inboxHealth struct {
+	Enabled   bool     `json:"enabled"`
+	LastFetch *instant `json:"last_fetch"`
+	LastError *string  `json:"last_error"`
+}
+
+func (l *inboxLoop) health() inboxHealth {
+	var h inboxHealth
+	if c, err := l.st.inboxConfig(); err == nil {
+		h.Enabled = c.Enabled
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h.LastFetch, h.LastError = l.lastFetch, l.lastError
+	return h
 }

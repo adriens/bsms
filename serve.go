@@ -161,6 +161,8 @@ func newServeCmd(a *app) *cobra.Command {
 			"Par défaut, serve envoie aussi la file en continu, comme queue poll --watch : chaque\n" +
 			"SMS mis en file (par l'API ou par bsms send) part dès que possible. --no-poll\n" +
 			"désactive l'envoi : les messages restent en file pour un autre processus.\n" +
+			"Si la réception est activée (bsms config set inbox.enabled true), serve relève\n" +
+			"aussi les SMS reçus, quand la file est vide, même avec --no-poll.\n" +
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
@@ -249,8 +251,17 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	if err := seedEvents(st, events); err != nil {
 		return err
 	}
+	logEvent := logs.event
+	if a.opts.json {
+		logEvent = func(e event) { jsonLine(e) }
+	}
+	logLoop := func(e event) {
+		events.add(e)
+		logEvent(e)
+	}
+	inbox := a.newInboxLoop(st, logLoop)
 	api := &apiServer{st: st, user: user, password: password, port: port, poll: poll,
-		tracker: tracker, events: events, simulation: demo != nil, masked: a.opts.mask,
+		tracker: tracker, events: events, simulation: demo != nil, masked: a.opts.mask, inbox: inbox,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -301,20 +312,14 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	go func() {
 		defer close(loopDone)
 		if !poll {
-			<-loopCtx.Done()
+			inbox.loop(loopCtx, servePoll)
 			return
 		}
 		ps := a.newPass(st, 0)
 		ps.wake, ps.every = wake, servePoll
-		logEvent := logs.event
-		if a.opts.json {
-			logEvent = func(e event) { jsonLine(e) }
-		}
-		ps.log = func(e event) {
-			events.add(e)
-			logEvent(e)
-		}
+		ps.log = logLoop
 		ps.status = tracker.set
+		ps.inbox = inbox.tick
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
 

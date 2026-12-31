@@ -47,12 +47,12 @@ dépendent toutes les histoires.
 
 ### Tests
 
-- [ ] T013 [P] [US1] serve_test.go : réception active → SMS relevé après l'intervalle et `sms_received` journalisé ; réception désactivée → aucun appel `Inbox` (US4 sc. 4) ; file non vide → l'envoi part avant la relève et la relève s'arrête dès qu'un SMS est mis en file (SC-003) ; téléphone en échec → `inbox_failed` sans contenu, `serve` continue et réessaie (FR-007), recul des envois inchangé
+- [X] T013 [P] [US1] serve_test.go : réception active → SMS relevé après l'intervalle et `sms_received` journalisé ; réception désactivée → aucun appel `Inbox` (US4 sc. 4) ; file non vide → l'envoi part avant la relève et la relève s'arrête dès qu'un SMS est mis en file (SC-003) ; téléphone en échec → `inbox_failed` sans contenu, `serve` continue et réessaie (FR-007), recul des envois inchangé
 
 ### Implementation
 
-- [ ] T014 [US1] queue.go : dans `pass.watch`, après une passe : si `inbox.enabled`, file vide et `inbox.interval` écoulé → relève sous le verrou de transfert (attente bornée, sinon reportée), dans sa propre session ; échec → `inbox_failed` (cause sans contenu), nouvel essai à l'intervalle suivant (research.md R6)
-- [ ] T015 [US1] serve.go et api.go : brancher le fetcher dans `serve` ; état de la dernière relève (`last_fetch`, `last_error`) exposé dans `/health` sous `inbox` (contracts/api.md) ; test dans api_test.go
+- [X] T014 [US1] queue.go : dans `pass.watch`, après une passe : si `inbox.enabled`, file vide et `inbox.interval` écoulé → relève sous le verrou de transfert (attente bornée, sinon reportée), dans sa propre session ; échec → `inbox_failed` (cause sans contenu), nouvel essai à l'intervalle suivant (research.md R6)
+- [X] T015 [US1] serve.go et api.go : brancher le fetcher dans `serve` ; état de la dernière relève (`last_fetch`, `last_error`) exposé dans `/health` sous `inbox` (contracts/api.md) ; test dans api_test.go
 
 **Checkpoint**: US1 complète (vérifiable par `sqlite3` ou par les tests).
 

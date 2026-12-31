@@ -183,7 +183,9 @@ func printHuman(w io.Writer, a ...any) {
 
 // writeTable writes rows under headers: rounded borders and colored headers
 // on a terminal, plain aligned columns otherwise (stable for grep and scripts).
+// Columns empty in every row are left out.
 func writeTable(w io.Writer, headers []string, rows [][]string) {
+	headers, rows = dropEmptyColumns(headers, rows)
 	st := humanStyles(w)
 	t := table.New().Headers(headers...).Rows(rows...)
 	if isTerminal(w) {
@@ -233,4 +235,28 @@ func writePlain(w io.Writer, t *table.Table, cols int, style func(lipgloss.Style
 	for line := range strings.SplitSeq(t.String(), "\n") {
 		lipgloss.Fprintln(w, strings.TrimRight(line, " "))
 	}
+}
+
+func dropEmptyColumns(headers []string, rows [][]string) ([]string, [][]string) {
+	var keep []int
+	for col := range headers {
+		for _, row := range rows {
+			if row[col] != "" {
+				keep = append(keep, col)
+				break
+			}
+		}
+	}
+	pick := func(cells []string) []string {
+		out := make([]string, len(keep))
+		for i, col := range keep {
+			out[i] = cells[col]
+		}
+		return out
+	}
+	kept := make([][]string, len(rows))
+	for i, row := range rows {
+		kept[i] = pick(row)
+	}
+	return pick(headers), kept
 }

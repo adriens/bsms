@@ -52,8 +52,12 @@ func newQueueListCmd(a *app) *cobra.Command {
 					printHuman(a.stdout, "file "+st.queue+" : vide")
 				}
 				r := newRenderer(a.stdout, st.now())
+				var rows [][]string
 				for _, m := range list {
-					printHuman(a.stdout, r.pendingLine(m))
+					rows = append(rows, r.pendingRow(m))
+				}
+				if rows != nil {
+					writeTable(a.stdout, pendingHeaders, rows)
 				}
 				return nil
 			})
@@ -104,8 +108,12 @@ func newQueueHistoryCmd(a *app) *cobra.Command {
 				printHuman(a.stdout, "file "+st.queue+" : historique vide")
 			}
 			r := newRenderer(a.stdout, st.now())
+			var rows [][]string
 			for _, m := range list {
-				printHuman(a.stdout, r.historyLine(m))
+				rows = append(rows, r.historyRow(m))
+			}
+			if rows != nil {
+				writeTable(a.stdout, historyHeaders, rows)
 			}
 			return nil
 		})
@@ -143,8 +151,12 @@ func newQueueDLQCmd(a *app) *cobra.Command {
 				return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": list, "totals": totals})
 			}
 			r := newRenderer(a.stdout, st.now())
+			var rows [][]string
 			for _, m := range list {
-				printHuman(a.stdout, r.dlqLine(m))
+				rows = append(rows, r.dlqRow(m))
+			}
+			if rows != nil {
+				writeTable(a.stdout, dlqHeaders, rows)
 			}
 			printHuman(a.stdout, fmt.Sprintf("DLQ file %s : %d SMS (résultat inconnu %d, expiré %d, rejeté %d)",
 				st.queue, totals[stateUnknown]+totals[stateExpired]+totals[stateRejected],
@@ -391,7 +403,7 @@ func pad(s string, n int) string {
 }
 
 func (r renderer) state(m queuedSMS) string {
-	label := pad(stateLabels[m.State], len("résultat inconnu"))
+	label := stateLabels[m.State]
 	switch m.State {
 	case stateSent:
 		return r.st.success.Render(label)
@@ -416,20 +428,27 @@ func smsRecipient(m queuedSMS) string {
 	return name + " (" + m.Number + ")"
 }
 
-func (r renderer) pendingLine(m queuedSMS) string {
-	parts := []string{fmt.Sprintf("#%d", m.ID), pad(m.Priority.String(), 6), smsRecipient(m), preview(m.Text)}
+var (
+	pendingHeaders = []string{"SMS", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "ÉTAT", "ÉCHÉANCE", "TENTATIVES", "ERREUR"}
+	historyHeaders = []string{"SMS", "ÉTAT", "FIN", "DESTINATAIRE", "TEXTE"}
+	dlqHeaders     = []string{"SMS", "ÉTAT", "FIN", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "TENTATIVES", "ERREUR", "REJOUÉ"}
+)
+
+func (r renderer) pendingRow(m queuedSMS) []string {
+	state := ""
 	if m.State == stateSending {
-		parts = append(parts, r.state(m))
-	} else {
-		parts = append(parts, "échéance "+r.when(m.Deadline))
+		state = r.state(m)
 	}
-	if m.Attempts > 0 {
-		parts = append(parts, fmt.Sprintf("tentatives %d", m.Attempts))
+	return []string{fmt.Sprintf("#%d", m.ID), m.Priority.String(), smsRecipient(m), preview(m.Text), state,
+		r.when(m.Deadline), attempts(m), deref(m.LastError)}
+}
+
+// attempts is empty for an SMS never tried.
+func attempts(m queuedSMS) string {
+	if m.Attempts == 0 {
+		return ""
 	}
-	if m.LastError != nil {
-		parts = append(parts, "("+*m.LastError+")")
-	}
-	return strings.Join(parts, "  ")
+	return fmt.Sprint(m.Attempts)
 }
 
 func (r renderer) finishedAt(m queuedSMS) string {
@@ -439,18 +458,15 @@ func (r renderer) finishedAt(m queuedSMS) string {
 	return m.FinishedAt.Local().Format("2006-01-02 15:04")
 }
 
-func (r renderer) historyLine(m queuedSMS) string {
-	return strings.Join([]string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), smsRecipient(m), preview(m.Text)}, "  ")
+func (r renderer) historyRow(m queuedSMS) []string {
+	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), smsRecipient(m), preview(m.Text)}
 }
 
-func (r renderer) dlqLine(m queuedSMS) string {
-	parts := []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), pad(m.Priority.String(), 6),
-		smsRecipient(m), preview(m.Text), fmt.Sprintf("tentatives %d", m.Attempts)}
-	if m.LastError != nil {
-		parts = append(parts, *m.LastError)
-	}
+func (r renderer) dlqRow(m queuedSMS) []string {
+	replayed := ""
 	if m.ReplayedAs != nil {
-		parts = append(parts, fmt.Sprintf("→ rejoué #%d", *m.ReplayedAs))
+		replayed = fmt.Sprintf("#%d", *m.ReplayedAs)
 	}
-	return strings.Join(parts, "  ")
+	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), m.Priority.String(),
+		smsRecipient(m), preview(m.Text), fmt.Sprint(m.Attempts), deref(m.LastError), replayed}
 }

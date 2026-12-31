@@ -462,8 +462,9 @@ func TestQueueManage(t *testing.T) {
 	}
 	out, _, _ := e.run(f, nil, "queue", "list")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "#3  urgent") ||
-		!strings.Contains(lines[1], "« premier SMS assez lo… »  échéance ") {
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "SMS  PRIORITÉ  DESTINATAIRE  TEXTE") ||
+		!regexp.MustCompile(`^#3 +urgent +\+687000003`).MatchString(lines[1]) ||
+		!regexp.MustCompile(`« premier SMS assez lo… » +\d{4}-`).MatchString(lines[2]) {
 		t.Errorf("list %q", out)
 	}
 	if out, _, code := e.run(f, nil, "queue", "cancel", "2"); code != 0 || out != "#2 annulé\n" {
@@ -491,7 +492,8 @@ func TestQueueManage(t *testing.T) {
 	e.run(f, nil, "queue", "poll") // stops at #3: session presumed lost
 	e.run(f, nil, "queue", "poll")
 	out, _, _ = e.run(f, nil, "queue", "dlq")
-	if !strings.Contains(out, "#3  résultat inconnu  ") || !strings.Contains(out, "tentatives 1  interrompu pendant le transfert") ||
+	if !regexp.MustCompile(`(?m)^#3 +résultat inconnu +`).MatchString(out) ||
+		!regexp.MustCompile(` 1 +interrompu pendant le transfert\n`).MatchString(out) ||
 		!strings.HasSuffix(out, "DLQ file default : 2 SMS (résultat inconnu 2, expiré 0, rejeté 0)\n") {
 		t.Errorf("dlq %q", out)
 	}
@@ -511,7 +513,7 @@ func TestQueueManage(t *testing.T) {
 		t.Errorf("replay JSON %v", m)
 	}
 	out, _, _ = e.run(f, nil, "queue", "history", "--state", "cancelled")
-	if !strings.HasPrefix(out, "#2  annulé") {
+	if !regexp.MustCompile(`\n#2 +annulé `).MatchString(out) {
 		t.Errorf("history %q", out)
 	}
 	for _, cmd := range []string{"list", "history", "dlq"} {

@@ -10,10 +10,23 @@ BlueZ et obexd, absents de macOS, Windows et WSL.
 
 ## Installation
 
-Archives pour Linux amd64, arm64 et armv7 dans les
-[releases GitHub](https://github.com/adriens/bsms/releases) (avec
+Paquets `.deb` et `.rpm` et archives pour Linux amd64, arm64 et armv7 dans
+les [releases GitHub](https://github.com/adriens/bsms/releases) (avec
 `checksums.txt`). Les releases sont **immuables** : une version publiée n'est
 jamais modifiée ; une correction donne une nouvelle version.
+
+```bash
+sudo apt install ./bsms_X.Y.Z_linux_amd64.deb      # Debian, Ubuntu, Raspberry Pi OS
+sudo dnf install ./bsms_X.Y.Z_linux_amd64.rpm      # Fedora, RHEL
+```
+
+Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`, et
+fournissent l'unité utilisateur `bsms-serve.service`
+(voir [Service systemd](#service-systemd-utilisateur)).
+
+Image conteneur multi-arch (`bsms serve` par défaut) :
+[`docker.io/rastadidi/bsms`](https://hub.docker.com/r/rastadidi/bsms)
+(voir [Conteneur](#conteneur-podmanquadlet)).
 
 Depuis les sources (Go et [go-task](https://taskfile.dev)) :
 
@@ -340,21 +353,18 @@ et refuse de l'associer aux champs `clé=valeur` : ajoutez `--ignore-stdin`
 
 ### Service systemd (utilisateur)
 
-`~/.config/systemd/user/bsms-serve.service` (remplace `bsms-queue.service`,
-dont il reprend l'envoi continu) :
+Les paquets `.deb`/`.rpm` installent `bsms-serve.service` (remplace
+`bsms-queue.service`, dont il reprend l'envoi continu) ; l'adresse du téléphone
+se met dans `~/.config/bsms/serve.env` :
 
-```ini
-[Unit]
-Description=bsms : API HTTP locale et envoi continu de la file
-
-[Service]
-ExecStart=%h/go/bin/bsms serve --json
-Environment=BSMS_DEVICE=AA:BB:CC:DD:EE:FF
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
+```bash
+echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env
+systemctl --user enable --now bsms-serve
 ```
+
+Sans paquet, copier [`packaging/bsms-serve.service`](packaging/bsms-serve.service)
+dans `~/.config/systemd/user/` en adaptant `ExecStart` (par exemple
+`%h/go/bin/bsms serve --json`).
 
 ### Conteneur (Podman/Quadlet)
 
@@ -368,7 +378,7 @@ verrous, avec la CLI de l'hôte. `~/.config/containers/systemd/bsms.container` :
 Description=bsms serve (conteneur)
 
 [Container]
-Image=localhost/bsms:latest
+Image=docker.io/rastadidi/bsms:latest
 Exec=serve --json
 Network=host
 UserNS=keep-id
@@ -391,6 +401,13 @@ systemctl --user daemon-reload && systemctl --user start bsms
 journalctl --user -u bsms -f     # journal JSON de serve
 ```
 
+L'image part de `distroless/static` (Debian 13, sans shell, utilisateur non
+root). Pour la construire depuis les sources :
+
+```bash
+podman build -t localhost/bsms --build-arg VERSION=$(git describe --tags) .
+```
+
 ## Codes de sortie
 
 | Code | Sens |
@@ -406,8 +423,11 @@ journalctl --user -u bsms -f     # journal JSON de serve
 ```bash
 task                     # lint, tests, build
 task release:check       # valide .goreleaser.yaml
-task release:snapshot    # archives locales dans dist/, sans publier
+task release:snapshot    # archives et paquets deb/rpm dans dist/, sans publier
 ```
 
 Publier une version : `git tag v0.2.0 && git push origin v0.2.0` ; le workflow
-`release` lance les tests puis GoReleaser.
+`release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`,
+image multi-arch poussée sur Docker Hub). Secrets du dépôt requis :
+`DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub
+« Read & Write », pas le mot de passe).

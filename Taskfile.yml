@@ -44,9 +44,9 @@ tasks:
       - '{{.GORELEASER}} check'
 
   release:snapshot:
-    desc: construit les archives localement dans dist/, sans publier
+    desc: construit archives et paquets deb/rpm dans dist/, sans image ni publication
     cmds:
-      - '{{.GORELEASER}} release --snapshot --clean'
+      - '{{.GORELEASER}} release --snapshot --clean --skip=docker'
 
   clean:
     desc: supprime bin/ et dist/

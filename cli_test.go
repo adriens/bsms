@@ -554,7 +554,7 @@ func TestHelpExamples(t *testing.T) {
 		{"contact"}, {"contact", "add"}, {"contact", "list"}, {"contact", "show"}, {"contact", "edit"},
 		{"contact", "rm"}, {"contact", "import"}, {"group"}, {"group", "create"}, {"group", "list"},
 		{"group", "show"}, {"group", "add"}, {"group", "remove"}, {"group", "rename"}, {"group", "rm"},
-		{"config"}, {"config", "get"}, {"config", "set"}, {"config", "unset"}, {"serve"}, {"tui"}, {},
+		{"config"}, {"config", "get"}, {"config", "set"}, {"config", "unset"}, {"serve"}, {"tui"}, {"about"}, {"version"}, {},
 	} {
 		out, _, code := runCLI(t, &fakePhone{}, nil, append(args, "--help")...)
 		if code != 0 || !strings.Contains(strings.ToLower(out), "example") || !strings.Contains(out, "bsms ") {

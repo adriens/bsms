@@ -17,6 +17,8 @@ tableau de bord et l'API comme `bsms serve`.
 ### Session 2027-01-01
 
 - Q: La base de démo est-elle conservée entre deux lancements ? → A: Oui, base permanente dédiée, réutilisée et complétée ; une option de remise à zéro repart d'une base neuve.
+- Q: Comment voir la démo dans la console terminal ? → A: `bsms demo --console` ouvre la console dans le même processus, simulation en fond et pages web toujours servies ; `bsms console --demo` ouvre aussi la console sur la base de démo depuis un autre terminal.
+- Q: Quel carnet fictif pour la démo ? → A: une trentaine de contacts à fiche complète (identifiant client CRM-0001…, e-mail @example.nc, organisation…) dont quelques-uns ont refusé les SMS ; le générateur les vise parfois pour montrer les refus.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -127,6 +129,32 @@ minute qu'avec le rythme par défaut.
 
 ---
 
+### User Story 5 - Voir la démo dans la console et sur le web (Priority: P2)
+
+L'utilisateur lance `bsms demo --console` : la console (file, contacts, groupes) s'ouvre dans le
+terminal et se met à jour au fil du trafic simulé, tandis que l'accueil et le tableau de bord
+restent ouverts dans le navigateur. Il peut aussi ouvrir la console depuis un autre terminal avec
+`bsms console --demo` pendant qu'une démo tourne.
+
+**Why this priority**: la console est l'autre vue vivante de la file ; elle complète le web.
+
+**Independent Test**: lancer `bsms demo --console`, ouvrir le tableau de bord dans le navigateur :
+les deux montrent les mêmes SMS et évoluent ensemble.
+
+**Acceptance Scenarios**:
+
+1. **Given** `bsms demo --console`, **When** la démo démarre, **Then** la console s'ouvre avec un
+   bandeau « SIMULATION », et les adresses web et identifiants restent affichés dans la console.
+2. **Given** la console de démo ouverte, **When** le générateur soumet des SMS, **Then** la console
+   les affiche sans action de l'utilisateur, comme le tableau de bord.
+3. **Given** la console de démo ouverte, **When** l'utilisateur quitte la console, **Then** la démo
+   entière s'arrête proprement (code 0).
+4. **Given** une démo lancée dans un terminal, **When** l'utilisateur lance `bsms console --demo`
+   dans un autre, **Then** la console montre la base de démo avec le bandeau « SIMULATION », et
+   jamais la vraie base.
+
+---
+
 ### Edge Cases
 
 - La vraie base de l'utilisateur ne doit jamais être utilisée par la démo, même si l'utilisateur
@@ -182,6 +210,16 @@ minute qu'avec le rythme par défaut.
   base : elle est créée au premier lancement, puis réutilisée et complétée aux lancements suivants
   (l'historique n'est créé que si la base est neuve), et reste consultable démo arrêtée. La remise
   à zéro (FR-013) la remplace par une base neuve.
+
+- **FR-017**: La base de démo MUST contenir une trentaine de contacts fictifs à fiche complète
+  (identifiant client, e-mail, nom affiché, organisation, fonction…) répartis en quelques groupes,
+  dont quelques contacts ayant refusé les SMS ; le générateur MUST viser parfois ces contacts, et
+  ces envois MUST être refusés exactement comme sur une vraie base.
+- **FR-018**: `bsms demo --console` MUST ouvrir la console dans le même processus que la démo,
+  à la place du journal, avec le trafic simulé en fond et l'accueil, le tableau de bord et l'API
+  toujours servis ; quitter la console MUST arrêter la démo proprement (code 0).
+- **FR-019**: `bsms console --demo` MUST ouvrir la console sur la base de démo ; la console MUST
+  afficher un bandeau « SIMULATION » dès qu'elle travaille sur une base de démo.
 
 ### Key Entities
 

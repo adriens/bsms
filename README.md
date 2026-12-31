@@ -633,6 +633,7 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
 
 ```bash
 task                     # lint, tests, build
+task vuln                # vulnérabilités connues atteignables (govulncheck), aussi en CI
 task release:check       # valide .goreleaser.yaml
 task release:snapshot    # archives et paquets deb/rpm dans dist/, sans publier
 ```

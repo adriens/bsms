@@ -18,6 +18,7 @@ jobs:
           go-version-file: go.mod
       - uses: go-task/setup-task@v2
       - run: task lint test build
+      - run: task vuln
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser

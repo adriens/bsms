@@ -98,11 +98,11 @@ func TestLiveEventLine(t *testing.T) {
 	at := time.Date(2026, 12, 31, 11, 52, 9, 0, time.Local)
 	got := liveEventLine(event{Time: instant{at}, Event: "connect_failed", ID: 14, Priority: "low",
 		Cause: "téléphone injoignable (délai dépassé)", RetryIn: "4s"}, newStyles(true))
-	want := "11:52:09  ⚠ connexion impossible  #14 low  téléphone injoignable (délai dépassé)  nouvel essai dans 4s"
+	want := "11:52:09  WARN   ⚠ connexion impossible  #14 low  téléphone injoignable (délai dépassé)  nouvel essai dans 4s"
 	if stripANSI(got) != want {
 		t.Errorf("%q\nattendu %q", stripANSI(got), want)
 	}
-	if got := stripANSI(liveEventLine(event{Time: instant{at}, Event: "phone_back", Queue: "default"}, newStyles(true))); got != "11:52:09  ↻ téléphone de retour  file default" {
+	if got := stripANSI(liveEventLine(event{Time: instant{at}, Event: "phone_back", Queue: "default"}, newStyles(true))); got != "11:52:09  INFO   ↻ téléphone de retour   file default" {
 		t.Errorf("%q", got)
 	}
 }

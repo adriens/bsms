@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"strings"
@@ -236,29 +237,15 @@ var eventSymbols = map[string]string{
 	"stopped":        "■",
 }
 
-// liveEventLine formats an event as a definitive line: same content as the
-// plain log, with a short time and a symbol.
+// liveEventLine formats an event as a definitive line: short time, level,
+// then the same content as the log.
 func liveEventLine(e event, st styles) string {
-	label := eventSymbols[e.Event] + " " + eventLabels[e.Event]
-	switch e.Event {
-	case "sent", "phone_back":
-		label = st.success.Render(label)
-	case "rejected", "unknown", "connect_failed":
-		label = st.warning.Render(label)
+	level, ok := eventLevels[e.Event]
+	if !ok {
+		level = slog.LevelInfo
 	}
-	parts := []string{st.disconnected.Render(e.Time.Local().Format("15:04:05")), label}
-	if e.ID != 0 {
-		parts = append(parts, fmt.Sprintf("#%d %s", e.ID, e.Priority))
-	} else {
-		parts = append(parts, "file "+e.Queue)
-	}
-	if e.Cause != "" {
-		parts = append(parts, e.Cause)
-	}
-	if e.RetryIn != "" {
-		parts = append(parts, "nouvel essai dans "+e.RetryIn)
-	}
-	return strings.Join(parts, "  ")
+	return st.disconnected.Render(e.Time.Local().Format(time.TimeOnly)) + "  " +
+		levelColors[level].Render(levelNames[level]) + "  " + eventText(e, st)
 }
 
 // elapsed formats a duration in French: "0,8 s", "1 min 12 s", "2 h 05 min".

@@ -12,18 +12,18 @@ terminés (historique et DLQ). Les SMS en cours d'envoi restent.
 |-----------|--------|------|
 | rien à supprimer | stdout `file default déjà vide` (avec `--all` : `file default : rien à effacer`) | 0 |
 | terminal, sans `--force` | stderr : annonce puis `Vider la file default ? [o/N] ` | — |
-| accepté (`o`/`oui`) ou `--force` | stdout `3 SMS retirés de la file default` ; avec `--all` : `12 SMS effacés de la file default (3 en attente, 7 envoyés, 2 rejetés)` | 0 |
+| accepté (`o`/`oui`) ou `--force` | stdout `3 SMS retirés de la file default` ; avec `--all` : `12 SMS effacés de la file default (en attente 3, envoyé 7, rejeté 2)` | 0 |
 | refus, fin d'entrée, Ctrl+C | erreur `vidage annulé, rien n'est effacé` | 1 |
 | hors terminal ou `--json`, sans `--force` | erreur d'usage `vider la file hors terminal : ajoute --force` | 2 |
 | SMS en cours laissé | stderr `#5 en cours d'envoi : laissé en place` | inchangé |
 | SMS ajoutés pendant la confirmation | stderr `2 SMS en attente ajoutés entre-temps : non retirés` | inchangé |
 
-Annonce (stderr) :
+Annonce (stderr ; la partie « SMS terminés » seulement avec `--all`) :
 
 ```text
-File default : 3 SMS en attente (1 urgent, 0 high, 2 low)
-                7 SMS envoyés, 2 rejetés          # avec --all seulement, états non nuls
-                #5 en cours d'envoi : laissé en place
+File default : 3 SMS en attente (urgent 1, high 0, low 2), 9 SMS terminés (envoyé 7, rejeté 2)
+#5 en cours d'envoi : laissé en place
+Vider la file default ? [o/N]
 ```
 
 JSON (`--json --force`) :
@@ -41,7 +41,7 @@ ignorés.
 |-----------|--------|------|
 | numéro invalide | erreur d'usage `identifiant invalide : "x"`, rien n'est fait | 2 |
 | uniquement des SMS terminés | stdout `#11 effacé` par SMS, sans question | 0 |
-| au moins un en attente, terminal, sans `--force` | stderr `Effacer les SMS en attente #12, #14 ? [o/N] ` | — |
+| au moins un en attente, terminal, sans `--force` | stderr `Effacer définitivement #12, #14 (en attente) ? [o/N] ` | — |
 | refus | erreur `effacement annulé, rien n'est effacé` (aucun SMS de la commande effacé) | 1 |
 | en attente, hors terminal ou `--json`, sans `--force` | erreur d'usage `effacer un SMS en attente hors terminal : ajoute --force` | 2 |
 | introuvable | stderr `#99 introuvable` (même message que `cancel`), les autres traités | 1 |

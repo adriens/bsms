@@ -15,13 +15,16 @@ import (
 func newQueueCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "queue",
-		Short: "Gère la file d'attente des SMS (list, history, dlq, poll, cancel, priority, replay)",
+		Short: "Gère la file d'attente des SMS (list, history, dlq, poll, cancel, priority, replay, delete, purge)",
 		Long: "Gère la file d'attente « default » des SMS mis en file par bsms send --queue.\n\n" +
 			"Les SMS partent par priorité (urgent avant high avant low, urgent étant absolu),\n" +
 			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll.\n" +
 			"Un SMS dont l'échéance (--ttl) est passée n'est jamais envoyé.\n" +
 			"La DLQ regroupe les SMS rejetés, au résultat inconnu ou expirés ; bsms queue replay\n" +
-			"en remet un en file.",
+			"en remet un en file.\n\n" +
+			"bsms queue cancel annule un SMS en attente en gardant une trace (état annulé) ;\n" +
+			"bsms queue delete et bsms queue purge suppriment définitivement. Les SMS terminés\n" +
+			"sont de toute façon purgés après BSMS_RETENTION (30 jours par défaut).",
 		Example: `  bsms send --queue --priority urgent +687000001 "Alerte"
   bsms queue list
   bsms queue poll
@@ -30,7 +33,7 @@ func newQueueCmd(a *app) *cobra.Command {
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
 	cmd.AddCommand(newQueueListCmd(a), newQueueHistoryCmd(a), newQueueDLQCmd(a), newQueuePollCmd(a),
-		newQueueCancelCmd(a), newQueuePriorityCmd(a), newQueueReplayCmd(a))
+		newQueueCancelCmd(a), newQueuePriorityCmd(a), newQueueReplayCmd(a), newQueueDeleteCmd(a), newQueuePurgeCmd(a))
 	return cmd
 }
 

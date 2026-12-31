@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -210,5 +211,156 @@ func TestAddressBookSchema(t *testing.T) {
 	st.db.QueryRow(`SELECT count(*) FROM group_member`).Scan(&n)
 	if n != 0 {
 		t.Errorf("%d appartenance(s) restante(s)", n)
+	}
+}
+
+func TestSecureDelete(t *testing.T) {
+	st := newTestEnv(t).open()
+	var on int
+	if err := st.db.QueryRow(`PRAGMA secure_delete`).Scan(&on); err != nil || on != 1 {
+		t.Errorf("secure_delete = %d, %v", on, err)
+	}
+}
+
+func pendingIDs(t *testing.T, st *store) []int64 {
+	t.Helper()
+	list, err := st.listPending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, m := range list {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+// FR-004, FR-012, edge case: the purge removes the announced pending SMS
+// only, never the one being sent nor one enqueued after the announce.
+func TestPurgeQueue(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	a := enqueue(t, st, "+687000001", urgent) // claimed below
+	enqueue(t, st, "+687000002", low)
+	enqueue(t, st, "+687000003", low)
+	d := enqueue(t, st, "+687000004", high)
+	st.cancel(d.ID)
+	if _, _, err := st.claimNext("AA:BB:CC:DD:EE:FF"); err != nil {
+		t.Fatal(err)
+	}
+	tg, err := st.purgeTargets(false)
+	if err != nil || tg.MaxID != 4 || tg.Pending[low] != 2 || tg.Pending[urgent] != 0 || len(tg.Finished) != 0 ||
+		!slices.Equal(tg.Sending, []int64{a.ID}) || tg.count() != 2 {
+		t.Fatalf("cible %+v %v", tg, err)
+	}
+	late := enqueue(t, st, "+687000005", low)
+	res, err := st.purgeQueue(tg, false)
+	if err != nil || !slices.Equal(res.IDs, []int64{2, 3}) || res.Removed[statePending] != 2 || res.Remaining != 1 ||
+		!slices.Equal(res.Sending, []int64{a.ID}) {
+		t.Fatalf("vidage %+v %v", res, err)
+	}
+	if ids := pendingIDs(t, st); !slices.Equal(ids, []int64{a.ID, late.ID}) {
+		t.Errorf("restent %v", ids)
+	}
+	if _, err := st.get(d.ID); err != nil {
+		t.Error("SMS annulé effacé sans --all")
+	}
+	// The SMS being sent finishes normally; a removed one is never claimed.
+	if m, err := st.finish(a.ID, stateSent, ""); err != nil || m.State != stateSent {
+		t.Errorf("finish %+v %v", m, err)
+	}
+	if m, ok, _ := st.claimNext("AA:BB:CC:DD:EE:FF"); !ok || m.ID != late.ID {
+		t.Errorf("claim %+v %v", m, ok)
+	}
+	if _, err := st.finish(2, stateSent, ""); err == nil {
+		t.Error("SMS retiré recréé par finish")
+	}
+}
+
+// FR-012: a claim and a purge racing for the same SMS: exactly one wins.
+func TestPurgeAgainstClaim(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	enqueue(t, st, "+687000001", low)
+	tg, _ := st.purgeTargets(false)
+	st.claimNext("AA:BB:CC:DD:EE:FF") // the pass wins
+	if res, err := st.purgeQueue(tg, false); err != nil || len(res.IDs) != 0 {
+		t.Errorf("SMS réservé retiré : %+v %v", res, err)
+	}
+	enqueue(t, st, "+687000002", low)
+	tg, _ = st.purgeTargets(false)
+	st.purgeQueue(tg, false) // the purge wins
+	if m, ok, err := st.claimNext("AA:BB:CC:DD:EE:FF"); ok || err != nil {
+		t.Errorf("SMS retiré réservé : %+v %v", m, err)
+	}
+}
+
+// US3, SC-005: --all erases history and DLQ, never contacts, groups,
+// settings, the SMS being sent nor other queues.
+func TestPurgeAll(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	st := e.open()
+	for range 3 {
+		enqueue(t, st, "+687000001", low)
+	}
+	st.claimNext("AA:BB:CC:DD:EE:FF")
+	st.finish(1, stateSent, "")
+	st.claimNext("AA:BB:CC:DD:EE:FF")
+	st.finish(2, stateRejected, "refusé")
+	st.claimNext("AA:BB:CC:DD:EE:FF") // #3 sending
+	enqueue(t, st, "+687000001", high)
+	st.db.Exec(`INSERT INTO queue (name, created_at) VALUES ('other', '2026-01-01T00:00:00Z')`)
+	st.db.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, state, enqueued_at, deadline)
+		VALUES ('other', '+687000009', 'x', 'gsm7', 1, 'pending', '2026-01-01', '2027-01-01')`)
+	count := func(table string) (n int) {
+		st.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n)
+		return
+	}
+	before := []int{count("contact"), count("contact_group"), count("group_member"), count("setting")}
+
+	tg, err := st.purgeTargets(true)
+	if err != nil || tg.Pending[high] != 1 || tg.Finished[stateSent] != 1 || tg.Finished[stateRejected] != 1 || tg.count() != 3 {
+		t.Fatalf("cible %+v %v", tg, err)
+	}
+	res, err := st.purgeQueue(tg, true)
+	if err != nil || !slices.Equal(res.IDs, []int64{1, 2, 4}) || res.Removed[stateSent] != 1 || res.Removed[statePending] != 1 {
+		t.Fatalf("vidage %+v %v", res, err)
+	}
+	after := []int{count("contact"), count("contact_group"), count("group_member"), count("setting")}
+	if !slices.Equal(before, after) || before[0] == 0 {
+		t.Errorf("carnet modifié : %v → %v", before, after)
+	}
+	if n := count("sms"); n != 2 { // #3 sending, other queue
+		t.Errorf("%d SMS restants", n)
+	}
+}
+
+// FR-005, FR-007, FR-010: delete by id, whatever the final state; sending,
+// unknown and other queues fail; replays survive their original.
+func TestDeleteSMS(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	a := enqueue(t, st, "+687000001", low)
+	st.claimNext("AA:BB:CC:DD:EE:FF")
+	st.finish(a.ID, stateRejected, "refusé")
+	r, _ := st.replay(a.ID, nil, e.clock.now().Add(time.Hour))
+	b := enqueue(t, st, "+687000002", low)
+	st.claimNext("AA:BB:CC:DD:EE:FF") // r: same priority and time as b, lower id
+	sending, _ := st.get(r.ID)
+	if sending.State != stateSending {
+		t.Fatalf("%+v", sending)
+	}
+	rep, err := st.deleteSMS([]int64{a.ID, b.ID, r.ID, 99})
+	want := []deletedSMS{{a.ID, stateRejected}, {b.ID, statePending}}
+	if err != nil || !slices.Equal(rep.Deleted, want) || len(rep.Failed) != 2 ||
+		rep.Failed[0].Error != "#2 en cours d'envoi : attends la fin de l'envoi" || rep.Failed[1].Error != "#99 introuvable" {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if r, err = st.get(r.ID); err != nil || r.ReplayOf != nil {
+		t.Errorf("rejeu %+v %v", r, err)
+	}
+	if _, err := st.cancel(99); err == nil || err.Error() != rep.Failed[1].Error {
+		t.Errorf("message différent de cancel : %v", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,7 +122,7 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 
 	dsn := "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) +
 		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)" +
-		"&_pragma=synchronous(FULL)&_txlock=immediate"
+		"&_pragma=synchronous(FULL)&_pragma=secure_delete(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("base de la file illisible : %w", err)
@@ -588,4 +589,196 @@ func (st *store) replay(id int64, p *priority, deadline time.Time) (queuedSMS, e
 		return orig, err
 	}
 	return st.get(newID)
+}
+
+// checkpoint copies the WAL into the database and empties it, so that the
+// deleted SMS no longer linger in the -wal file. It is best effort: another
+// connection may prevent it.
+func (st *store) checkpoint() {
+	st.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+}
+
+// purgeTarget is what a purge would remove, announced before confirmation.
+type purgeTarget struct {
+	MaxID    int64
+	Pending  map[priority]int
+	Finished map[string]int // by final state, with all only
+	Sending  []int64        // left in place
+}
+
+func (t purgeTarget) count() int {
+	n := 0
+	for _, c := range t.Pending {
+		n += c
+	}
+	for _, c := range t.Finished {
+		n += c
+	}
+	return n
+}
+
+// purgeStates are the states removed by a purge; never sending.
+func purgeStates(all bool) []string {
+	if all {
+		return append([]string{statePending}, finalStates...)
+	}
+	return []string{statePending}
+}
+
+func inStates(states []string) (string, []any) {
+	args := make([]any, len(states))
+	for i, s := range states {
+		args[i] = s
+	}
+	return "(?" + strings.Repeat(", ?", len(states)-1) + ")", args
+}
+
+// purgeTargets counts the SMS a purge would remove now.
+func (st *store) purgeTargets(all bool) (purgeTarget, error) {
+	t := purgeTarget{Pending: map[priority]int{}, Finished: map[string]int{}}
+	err := st.inTx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT coalesce(max(id), 0) FROM sms WHERE queue = ?`, st.queue).Scan(&t.MaxID); err != nil {
+			return err
+		}
+		in, args := inStates(append(purgeStates(all), stateSending))
+		rows, err := tx.Query(`SELECT id, state, priority FROM sms WHERE queue = ? AND state IN `+in+` ORDER BY id`,
+			append([]any{st.queue}, args...)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id    int64
+				state string
+				p     priority
+			)
+			if err := rows.Scan(&id, &state, &p); err != nil {
+				return err
+			}
+			switch state {
+			case stateSending:
+				t.Sending = append(t.Sending, id)
+			case statePending:
+				t.Pending[p]++
+			default:
+				t.Finished[state]++
+			}
+		}
+		return rows.Err()
+	})
+	return t, err
+}
+
+// purgeResult is the outcome of a purge.
+type purgeResult struct {
+	Queue     string         `json:"queue"`
+	All       bool           `json:"all"`
+	Removed   map[string]int `json:"removed"`
+	IDs       []int64        `json:"ids"`
+	Sending   []int64        `json:"sending"`
+	Remaining int            `json:"remaining"`
+}
+
+func (r purgeResult) count() int {
+	n := 0
+	for _, c := range r.Removed {
+		n += c
+	}
+	return n
+}
+
+// purgeQueue deletes the SMS announced by t: those of the purged states up to
+// t.MaxID, except the ones that were being sent. A single DELETE makes it
+// atomic against claimNext: an SMS is either removed or sent, never both.
+func (st *store) purgeQueue(t purgeTarget, all bool) (purgeResult, error) {
+	res := purgeResult{Queue: st.queue, All: all, Removed: map[string]int{}, IDs: []int64{}, Sending: t.Sending}
+	if res.Sending == nil {
+		res.Sending = []int64{}
+	}
+	in, args := inStates(purgeStates(all))
+	query := `DELETE FROM sms WHERE queue = ? AND id <= ? AND state IN ` + in
+	args = append([]any{st.queue, t.MaxID}, args...)
+	if len(t.Sending) > 0 {
+		query += ` AND id NOT IN (?` + strings.Repeat(", ?", len(t.Sending)-1) + `)`
+		for _, id := range t.Sending {
+			args = append(args, id)
+		}
+	}
+	rows, err := st.db.Query(query+` RETURNING id, state`, args...)
+	if err != nil {
+		return res, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id    int64
+			state string
+		)
+		if err := rows.Scan(&id, &state); err != nil {
+			return res, err
+		}
+		res.IDs = append(res.IDs, id)
+		res.Removed[state]++
+	}
+	if err := rows.Err(); err != nil {
+		return res, err
+	}
+	rows.Close()
+	slices.Sort(res.IDs)
+	if res.Remaining, _, err = st.countActive(); err != nil {
+		return res, err
+	}
+	st.checkpoint()
+	return res, nil
+}
+
+// deletedSMS is one SMS erased by deleteSMS, with its state at that moment.
+type deletedSMS struct {
+	ID    int64  `json:"id"`
+	State string `json:"state"`
+}
+
+type deleteFailure struct {
+	ID    int64  `json:"id"`
+	Error string `json:"error"`
+}
+
+// deleteReport is the outcome of deleteSMS.
+type deleteReport struct {
+	Queue   string          `json:"queue"`
+	Deleted []deletedSMS    `json:"deleted"`
+	Failed  []deleteFailure `json:"failed,omitempty"`
+}
+
+// deleteSMS erases the given SMS of the queue, whatever their state except
+// sending. Each unknown or sending SMS is a failure; the others are erased.
+func (st *store) deleteSMS(ids []int64) (deleteReport, error) {
+	rep := deleteReport{Queue: st.queue, Deleted: []deletedSMS{}}
+	err := st.inTx(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			var state string
+			err := tx.QueryRow(`DELETE FROM sms WHERE id = ? AND queue = ? AND state <> 'sending' RETURNING state`,
+				id, st.queue).Scan(&state)
+			if err == nil {
+				rep.Deleted = append(rep.Deleted, deletedSMS{id, state})
+				continue
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			msg := fmt.Sprintf("#%d en cours d'envoi : attends la fin de l'envoi", id)
+			if err := tx.QueryRow(`SELECT state FROM sms WHERE id = ? AND queue = ?`, id, st.queue).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+				msg = fmt.Sprintf("#%d introuvable", id)
+			} else if err != nil {
+				return err
+			}
+			rep.Failed = append(rep.Failed, deleteFailure{id, msg})
+		}
+		return nil
+	})
+	if err == nil && len(rep.Deleted) > 0 {
+		st.checkpoint()
+	}
+	return rep, err
 }

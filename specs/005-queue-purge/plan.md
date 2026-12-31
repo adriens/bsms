@@ -82,8 +82,9 @@ specs/005-queue-purge/
 store.go         # MODIFIÉ : DSN secure_delete ; purgeTargets (instantané : max id, nombres par
                  #   priorité/état, #n en cours) ; purgeQueue (DELETE … RETURNING conditionné) ;
                  #   deleteSMS (par numéro, refuse sending) ; checkpoint
-queue_cli.go     # MODIFIÉ : newQueuePurgeCmd, newQueueDeleteCmd, aide de `queue`
-wizard.go        # MODIFIÉ : confirmPurge, confirmDelete (réponse o/oui seulement)
+queue_erase.go   # NOUVEAU : newQueuePurgeCmd, newQueueDeleteCmd, deleteError, annonces
+queue_cli.go     # MODIFIÉ : enregistrement des 2 commandes, aide de `queue`
+wizard.go        # MODIFIÉ : confirmErase (--force, terminal, réponse o/oui seulement)
 output.go        # MODIFIÉ : JSON d'erreur de deleteError (effacés + échecs)
 store_test.go    # MODIFIÉ : atomicité face à claimNext, instantané, rejeu, contacts intacts
 queue_test.go    # MODIFIÉ : CLI (confirmation, refus, --force, --json, hors terminal, codes)

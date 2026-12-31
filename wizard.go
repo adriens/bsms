@@ -240,3 +240,33 @@ func groupWizard(ctx context.Context, p *prompter, st *store) (group, error) {
 	}
 	return st.createGroup(name, desc, aliases)
 }
+
+var (
+	errPurgeRefused  = errors.New("vidage annulé, rien n'est effacé")
+	errDeleteRefused = errors.New("effacement annulé, rien n'est effacé")
+)
+
+// confirmErase asks before erasing SMS for good. --force skips the question;
+// without it, off a terminal or with --json, it is a usage error (offTerminal
+// says what was attempted). announce, if set, writes what will be erased
+// before the question; only "o" or "oui" accept, anything else returns refused.
+func (a *app) confirmErase(ctx context.Context, force bool, offTerminal string, announce func(io.Writer),
+	question string, refused error) error {
+	if force {
+		return nil
+	}
+	if a.opts.json || !interactive(a.stdin, a.stderr) {
+		return usagef("%s : ajoute --force", offTerminal)
+	}
+	if announce != nil {
+		announce(a.stderr)
+	}
+	answer, err := newPrompter(a.stdin, a.stderr).ask(ctx, question)
+	if err != nil {
+		return refused
+	}
+	if s := strings.ToLower(answer); s != "o" && s != "oui" {
+		return refused
+	}
+	return nil
+}

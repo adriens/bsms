@@ -12,7 +12,7 @@ for i in 1 2 3; do /tmp/bsms send --queue +687000001 "test $i"; done
 ## 1. Vider la file (US1)
 
 ```bash
-/tmp/bsms queue purge              # annonce 4 SMS (1 urgent, 3 low) ; répondre n → rien ne change
+/tmp/bsms queue purge              # annonce 4 SMS (urgent 1, high 0, low 3) ; répondre n → rien ne change
 /tmp/bsms queue list               # toujours 4 SMS
 /tmp/bsms queue purge </dev/null   # hors terminal sans --force → code 2
 /tmp/bsms queue purge              # répondre o → « 4 SMS retirés de la file default »

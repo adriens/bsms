@@ -865,3 +865,39 @@ func TestSendQueueInterrupted(t *testing.T) {
 		t.Errorf("code %d, %v", code, m)
 	}
 }
+
+// A wake-up starts a pass at once, without waiting for the polling interval
+// (research R7); every sets the interval.
+func TestWatchWake(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	f := &fakePhone{devices: onePhone}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wake := make(chan struct{}, 1)
+	ps := e.pass(st, f)
+	ps.wake, ps.every = wake, time.Hour
+	var waits []time.Duration
+	sleep := func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		if len(f.sent) == 1 {
+			cancel()
+		}
+		if len(waits) == 1 {
+			enqueue(t, st, "+687000001", low)
+			wake <- struct{}{}
+		}
+		<-ctx.Done() // only a wake-up or the end of the test ends the wait
+		return ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() { done <- ps.watch(ctx, sleep) }()
+	select {
+	case err := <-done:
+		if err != nil || len(f.sent) != 1 || waits[0] != time.Hour {
+			t.Errorf("%v, envois %v, attentes %v", err, f.sent, waits)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pas de réveil")
+	}
+}

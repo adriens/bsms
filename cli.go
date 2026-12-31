@@ -59,7 +59,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 		Use:   "bsms",
 		Short: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth",
 		Long: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth (profil MAP),\n" +
-			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue).\n\n" +
+			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue), ou par une API\n" +
+			"HTTP locale compatible SMS Gateway (bsms serve).\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
 			"BSMS_RETENTION (conservation de l'historique, défaut 30d).\n" +
@@ -92,7 +93,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
-		newContactCmd(a), newGroupCmd(a), newConfigCmd(a))
+		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a))
 	return root
 }
 
@@ -169,6 +170,8 @@ func newSendCmd(a *app) *cobra.Command {
 			"Avec --queue, le SMS est enregistré dans la file, puis une passe de traitement part\n" +
 			"aussitôt (toute la file, par priorité, comme bsms queue poll) : s'il ne peut pas partir\n" +
 			"(téléphone injoignable, autre transfert en cours), il reste en file pour la passe suivante.\n" +
+			"Si bsms serve envoie la file de cette base, send --queue suit seulement ses SMS, envoyés\n" +
+			"par serve, jusqu'à --timeout.\n" +
 			"Codes : ceux de bsms queue poll (0 envoyé, 4 encore en attente, 1 rejeté, 3 inconnu).\n" +
 			"--no-poll met seulement en file, sans contacter le téléphone.\n\n" +
 			"Le destinataire est un numéro (commence par +, un chiffre ou « ( », envoyé tel quel),\n" +
@@ -210,23 +213,19 @@ func newSendCmd(a *app) *cobra.Command {
 				groupName  string
 			)
 			if isNumberLike(args[0]) {
-				number, err := normalizeNumber(args[0])
-				if err != nil {
-					return usageError{err}
-				}
-				recipients = []recipient{{Number: number}}
-			} else if err := a.withStore(func(st *store) error {
-				recipients, groupName, err = st.resolve(args[0])
-				return err
-			}); err != nil {
+				recipients, groupName, err = prepareRecipients(nil, args[0])
+			} else {
+				err = a.withStore(func(st *store) error {
+					recipients, groupName, err = prepareRecipients(st, args[0])
+					return err
+				})
+			}
+			if err != nil {
 				return err
 			}
-			if text, err = normalizeText(text); err != nil {
-				return usageError{err}
-			}
-			enc, n := smsSegments(text)
-			if n > maxSegments {
-				return usagef("texte trop long : %d SMS (maximum %d)", n, maxSegments)
+			text, enc, n, err := prepareText(text)
+			if err != nil {
+				return err
 			}
 			if groupName != "" && !dryRun && !force {
 				switch {
@@ -267,7 +266,7 @@ func newSendCmd(a *app) *cobra.Command {
 					if !opts.json {
 						a.printQueued(groupName, recipients, list)
 					}
-					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list))
+					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list), list)
 				})
 			case dryRun && groupName != "":
 				if opts.json {
@@ -345,6 +344,33 @@ func newSendCmd(a *app) *cobra.Command {
 	return cmd
 }
 
+// prepareRecipients turns a destination into its recipients: a number
+// (normalized, st unused), or a contact or group of the address book.
+// groupName is set for a group. Its errors are usage or not-found errors,
+// except database errors.
+func prepareRecipients(st *store, dest string) (recipients []recipient, groupName string, err error) {
+	if isNumberLike(dest) {
+		number, err := normalizeNumber(dest)
+		if err != nil {
+			return nil, "", usageError{err}
+		}
+		return []recipient{{Number: number}}, "", nil
+	}
+	return st.resolve(dest)
+}
+
+// prepareText normalizes a text and checks that it fits in maxSegments SMS.
+func prepareText(text string) (normalized, encoding string, segments int, err error) {
+	if text, err = normalizeText(text); err != nil {
+		return "", "", 0, usageError{err}
+	}
+	enc, n := smsSegments(text)
+	if n > maxSegments {
+		return "", "", 0, usagef("texte trop long : %d SMS (maximum %d)", n, maxSegments)
+	}
+	return text, enc, n, nil
+}
+
 // queuedDoc is the JSON document of the SMS just enqueued.
 func queuedDoc(groupName string, list []queuedSMS) map[string]any {
 	if groupName != "" {
@@ -374,9 +400,15 @@ func (a *app) printQueued(groupName string, recipients []recipient, list []queue
 
 const stillQueuedHint = "le SMS reste en file : il partira à la prochaine passe (bsms queue poll, ou le service)"
 
+const servedHint = "le SMS reste en file : bsms serve l'enverra dès que possible"
+
 // pollQueued runs the pass that follows send --queue (research R1–R6). The
-// lock wait is bounded by --timeout: a running service may hold it.
-func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any) error {
+// lock wait is bounded by --timeout: a running service may hold it. When a
+// bsms serve sends the queue of this database, it follows its SMS instead.
+func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS) error {
+	if s, ok := readServeState(st.path); ok && s.Poll {
+		return a.followQueued(ctx, st, doc, list)
+	}
 	sum, perr := a.runPass(ctx, st, a.opts.timeout, false)
 	switch {
 	case perr != nil && ctx.Err() != nil:
@@ -397,6 +429,68 @@ func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any) err
 	}
 	if errors.Is(perr, errPending) {
 		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(stillQueuedHint))
+	}
+	return perr
+}
+
+// followPoll is how often send --queue re-reads its SMS sent by serve.
+var followPoll = 250 * time.Millisecond
+
+// followQueued waits, at most --timeout, for bsms serve to send the SMS just
+// enqueued, and reports them like a pass (research R6).
+func (a *app) followQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS) error {
+	if !a.opts.json {
+		printHuman(a.stdout, "pris en charge par bsms serve")
+	}
+	ids := make([]int64, len(list))
+	for i, m := range list {
+		ids[i] = m.ID
+	}
+	wait, cancel := context.WithTimeout(ctx, a.opts.timeout)
+	defer cancel()
+	var sum passSummary
+	for {
+		current, err := st.getAll(ids)
+		if err != nil {
+			return err
+		}
+		sum = passSummary{Queue: st.queue}
+		for _, m := range current {
+			switch m.State {
+			case stateSent:
+				sum.Sent++
+				sum.Device = m.Device
+			case stateRejected:
+				sum.Rejected++
+			case stateUnknown:
+				sum.Unknown++
+			case stateExpired:
+				sum.Expired++
+			case statePending, stateSending:
+				sum.Pending++
+			}
+		}
+		if sum.Pending == 0 {
+			break
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(followPoll):
+			continue
+		}
+		break
+	}
+	perr := sum.err()
+	if a.opts.json {
+		doc["poll"], doc["via"] = sum, "serve"
+		if perr != nil {
+			return queuedPollError{perr, doc}
+		}
+		return printJSON(a.stdout, doc)
+	}
+	printSummaryLine(a.stdout, sum)
+	if errors.Is(perr, errPending) {
+		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(servedHint))
 	}
 	return perr
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func readCards(t *testing.T, path string) []vcard {
@@ -85,7 +86,7 @@ func TestPlanImport(t *testing.T) {
 		{FN: "Copie", Tels: []vcardTel{{"+687000102", nil}}},                    // number earlier in the file
 		{FN: "Faux", Tels: []vcardTel{{"abc", nil}}},                            // invalid number
 	}
-	plan, err := planImport(st.db, cards, false)
+	plan, err := planImport(st.db, cards, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,19 +104,65 @@ func TestPlanImport(t *testing.T) {
 	if plan[0].Alias != "michèle-dupont" || plan[0].Number != "+687000102" || plan[0].Note != "2 numéros : mobile retenu" {
 		t.Errorf("fiche 0 : %+v", plan[0])
 	}
-	if plan[8].Note != "nom tronqué à 100 caractères" || len([]rune(*plan[8].name)) != 100 {
+	if plan[8].Note != "nom tronqué à 100 caractères" || len([]rune(*plan[8].fields.DisplayName)) != 100 {
 		t.Errorf("nom long : %+v", plan[8])
 	}
 	if plan[6].Card != "2 Fast" {
 		t.Errorf("fiche sans alias : %+v", plan[6])
 	}
 
-	plan, err = planImport(st.db, cards[1:2], true)
+	plan, err = planImport(st.db, cards[1:2], true, time.Now())
 	if err != nil || plan[0].Action != actionReplaced {
 		t.Errorf("--replace : %+v %v", plan, err)
 	}
-	plan, err = planImport(st.db, cards[3:4], true)
+	plan, err = planImport(st.db, cards[3:4], true, time.Now())
 	if err != nil || plan[0].Action != actionSkipped {
 		t.Errorf("--replace sur un groupe : %+v %v", plan, err)
+	}
+}
+
+// US5: the vCard fields of a 2.1, 3.0 and 4.0 card; an invalid field is
+// dropped with a note; --replace keeps what never comes from a phone.
+func TestImportContactFields(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	out := e.mustRun(f, nil, "contact", "import", "testdata/contacts-fields.vcf")
+	if !strings.Contains(out, "3 ajoutés") || !strings.Contains(out, "zoé-test +687000103 (e-mail invalide ignoré ; anniversaire illisible ignoré)") {
+		t.Errorf("import : %q", out)
+	}
+	show := func(alias string) map[string]any {
+		return decode(t, e.mustRun(f, nil, "contact", "show", alias, "--json"))["contact"].(map[string]any)
+	}
+	want := map[string]map[string]any{
+		"jeanne-fictive": {"display_name": nil, "first_name": "Jeanne", "last_name": "Fictive", "email": "jeanne@example.nc",
+			"organization": "Example SARL", "title": "Gérante", "birthday": "--12-31", "label": "Jeanne Fictive"},
+		"paulo":    {"display_name": "Paulo", "first_name": "Paul", "email": "paul@example.nc", "birthday": "1990-02-15"},
+		"zoé-test": {"display_name": nil, "first_name": "Zoé", "email": nil, "birthday": nil},
+	}
+	for alias, fields := range want {
+		c := show(alias)
+		for k, v := range fields {
+			if c[k] != v {
+				t.Errorf("%s.%s = %v, attendu %v", alias, k, c[k], v)
+			}
+		}
+	}
+	e.mustRun(f, nil, "contact", "edit", "jeanne-fictive", "--client-id", "CRM-0001", "--language", "fr-NC",
+		"--note", "VIP", "--sms-opt-out")
+	e.mustRun(f, nil, "group", "create", "famille", "jeanne-fictive")
+	e.mustRun(f, nil, "contact", "import", "testdata/contacts-fields.vcf", "--replace")
+	c := show("jeanne-fictive")
+	if c["client_id"] != "CRM-0001" || c["language"] != "fr-NC" || c["note"] != "VIP" || c["sms_opt_out"] != true ||
+		c["sms_opt_out_at"] == nil || len(c["groups"].([]any)) != 1 || c["email"] != "jeanne@example.nc" {
+		t.Errorf("--replace : %v", c)
+	}
+}
+
+func TestVCardBirthday(t *testing.T) {
+	for in, want := range map[string]string{"--1231": "--12-31", "--12-31": "--12-31", "19901231": "1990-12-31",
+		"1990-12-31T08:00:00Z": "1990-12-31", "20231231T120000": "2023-12-31", "": ""} {
+		if got := vcardBirthday(in); got != want {
+			t.Errorf("%q → %q, attendu %q", in, got, want)
+		}
 	}
 }

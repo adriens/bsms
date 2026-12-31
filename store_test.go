@@ -573,3 +573,48 @@ func TestRetentionSetting(t *testing.T) {
 		t.Error("conservé au-delà des 2 jours du réglage")
 	}
 }
+
+// Migration 4: name becomes display_name, the new fields start empty, and
+// the CHECK constraints and the unique client id hold even in direct SQL.
+func TestMigrationContactFields(t *testing.T) {
+	e := newTestEnv(t)
+	all := migrations
+	t.Cleanup(func() { migrations = all })
+	migrations = all[:3]
+	st := e.open()
+	now := ts(e.clock.now())
+	if _, err := st.db.Exec(`INSERT INTO contact (alias, key, name, number, note, created_at, updated_at)
+		VALUES ('michele', 'michele', 'Michèle', '+687000001', 'voisine', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	migrations = all
+	st = e.open()
+	c, err := st.getContact("michele")
+	if err != nil || deref(c.DisplayName) != "Michèle" || deref(c.Note) != "voisine" || c.SMSOptOut ||
+		c.ClientID != nil || c.label() != "Michèle" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := st.db.Exec(`UPDATE contact SET client_id = 'CRM-0001'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO contact (alias, key, number, client_id, created_at, updated_at) VALUES ('paul', 'paul', '+687000002', 'CRM-0001', '` + now + `', '` + now + `')`,
+		`UPDATE contact SET email = 'pas-un-mail'`,
+		`UPDATE contact SET birthday = '1990-02-30'`,
+		`UPDATE contact SET birthday = '--02-30'`,
+		`UPDATE contact SET language = 'FR'`,
+		`UPDATE contact SET first_name = ' Michèle'`,
+		`UPDATE contact SET sms_opt_out = 1`,
+		`UPDATE contact SET sms_opt_out_at = '` + now + `'`,
+		`INSERT INTO sms (queue, number, text, encoding, segments, state, enqueued_at, deadline, ignore_opt_out)
+			VALUES ('default', '+687000001', 'a', 'gsm7', 1, 'pending', '` + now + `', '2099-01-01T00:00:00Z', 2)`,
+	} {
+		if _, err := st.db.Exec(q); err == nil {
+			t.Errorf("accepté : %s", q)
+		}
+	}
+	if _, err := st.db.Exec(`UPDATE contact SET birthday = '--02-29', sms_opt_out = 1, sms_opt_out_at = ?`, now); err != nil {
+		t.Errorf("29 février sans année : %v", err)
+	}
+}

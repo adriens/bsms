@@ -24,7 +24,7 @@ export BSMS_DB=$(mktemp -d)/bsms.db
 ```bash
 ./bsms contact add jeanne +687000002 --first-name Jeanne --last-name Fictive \
   --client-id CRM-0001 --email Jeanne@EXAMPLE.nc --organization "Exemple SARL" \
-  --title Gérante --birthday --12-31 --language FR-nc
+  --title Gérante --birthday=--12-31 --language FR-nc
 ./bsms contact show jeanne --json
 ```
 
@@ -57,7 +57,7 @@ puis `./bsms queue poll` (l'annulation a lieu même si le téléphone est injoig
 cause « refus des SMS du destinataire » ; celui avec `--ignore-opt-out` reste en attente.
 
 API : `./bsms serve --no-poll --port 18080` puis
-`curl -u user:pass -d '{"textMessage":{"text":"x"},"phoneNumbers":["jeanne"]}' http://127.0.0.1:18080/messages`
+`curl -u user:pass -H 'Content-Type: application/json' -d '{"textMessage":{"text":"x"},"phoneNumbers":["jeanne"]}' http://127.0.0.1:18080/messages`
 → 400 ; avec `"ignoreOptOut": true` → 202.
 
 ## 4. Import vCard (US5)

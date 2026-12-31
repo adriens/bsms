@@ -75,9 +75,10 @@ func (p *prompter) confirm(ctx context.Context, question string, def bool) (bool
 
 // confirmGroupSend lists the recipients of a group send on the prompter
 // output and asks for confirmation; only "o" or "oui" accept (FR-020).
-func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients []recipient) error {
+func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients, excluded []recipient) error {
 	fmt.Fprintf(p.out, "Groupe %s : %s\n", group, plural(len(recipients), "destinataire"))
 	writeRecipients(p.out, recipients)
+	writeExcluded(p.out, excluded)
 	answer, err := p.ask(ctx, fmt.Sprintf("Envoyer à ces %d destinataires ? [o/N] ", len(recipients)))
 	if err != nil {
 		return errCancelled
@@ -104,6 +105,18 @@ func writeRecipients(w io.Writer, recipients []recipient, ids ...int64) {
 		rows = append(rows, row)
 	}
 	writeTable(w, headers, rows)
+}
+
+// writeExcluded lists the members of a group left out because they refuse SMS.
+func writeExcluded(w io.Writer, excluded []recipient) {
+	if len(excluded) == 0 {
+		return
+	}
+	labels := make([]string, len(excluded))
+	for i, r := range excluded {
+		labels[i] = r.label()
+	}
+	fmt.Fprintln(w, "exclus (refus des SMS) : "+strings.Join(labels, ", "))
 }
 
 // askValid repeats a question until check accepts the answer; the error
@@ -154,12 +167,65 @@ func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error)
 	if err != nil {
 		return contact{}, err
 	}
-	name, err := p.askValid(ctx, "Nom affiché [facultatif] : ", func(s string) (string, error) { return s, validName(s) })
+	in := contactInput{Alias: &alias, Number: &number}
+	// optional asks a field that Enter skips; rule validates a non-empty answer.
+	optional := func(question string, rule func(string) (string, error), dst **string) error {
+		v, err := p.askValid(ctx, question, func(s string) (string, error) {
+			if strings.TrimSpace(s) == "" {
+				return "", nil
+			}
+			return rule(s)
+		})
+		if err == nil && v != "" {
+			*dst = &v
+		}
+		return err
+	}
+	rules := fieldRules(st.now())
+	if err := optional("Prénom [facultatif] : ", rules[1], &in.FirstName); err != nil {
+		return contact{}, err
+	}
+	if err := optional("Nom de famille [facultatif] : ", rules[2], &in.LastName); err != nil {
+		return contact{}, err
+	}
+	computed := contact{Alias: alias, FirstName: in.FirstName, LastName: in.LastName}.label()
+	if err := optional("Nom affiché ["+computed+"] : ", rules[0], &in.DisplayName); err != nil {
+		return contact{}, err
+	}
+	if err := optional("E-mail [facultatif, ex. jeanne@example.nc] : ", normEmail, &in.Email); err != nil {
+		return contact{}, err
+	}
+	err = optional("Identifiant client [facultatif, ex. CRM-0001] : ", func(s string) (string, error) {
+		v, err := normClientID(s)
+		if err != nil {
+			return "", err
+		}
+		return v, checkClientIDFree(st.db, &v, 0)
+	}, &in.ClientID)
 	if err != nil {
 		return contact{}, err
 	}
-	note, err := p.askValid(ctx, "Note [facultatif] : ", func(s string) (string, error) { return s, validNote(s) })
+	more, err := p.confirm(ctx, "Autres champs (organisation, fonction, anniversaire, langue) ? [o/N] ", false)
 	if err != nil {
+		return contact{}, err
+	}
+	if more {
+		for _, q := range []struct {
+			question string
+			rule     func(string) (string, error)
+			dst      **string
+		}{
+			{"Organisation [facultatif] : ", rules[5], &in.Organization},
+			{"Fonction [facultatif] : ", rules[6], &in.Title},
+			{"Anniversaire [facultatif, AAAA-MM-JJ ou --MM-JJ] : ", rules[7], &in.Birthday},
+			{"Langue [facultatif, ex. fr, fr-NC] : ", rules[8], &in.Language},
+		} {
+			if err := optional(q.question, q.rule, q.dst); err != nil {
+				return contact{}, err
+			}
+		}
+	}
+	if err := optional("Note [facultatif] : ", rules[9], &in.Note); err != nil {
 		return contact{}, err
 	}
 	var groups []string
@@ -179,12 +245,16 @@ func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error)
 		groups = strings.Fields(answer)
 	}
 	fmt.Fprintln(p.out)
-	writeFields(p.out, [2]string{"alias", alias}, [2]string{"nom", name}, [2]string{"numéro", number},
-		[2]string{"note", note}, [2]string{"groupes", strings.Join(groups, ", ")})
+	preview := contact{Alias: alias, Number: number, Groups: groups}
+	prevTexts := preview.texts()
+	for i, f := range in.texts() {
+		*prevTexts[i] = *f
+	}
+	writeFields(p.out, contactFields(preview)...)
 	if ok, err := p.confirm(ctx, "Enregistrer ? [O/n] ", true); err != nil || !ok {
 		return contact{}, errAborted
 	}
-	c, _, err := st.addContact(contactInput{Alias: &alias, Number: &number, Name: &name, Note: &note}, groups)
+	c, _, err := st.addContact(in, groups)
 	return c, err
 }
 

@@ -140,12 +140,17 @@ accepte un alias à la place du numéro.
 
 ```bash
 bsms config set country +687                  # indicatif des numéros locaux
-bsms contact add rastadidi +687000001 --name "Rastadidi"
+bsms contact add rastadidi +687000001 --display-name "Rastadidi"
+bsms contact add jeanne +687000002 --first-name Jeanne --last-name Fictive \
+  --client-id CRM-0001 --email jeanne@example.nc --organization "Example SARL" \
+  --title Gérante --birthday=--12-31 --language fr-NC
 bsms contact add paul "+33 6 39 98 00 01"     # contact à l'étranger
 bsms contact add                              # assistant interactif (terminal)
-bsms contact list rasta                       # filtre sur alias ou nom
+bsms contact list rasta                       # filtre sur alias, noms, organisation, numéro, identifiant client
 bsms contact show rastadidi --json
+bsms contact show --client-id CRM-0001        # retrouver la fiche liée au CRM
 bsms contact edit rastadidi --number +687000003
+bsms contact edit jeanne --email ""           # "" efface un champ
 bsms contact rm rastadidi
 bsms send rastadidi "À ce soir"               # alias au lieu du numéro
 ```
@@ -156,7 +161,32 @@ bsms send rastadidi "À ce soir"               # alias au lieu du numéro
   (`vouliez-vous dire : rastadidi ?`, code 2).
 - **Numéros** : `+` international, `00…` converti en `+…`, sinon l'indicatif
   `country` est ajouté (un `0` initial est retiré).
+- **Fiche** : prénom, nom de famille, nom affiché, identifiant client (CRM,
+  unique, 64 caractères, casse conservée), e-mail, organisation, fonction,
+  anniversaire (`AAAA-MM-JJ` ou `--MM-JJ` sans l'année, à écrire
+  `--birthday=--12-31`), langue (`fr`, `fr-NC`…), note. Le **nom affiché**
+  vaut `--display-name` s'il est donné, sinon « Prénom Nom », sinon l'alias ;
+  `--name` reste accepté comme synonyme de `--display-name`.
 - Modifier un contact ne change pas les SMS déjà en file.
+
+### Refus des SMS (opt-out)
+
+```bash
+bsms contact edit jeanne --sms-opt-out        # refus daté
+bsms contact edit jeanne --sms-opt-out=false  # levée
+bsms send jeanne "Promo"                      # refusé (code 1), rien en file
+bsms send --ignore-opt-out jeanne "Coupure"   # dérogation pour cet envoi seulement
+```
+
+- Un envoi par alias **ou par numéro** à un contact en refus est refusé
+  (code 1) ; un envoi direct par numéro consulte la base sans jamais la créer.
+- Dans un groupe, les membres en refus sont **exclus** et listés
+  (confirmation, `--dry-run`, rapport, `excluded` en JSON) ; tout le groupe
+  exclu → code 1.
+- Un SMS déjà en file dont le destinataire passe en refus est **annulé** avant
+  l'envoi (cause « refus des SMS du destinataire ») ; un SMS envoyé avec
+  `--ignore-opt-out` part quand même, un rejeu ne reprend pas la dérogation.
+- La colonne `REFUS` de `contact list` montre l'état ; la fiche donne aussi sa date.
 
 ### Groupes
 
@@ -188,7 +218,13 @@ bsms contact import contacts.vcf --replace    # remplace les alias existants
 ```
 
 vCard 2.1, 3.0 et 4.0. L'alias vient du surnom, sinon du nom ; le mobile est
-préféré s'il y a plusieurs numéros. Tout l'import tient en une transaction.
+préféré s'il y a plusieurs numéros. Sont repris prénom et nom (`N`), nom
+affiché (`FN`, seulement s'il diffère de « Prénom Nom »), e-mail (le préféré,
+sinon le premier), organisation, fonction et anniversaire ; un champ invalide
+est ignoré avec une note (« anniversaire illisible ignoré »), sans bloquer la
+fiche. `--replace` ne touche ni à l'identifiant client, ni à la langue, ni au
+refus des SMS, ni à la note, ni aux groupes. Tout l'import tient en une
+transaction.
 
 ### Complétion
 
@@ -414,6 +450,10 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
   carnet, 100 au plus), `id` optionnel, `priority` (-128 à 127 ou
   `low`/`high`/`urgent`), `ttl` (secondes) ou `validUntil`. Les données, MMS,
   messages chiffrés et envois programmés sont refusés (400).
+- **Refus des SMS** : un numéro ou alias en refus donne 400
+  (`destinataire en refus des SMS : <entrée>`), sauf avec `"ignoreOptOut": true` ;
+  les membres en refus d'un groupe sont exclus. Un SMS annulé pour refus est
+  `Cancelled` avec `error` « refus des SMS du destinataire ».
 - **États** : `Pending` (en file ou en cours), `Processed` (accepté par le
   téléphone, ou résultat inconnu avec `error` : ne pas renvoyer), `Failed`
   (rejeté, expiré), `Cancelled` ; l'extension `bsms.sms` donne l'état exact de

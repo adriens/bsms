@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -401,5 +402,43 @@ func TestOpenAPIRoutes(t *testing.T) {
 	}
 	if strings.Contains(string(openapiJSON), "http://") && strings.Contains(string(openapiJSON), "cdn") {
 		t.Error("openapi.json pointe vers un CDN")
+	}
+}
+
+// US2: an opted-out recipient is a 400 unless ignoreOptOut; a group just
+// leaves it out.
+func TestAPIOptOut(t *testing.T) {
+	at := newAPITest(t)
+	at.e.mustRun(&fakePhone{}, nil, "contact", "edit", "michele", "--sms-opt-out")
+	for _, entry := range []string{"michele", "+687000001"} {
+		code, doc, _ := at.do("POST", "/messages", send("Bonjour", entry))
+		data, _ := doc["data"].(map[string]any)
+		if code != 400 || !strings.Contains(doc["message"].(string), "refus des SMS") || data["phoneNumber"] != entry {
+			t.Errorf("%s : %d %v", entry, code, doc)
+		}
+	}
+	if n, _ := countSMS(at.st); n != 0 {
+		t.Fatalf("%d SMS en file", n)
+	}
+	code, doc, _ := at.do("POST", "/messages", send("Bonjour", "famille"))
+	if code != 202 || len(doc["recipients"].([]any)) != 3 {
+		t.Errorf("groupe : %d %v", code, doc)
+	}
+	body := send("Bonjour", "michele")
+	body["ignoreOptOut"] = true
+	code, doc, _ = at.do("POST", "/messages", body)
+	sms := doc["bsms"].(map[string]any)["sms"].([]any)
+	if m, err := at.st.get(int64(sms[0].(map[string]any)["id"].(float64))); code != 202 || err != nil || !m.IgnoreOptOut {
+		t.Errorf("ignoreOptOut : %d %v %+v", code, doc, m)
+	}
+	// Refused after being queued: cancelled before the transfer, with its cause.
+	_, doc, _ = at.do("POST", "/messages", send("Bonjour", "zoe"))
+	at.e.mustRun(&fakePhone{}, nil, "contact", "edit", "zoe", "--sms-opt-out")
+	if _, err := at.st.cancelOptedOut(); err != nil {
+		t.Fatal(err)
+	}
+	if code, got, _ := at.do("GET", "/messages/"+doc["id"].(string), nil); code != 200 ||
+		!strings.Contains(fmt.Sprint(got), causeOptOut) {
+		t.Errorf("annulé : %d %v", code, got)
 	}
 }

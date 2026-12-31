@@ -941,3 +941,39 @@ func TestWatchWake(t *testing.T) {
 		t.Fatal("pas de réveil")
 	}
 }
+
+// US2: an SMS whose recipient refused SMS after it was queued is cancelled
+// before the transfer, never sent; an overridden SMS is sent; a replay does
+// not inherit the override.
+func TestPassCancelsOptedOut(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	yes := true
+	if _, _, err := st.addContact(contactInput{Alias: strPtr("jeanne"), Number: strPtr("+687000001"), OptOut: &yes}, nil); err != nil {
+		t.Fatal(err)
+	}
+	refused := enqueue(t, st, "+687000001", urgent)
+	other := enqueue(t, st, "+687000002", low)
+	forced, err := st.enqueueAll([]recipient{{Number: "+687000001", IgnoreOptOut: true}}, "", "x", "gsm7", 1, low,
+		e.clock.now().Add(time.Hour))
+	if err != nil || !forced[0].IgnoreOptOut {
+		t.Fatalf("%+v %v", forced, err)
+	}
+	if m, ok, err := st.head(); err != nil || !ok || m.ID != other.ID {
+		t.Errorf("tête : %+v %v %v", m, ok, err)
+	}
+	f := &fakePhone{devices: onePhone}
+	sum, err := e.pass(st, f).run(context.Background())
+	if err != nil || sum.Cancelled != 1 || sum.Sent != 2 || strings.Join(f.sent, ";") != "+687000002|texte;+687000001|x" {
+		t.Errorf("%+v %v %v", sum, err, f.sent)
+	}
+	if m, _ := st.get(refused.ID); m.State != stateCancelled || deref(m.LastError) != causeOptOut || m.Attempts != 0 {
+		t.Errorf("refusé : %+v", m)
+	}
+	if _, err := st.db.Exec(`UPDATE sms SET state = 'rejected' WHERE id = ?`, forced[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := st.replay(forced[0].ID, nil, e.clock.now().Add(time.Hour)); err != nil || m.IgnoreOptOut {
+		t.Errorf("rejoué : %+v %v", m, err)
+	}
+}

@@ -104,6 +104,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestServeSendsAPIMessage(t *testing.T) {
 	e := newTestEnv(t)
 	addressBook(e)
+	e.mustRun(&fakePhone{}, nil, "contact", "edit", "michele", "--first-name", "Michèle", "--last-name", "Fictive",
+		"--client-id", "CRM-0001", "--email", "michele@example.nc", "--organization", "Example SARL")
 	f := &fakePhone{devices: onePhone}
 	port, stop := startServe(t, e, f)
 	pass := password(t, e)
@@ -149,8 +151,10 @@ func TestServeSendsAPIMessage(t *testing.T) {
 			t.Errorf("journal sans %q :\n%s", want, errOut)
 		}
 	}
-	// SC-005: neither number, alias, name, text, password nor message id.
-	for _, secret := range []string{"+687000001", "michele", "Michèle", "Bonjour", pass, doc["id"].(string)} {
+	// SC-005: neither number, alias, name, text, password nor message id;
+	// nor the contact fields of 012 (research.md R10).
+	for _, secret := range []string{"+687000001", "michele", "Michèle", "Bonjour", pass, doc["id"].(string),
+		"CRM-", "@example", "Fictive", "Example SARL"} {
 		if strings.Contains(errOut, secret) {
 			t.Errorf("le journal contient %q", secret)
 		}

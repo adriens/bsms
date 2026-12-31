@@ -1,0 +1,29 @@
+BEGIN:VCARD
+VERSION:2.1
+N:Fictive;Jeanne;;;
+FN:Jeanne Fictive
+EMAIL;INTERNET:jeanne.pro@example.nc
+EMAIL;INTERNET;PREF:jeanne@example.nc
+ORG:Example SARL;Ventes
+TITLE:Gérante
+BDAY:--1231
+TEL;CELL:+687000101
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Exemple;Paul;;;
+FN:Paulo
+EMAIL;TYPE=work:paul.pro@example.nc
+EMAIL;TYPE=pref,home:paul@example.nc
+BDAY:19900215T000000
+TEL;TYPE=cell:+687000102
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Test;Zoé;;;
+FN:Zoé Test
+EMAIL:pas-un-mail
+EMAIL;PREF=1:zoe@
+BDAY:1990-02-30
+TEL;VALUE=uri:tel:+687000103
+END:VCARD

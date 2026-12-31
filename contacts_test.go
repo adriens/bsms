@@ -128,7 +128,7 @@ func TestAddressBookPerformance(t *testing.T) {
 	if err != nil || len(list) != 100 {
 		t.Fatalf("%d %v", len(list), err)
 	}
-	if _, _, err := st.resolve("contat0001"); err == nil {
+	if _, _, _, err := st.resolve("contat0001", false); err == nil {
 		t.Fatal("alias inconnu résolu")
 	}
 	if c, err := completions(st.db, "contact09", true, true); err != nil || len(c) != 100 {
@@ -136,5 +136,27 @@ func TestAddressBookPerformance(t *testing.T) {
 	}
 	if d := time.Since(start); d > 500*time.Millisecond {
 		t.Errorf("%v pour 1 000 contacts", d)
+	}
+}
+
+// The display name: display_name, else « Prénom Nom », else the alias; a
+// recipient carries no name when it would only repeat the alias.
+func TestContactLabel(t *testing.T) {
+	s := func(v string) *string { return &v }
+	for _, c := range []struct {
+		c    contact
+		want string
+	}{
+		{contact{Alias: "j", DisplayName: s("Jeanne F."), FirstName: s("Jeanne")}, "Jeanne F."},
+		{contact{Alias: "j", FirstName: s("Jeanne"), LastName: s("Fictive")}, "Jeanne Fictive"},
+		{contact{Alias: "j", LastName: s("Fictive")}, "Fictive"},
+		{contact{Alias: "j"}, "j"},
+	} {
+		if got := c.c.label(); got != c.want {
+			t.Errorf("%+v : %q, attendu %q", c.c, got, c.want)
+		}
+	}
+	if r := contactRecipient(contact{Alias: "j", Number: "+687000001"}); r.Name != nil {
+		t.Errorf("nom réduit à l'alias : %+v", r)
 	}
 }

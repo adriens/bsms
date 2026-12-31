@@ -328,7 +328,7 @@ func TestTUILimitAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	fam := msg.SMS[0]
-	if _, _, err := st.addContact(contactInput{Alias: strPtr("maman"), Number: strPtr("+687000999"), Name: strPtr("Maman")}, nil); err != nil {
+	if _, _, err := st.addContact(contactInput{Alias: strPtr("maman"), Number: strPtr("+687000999"), DisplayName: strPtr("Maman")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	finish(t, st, fam.ID, stateRejected)
@@ -375,7 +375,7 @@ func TestTUIActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := list[0]
-	if _, _, err := st.addContact(contactInput{Alias: strPtr("maman"), Number: strPtr("+687000001"), Name: strPtr("Maman")}, nil); err != nil {
+	if _, _, err := st.addContact(contactInput{Alias: strPtr("maman"), Number: strPtr("+687000001"), DisplayName: strPtr("Maman")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.clock.add(time.Second)

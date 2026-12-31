@@ -225,7 +225,15 @@ func newQueuePollCmd(a *app) *cobra.Command {
 func printSummaryLine(w io.Writer, sum passSummary) {
 	printHuman(w, fmt.Sprintf("file %s : %s, %s, %s, %s, %d en attente", sum.Queue,
 		plural(sum.Sent, "envoyé"), plural(sum.Rejected, "rejeté"), plural(sum.Unknown, "inconnu"),
-		plural(sum.Expired, "expiré"), sum.Pending))
+		plural(sum.Expired, "expiré"), sum.Pending)+cancelledNote(sum))
+}
+
+// cancelledNote mentions the SMS cancelled for opt-out, only when there are.
+func cancelledNote(sum passSummary) string {
+	if sum.Cancelled == 0 {
+		return ""
+	}
+	return ", " + plural(sum.Cancelled, "annulé") + " (refus des SMS)"
 }
 
 // liveRefresh is replaced by the tests (0: no redraw goroutine).

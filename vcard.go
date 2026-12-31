@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"mime/quotedprintable"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -16,7 +18,12 @@ import (
 // vcard is the part of a vCard (2.1, 3.0, 4.0) used by the import.
 type vcard struct {
 	FN, N, Nickname string
+	First, Last     string // components of N
+	Email           string // preferred EMAIL, else the first
+	Org, Title      string
+	Bday            string // as written; normalized by vcardBirthday
 	Tels            []vcardTel
+	emailPref       bool
 }
 
 type vcardTel struct {
@@ -73,6 +80,19 @@ func parseVCards(r io.Reader) ([]vcard, error) {
 			cur.FN = strings.TrimSpace(unescape(value))
 		case "N":
 			cur.N = structuredName(value)
+			cur.Last, cur.First = namePart(value, 0), namePart(value, 1)
+		case "EMAIL":
+			email := strings.TrimSpace(unescape(value))
+			email = strings.TrimPrefix(email, "mailto:")
+			if pref := isPref(params); email != "" && (cur.Email == "" || pref && !cur.emailPref) {
+				cur.Email, cur.emailPref = email, pref
+			}
+		case "ORG":
+			cur.Org = namePart(value, 0)
+		case "TITLE":
+			cur.Title = strings.TrimSpace(unescape(value))
+		case "BDAY":
+			cur.Bday = strings.TrimSpace(unescape(value))
 		case "NICKNAME":
 			if cur.Nickname == "" {
 				cur.Nickname = strings.TrimSpace(unescape(splitUnescaped(value, ',')[0]))
@@ -267,6 +287,35 @@ func structuredName(value string) string {
 	return strings.Join(words, " ")
 }
 
+// namePart returns the i-th component of a structured value (N, ORG).
+func namePart(value string, i int) string {
+	parts := splitUnescaped(value, ';')
+	if i >= len(parts) {
+		return ""
+	}
+	return strings.TrimSpace(unescape(parts[i]))
+}
+
+// isPref tells a preferred value: PREF=1 (4.0), TYPE=pref (3.0), bare PREF (2.1).
+func isPref(params []string) bool {
+	return param(params, "PREF") == "1" || slices.Contains(telTypes(params), "pref")
+}
+
+// vcardBirthday turns a BDAY into the stored form (AAAA-MM-JJ or --MM-JJ):
+// AAAAMMJJ and --MMJJ get their dashes, a time part is dropped.
+func vcardBirthday(s string) string {
+	if i := strings.IndexByte(s, 'T'); i >= 0 {
+		s = s[:i]
+	}
+	switch {
+	case len(s) == 8 && !strings.Contains(s, "-"):
+		return s[:4] + "-" + s[4:6] + "-" + s[6:]
+	case len(s) == 6 && strings.HasPrefix(s, "--"):
+		return s[:4] + "-" + s[4:]
+	}
+	return s
+}
+
 // deriveAlias chooses the alias of a card: a valid nickname, otherwise the
 // name turned into an alias ("Jean Dupont" → "jean-dupont").
 func deriveAlias(c vcard) string {
@@ -340,18 +389,18 @@ const (
 
 // importEntry is the outcome of one card.
 type importEntry struct {
-	Alias  string  `json:"alias,omitempty"`
-	Card   string  `json:"card,omitempty"`
-	Number string  `json:"number,omitempty"`
-	Action string  `json:"action"`
-	Cause  string  `json:"cause,omitempty"`
-	Note   string  `json:"note,omitempty"`
-	name   *string // name to record
+	Alias  string       `json:"alias,omitempty"`
+	Card   string       `json:"card,omitempty"`
+	Number string       `json:"number,omitempty"`
+	Action string       `json:"action"`
+	Cause  string       `json:"cause,omitempty"`
+	Note   string       `json:"note,omitempty"`
+	fields contactInput // vCard fields to record
 }
 
 // planImport decides the action of each card against the database and the
 // cards before it (R5).
-func planImport(q querier, cards []vcard, replace bool) ([]importEntry, error) {
+func planImport(q querier, cards []vcard, replace bool, now time.Time) ([]importEntry, error) {
 	country, err := getSetting(q, "country")
 	if err != nil {
 		return nil, err
@@ -423,14 +472,9 @@ func planImport(q querier, cards []vcard, replace bool) ([]importEntry, error) {
 				if kind == "contact" {
 					e.Action = actionReplaced
 				}
-				name := strings.TrimSpace(c.label())
-				if utf8.RuneCountInString(name) > 100 {
-					name = string([]rune(name)[:100])
-					notes = append(notes, "nom tronqué à 100 caractères")
-				}
-				if name != "" {
-					e.name = &name
-				}
+				var fieldNotes []string
+				e.fields, fieldNotes = cardFields(c, now)
+				notes = append(notes, fieldNotes...)
 				if telNote != "" {
 					notes = append(notes, telNote)
 				}
@@ -456,18 +500,22 @@ func (st *store) importContacts(cards []vcard, replace, dryRun bool) ([]importEn
 	var plan []importEntry
 	err := st.inTx(func(tx *sql.Tx) error {
 		var err error
-		if plan, err = planImport(tx, cards, replace); err != nil || dryRun {
+		if plan, err = planImport(tx, cards, replace, st.now()); err != nil || dryRun {
 			return err
 		}
 		now := ts(st.now())
 		for _, e := range plan {
 			switch e.Action {
 			case actionAdded:
-				_, err = tx.Exec(`INSERT INTO contact (alias, key, name, number, created_at, updated_at)
-					VALUES (?, ?, ?, ?, ?, ?)`, e.Alias, aliasKey(e.Alias), optional(e.name), e.Number, now, now)
+				_, err = tx.Exec(`INSERT INTO contact (alias, key, number, `+vcardColumns+`, created_at, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					append(append([]any{e.Alias, aliasKey(e.Alias), e.Number}, e.fields.vcardValues()...), now, now)...)
 			case actionReplaced:
-				_, err = tx.Exec(`UPDATE contact SET name = ?, number = ?, updated_at = ? WHERE key = ?`,
-					optional(e.name), e.Number, now, aliasKey(e.Alias))
+				// Only the vCard fields change: client id, language, opt-out,
+				// note and groups never come from a phone (research.md R9).
+				_, err = tx.Exec(`UPDATE contact SET number = ?, display_name = ?, first_name = ?, last_name = ?,
+					email = ?, organization = ?, title = ?, birthday = ?, updated_at = ? WHERE key = ?`,
+					append(append([]any{e.Number}, e.fields.vcardValues()...), now, aliasKey(e.Alias))...)
 			}
 			if err != nil {
 				return err
@@ -476,4 +524,60 @@ func (st *store) importContacts(cards []vcard, replace, dryRun bool) ([]importEn
 		return nil
 	})
 	return plan, err
+}
+
+// vcardColumns are the contact columns an import fills, in vcardValues order.
+const vcardColumns = `display_name, first_name, last_name, email, organization, title, birthday`
+
+func (in contactInput) vcardValues() []any {
+	var v []any
+	for _, p := range []*string{in.DisplayName, in.FirstName, in.LastName, in.Email, in.Organization, in.Title, in.Birthday} {
+		v = append(v, optional(p))
+	}
+	return v
+}
+
+// cardFields validates the fields of a card with the rules of contact add: an
+// invalid field is dropped with a note, never the card (FR-014). The display
+// name keeps FN only when it differs from « Prénom Nom ».
+func cardFields(c vcard, now time.Time) (contactInput, []string) {
+	var (
+		in    contactInput
+		notes []string
+	)
+	keep := func(value string, rule func(string) (string, error), dst **string, note string) {
+		if value == "" {
+			return
+		}
+		v, err := rule(value)
+		if err != nil {
+			notes = append(notes, note)
+			return
+		}
+		*dst = &v
+	}
+	keep(c.First, oneLine("prénom", 100), &in.FirstName, "prénom invalide ignoré")
+	keep(c.Last, oneLine("nom de famille", 100), &in.LastName, "nom de famille invalide ignoré")
+	keep(c.Email, normEmail, &in.Email, "e-mail invalide ignoré")
+	keep(c.Org, oneLine("organisation", 100), &in.Organization, "organisation invalide ignorée")
+	keep(c.Title, oneLine("fonction", 100), &in.Title, "fonction invalide ignorée")
+	keep(vcardBirthday(c.Bday), func(s string) (string, error) { return normBirthday(s, now) },
+		&in.Birthday, "anniversaire illisible ignoré")
+	name := strings.TrimSpace(c.FN)
+	if name == "" && in.FirstName == nil && in.LastName == nil {
+		name = c.N // N whose parts were dropped
+	}
+	if utf8.RuneCountInString(name) > 100 {
+		name = string([]rune(name)[:100])
+		notes = append(notes, "nom tronqué à 100 caractères")
+	}
+	computed := contact{FirstName: in.FirstName, LastName: in.LastName}.fullName()
+	if name != "" && name != computed {
+		if validName(name) == nil {
+			in.DisplayName = &name
+		} else {
+			notes = append(notes, "nom invalide ignoré")
+		}
+	}
+	return in, notes
 }

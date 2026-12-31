@@ -17,7 +17,7 @@ type app struct {
 	opts           *options
 	stdin          io.Reader
 	stdout, stderr io.Writer
-	openStore      func() (*store, error)
+	openStore      func(create bool) (*store, error)
 	lockDir        string // transfer lock, independent of the database
 	phone          phone
 	newPhone       func(verbose io.Writer) phone
@@ -36,7 +36,21 @@ func (a *app) pick(ctx context.Context) (string, error) {
 
 // withStore opens the database for the duration of fn.
 func (a *app) withStore(fn func(*store) error) error {
-	st, err := a.openStore()
+	st, err := a.openStore(true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return fn(st)
+}
+
+// withExistingStore runs fn with the database if it already exists, and
+// with nil otherwise: it never creates it.
+func (a *app) withExistingStore(fn func(*store) error) error {
+	st, err := a.openStore(false)
+	if errors.Is(err, errNoStore) {
+		return fn(nil)
+	}
 	if err != nil {
 		return err
 	}
@@ -50,8 +64,9 @@ const stepTimeout = "stepTimeout"
 
 // newRootCmd builds the command tree. newPhone is called once the flags are
 // parsed, with stderr if --verbose is set and nil otherwise. openStore opens
-// the queue database; lockDir holds the Bluetooth transfer lock.
-func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store, error), lockDir string,
+// the queue database, creating it if create is set, else failing with
+// errNoStore when it is missing; lockDir holds the Bluetooth transfer lock.
+func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bool) (*store, error), lockDir string,
 	opts *options, stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir, newPhone: newPhone}
 	cancel := context.CancelFunc(func() {})
@@ -172,7 +187,7 @@ const urgentReminder = "rappel : ce SMS urgent partira au prochain traitement de
 func newSendCmd(a *app) *cobra.Command {
 	var (
 		dryRun, queued, force bool
-		noPoll                bool
+		noPoll, ignoreOptOut  bool
 		prio, ttl             string
 	)
 	opts, stdout, stderr := a.opts, a.stdout, a.stderr
@@ -190,6 +205,8 @@ func newSendCmd(a *app) *cobra.Command {
 			"Le destinataire est un numéro (commence par +, un chiffre ou « ( », envoyé tel quel),\n" +
 			"ou l'alias d'un contact ou d'un groupe du carnet (voir bsms contact, bsms group).\n" +
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
+			"Un contact qui refuse les SMS (bsms contact edit --sms-opt-out) n'est jamais destinataire :\n" +
+			"l'envoi est refusé, ou le membre est exclu du groupe, sauf --ignore-opt-out.\n" +
 			"Le texte est lu sur l'entrée standard s'il est omis ou vaut -.",
 		Example: `  bsms send +687000001 "Bonjour"
   bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
@@ -226,19 +243,23 @@ func newSendCmd(a *app) *cobra.Command {
 				return err
 			}
 			var (
-				recipients []recipient
-				groupName  string
+				recipients, excluded []recipient
+				groupName            string
 			)
+			resolve := func(st *store) error {
+				recipients, groupName, excluded, err = prepareRecipients(st, args[0], ignoreOptOut)
+				return err
+			}
 			if isNumberLike(args[0]) {
-				recipients, groupName, err = prepareRecipients(nil, args[0])
+				err = a.withExistingStore(resolve)
 			} else {
-				err = a.withStore(func(st *store) error {
-					recipients, groupName, err = prepareRecipients(st, args[0])
-					return err
-				})
+				err = a.withStore(resolve)
 			}
 			if err != nil {
 				return err
+			}
+			if ignoreOptOut {
+				a.printWarnings("--ignore-opt-out : le refus des SMS des destinataires est ignoré pour cet envoi")
 			}
 			text, enc, n, err := prepareText(text)
 			if err != nil {
@@ -251,7 +272,7 @@ func newSendCmd(a *app) *cobra.Command {
 				case !interactive(a.stdin, stderr):
 					return usagef("envoi à un groupe hors terminal : ajoute --force")
 				}
-				if err := confirmGroupSend(cmd.Context(), newPrompter(a.stdin, stderr), groupName, recipients); err != nil {
+				if err := confirmGroupSend(cmd.Context(), newPrompter(a.stdin, stderr), groupName, recipients, excluded); err != nil {
 					return err
 				}
 			}
@@ -272,27 +293,32 @@ func newSendCmd(a *app) *cobra.Command {
 					}
 					if noPoll {
 						if opts.json {
-							return printJSON(stdout, queuedDoc(groupName, list))
+							return printJSON(stdout, queuedDoc(groupName, list, excluded))
 						}
-						a.printQueued(groupName, recipients, list)
+						a.printQueued(groupName, recipients, excluded, list)
 						if p == urgent {
 							printHuman(stderr, humanStyles(stderr).warning.Render(urgentReminder))
 						}
 						return nil
 					}
 					if !opts.json {
-						a.printQueued(groupName, recipients, list)
+						a.printQueued(groupName, recipients, excluded, list)
 					}
-					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list), list)
+					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list, excluded), list)
 				})
 			case dryRun && groupName != "":
 				if opts.json {
-					return printJSON(stdout, map[string]any{"dry_run": true, "group": groupName, "encoding": enc,
-						"segments": n, "recipients": recipients})
+					doc := map[string]any{"dry_run": true, "group": groupName, "encoding": enc,
+						"segments": n, "recipients": recipients}
+					if len(excluded) > 0 {
+						doc["excluded"] = excluded
+					}
+					return printJSON(stdout, doc)
 				}
 				fmt.Fprintf(stdout, "essai à blanc : groupe %s, %s (%s, %s chacun)\n", groupName,
 					plural(len(recipients), "destinataire"), enc, fmt.Sprintf("%d SMS", n))
 				writeRecipients(stdout, recipients)
+				writeExcluded(stdout, excluded)
 				return nil
 			case dryRun:
 				r := recipients[0]
@@ -316,7 +342,7 @@ func newSendCmd(a *app) *cobra.Command {
 			}
 
 			if groupName != "" {
-				return a.sendGroup(cmd.Context(), groupName, recipients, text, enc, n)
+				return a.sendGroup(cmd.Context(), groupName, recipients, excluded, text, enc, n)
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 			defer cancel()
@@ -358,22 +384,32 @@ func newSendCmd(a *app) *cobra.Command {
 	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (avec --queue)")
 	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h (avec --queue)")
 	f.BoolVar(&force, "force", false, "envoie à un groupe sans demander confirmation")
+	f.BoolVar(&ignoreOptOut, "ignore-opt-out", false, "passe outre le refus des SMS des destinataires, pour cet envoi seulement")
 	return cmd
 }
 
 // prepareRecipients turns a destination into its recipients: a number
-// (normalized, st unused), or a contact or group of the address book.
-// groupName is set for a group. Its errors are usage or not-found errors,
-// except database errors.
-func prepareRecipients(st *store, dest string) (recipients []recipient, groupName string, err error) {
+// (normalized), or a contact or group of the address book. groupName is set
+// for a group; excluded lists its members left out because they refuse SMS.
+// Unless ignoreOptOut, a number or contact who refuses SMS is an optOutError;
+// st may be nil for a number when there is no database. The other errors are
+// usage or not-found errors, except database errors.
+func prepareRecipients(st *store, dest string, ignoreOptOut bool) (recipients []recipient, groupName string,
+	excluded []recipient, err error) {
 	if isNumberLike(dest) {
 		number, err := normalizeNumber(dest)
 		if err != nil {
-			return nil, "", usageError{err}
+			return nil, "", nil, usageError{err}
 		}
-		return []recipient{{Number: number}}, "", nil
+		r := recipient{Number: number, IgnoreOptOut: ignoreOptOut}
+		if st != nil && !ignoreOptOut {
+			if err := checkOptOut(st.db, r); err != nil {
+				return nil, "", nil, err
+			}
+		}
+		return []recipient{r}, "", nil, nil
 	}
-	return st.resolve(dest)
+	return st.resolve(dest, ignoreOptOut)
 }
 
 // prepareText normalizes a text and checks that it fits in maxSegments SMS.
@@ -389,15 +425,19 @@ func prepareText(text string) (normalized, encoding string, segments int, err er
 }
 
 // queuedDoc is the JSON document of the SMS just enqueued.
-func queuedDoc(groupName string, list []queuedSMS) map[string]any {
+func queuedDoc(groupName string, list []queuedSMS, excluded []recipient) map[string]any {
 	if groupName != "" {
-		return map[string]any{"queued": true, "group": groupName, "sms": list}
+		doc := map[string]any{"queued": true, "group": groupName, "sms": list}
+		if len(excluded) > 0 {
+			doc["excluded"] = excluded
+		}
+		return doc
 	}
 	return map[string]any{"queued": true, "sms": list[0]}
 }
 
 // printQueued reports the SMS just enqueued.
-func (a *app) printQueued(groupName string, recipients []recipient, list []queuedSMS) {
+func (a *app) printQueued(groupName string, recipients, excluded []recipient, list []queuedSMS) {
 	ok := humanStyles(a.stdout).success
 	if groupName != "" {
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("%s pour le groupe %s (#%d à #%d), priorité %s, échéance %s",
@@ -408,6 +448,7 @@ func (a *app) printQueued(groupName string, recipients []recipient, list []queue
 			ids[i] = m.ID
 		}
 		writeRecipients(a.stdout, recipients, ids...)
+		writeExcluded(a.stdout, excluded)
 		return
 	}
 	m := list[0]
@@ -483,6 +524,8 @@ func (a *app) followQueued(ctx context.Context, st *store, doc map[string]any, l
 				sum.Unknown++
 			case stateExpired:
 				sum.Expired++
+			case stateCancelled:
+				sum.Cancelled++
 			case statePending, stateSending:
 				sum.Pending++
 			}
@@ -539,6 +582,8 @@ type groupReport struct {
 	Unknown  int           `json:"unknown"`
 	NotSent  int           `json:"not_sent"`
 	Results  []groupResult `json:"results"`
+	// Excluded are the members left out because they refuse SMS.
+	Excluded []recipient `json:"excluded,omitempty"`
 }
 
 func (r groupReport) summary() string {
@@ -564,8 +609,9 @@ func (e groupSendError) Unwrap() error {
 // sendGroup sends the SMS to each recipient in one MAP session. A rejected
 // SMS does not stop the send; any other error stops it, the remaining
 // recipients are not sent.
-func (a *app) sendGroup(ctx context.Context, groupName string, recipients []recipient, text, enc string, n int) error {
-	report := groupReport{Group: groupName, Encoding: enc, Segments: n, Results: []groupResult{}}
+func (a *app) sendGroup(ctx context.Context, groupName string, recipients, excluded []recipient, text, enc string,
+	n int) error {
+	report := groupReport{Group: groupName, Encoding: enc, Segments: n, Results: []groupResult{}, Excluded: excluded}
 	// --timeout bounds each step (connection, one SMS), as in queue poll, so
 	// that a large group does not end in a spurious unknown result.
 	stepCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
@@ -626,6 +672,7 @@ func (a *app) sendGroup(ctx context.Context, groupName string, recipients []reci
 		return printJSON(a.stdout, report)
 	}
 	printHuman(a.stdout, report.summary())
+	writeExcluded(a.stdout, excluded)
 	return nil
 }
 

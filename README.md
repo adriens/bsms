@@ -468,6 +468,40 @@ root). Pour la construire depuis les sources :
 podman build -t localhost/bsms --build-arg VERSION=$(git describe --tags) .
 ```
 
+## Recettes
+
+### Messages personnalisés avec gomplate
+
+bsms envoie le texte tel quel, sans moteur de modèles. Pour personnaliser des
+messages, générez les commandes avec [gomplate](https://docs.gomplate.ca), puis
+relisez-les avant de les lancer. `shellQuote` protège les apostrophes et les
+caractères spéciaux.
+
+```csv
+alias,prenom,heure
+rastadidi,Rastadidi,18 h
+paul,Paul,9 h 30
+```
+
+```gotemplate
+{{ range data.CSVByRow (file.Read "rdv.csv") -}}
+bsms send --queue {{ .alias | shellQuote }} {{ printf "Bonjour %s, rendez-vous demain à %s." .prenom .heure | shellQuote }}
+{{ end -}}
+```
+
+```bash
+gomplate -f rdv.tmpl -o rdv.sh   # génère une commande bsms par ligne du CSV
+cat rdv.sh                       # relire avant d'envoyer
+sh rdv.sh
+```
+
+Un texte calculé peut aussi passer par l'entrée standard :
+
+```bash
+gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de 8 h à 12 h.' |
+  bsms send --queue famille --force -
+```
+
 ## Codes de sortie
 
 | Code | Sens |

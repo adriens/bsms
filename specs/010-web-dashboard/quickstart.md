@@ -14,7 +14,7 @@ bin/bsms config set api.password secret
 
 ```sh
 bin/bsms serve --no-poll --port 8080 &
-curl -s http://127.0.0.1:8080/ | grep -c 'href="/dashboard"'     # 1
+curl -s http://127.0.0.1:8080/ | grep -c 'href="/dashboard"'     # ≥ 1
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/nimporte   # 404
 curl -s -H 'Accept: text/html' http://127.0.0.1:8080/nimporte | grep -c 'href="/"'  # ≥ 1
 ```

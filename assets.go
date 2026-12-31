@@ -10,12 +10,22 @@ import (
 //go:embed openapi.json
 var openapiJSON []byte
 
-//go:embed web/docs
+//go:embed web/docs web/ui
 var webFS embed.FS
 
 // docsFS is the Swagger UI served at /docs/, without any CDN.
 var docsFS = func() fs.FS {
 	sub, err := fs.Sub(webFS, "web/docs")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}()
+
+// uiFS holds the files of the home page and the dashboard: htmx, style,
+// logos and templates.
+var uiFS = func() fs.FS {
+	sub, err := fs.Sub(webFS, "web/ui")
 	if err != nil {
 		panic(err)
 	}

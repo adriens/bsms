@@ -1,0 +1,9 @@
+{{define "content"}}
+<div class="head">
+<h1>Tableau de bord</h1>
+<nav class="periods" hx-boost="true" aria-label="Période">
+{{range .Data.Periods}}<a href="/dashboard?period={{.Value}}"{{if .Current}} aria-current="page" class="current"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+</div>
+{{template "zone" .Data.Live}}
+{{end}}

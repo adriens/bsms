@@ -1,0 +1,17 @@
+{{define "content"}}
+<section class="hero">
+<img src="/ui/logo.svg" alt="" width="240" height="80">
+<p class="tagline">Envoyer des SMS depuis Linux, par le téléphone appairé en Bluetooth.</p>
+<p class="version">version {{.Version}}</p>
+{{template "zone" .Data.Status}}
+</section>
+<section class="links">
+<a class="link" href="/dashboard"><strong>Tableau de bord</strong><span>activité, file, événements (identifiants requis)</span></a>
+<a class="link" href="/docs/"><strong>Documentation de l'API</strong><span>Swagger UI, essayer les requêtes</span></a>
+<a class="link" href="/openapi.json"><strong>openapi.json</strong><span>description OpenAPI 3.1</span></a>
+<a class="link" href="/health"><strong>/health</strong><span>état pour la supervision</span></a>
+<a class="link" href="{{.Repo}}"><strong>Dépôt</strong><span>sources, guide, versions</span></a>
+</section>
+{{end}}
+{{define "status"}}<p class="state {{.State.Class}}"><span class="dot"></span>{{.Label}}</p>
+<p class="pending"><strong>{{.Pending}}</strong> SMS en attente</p>{{end}}

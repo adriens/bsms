@@ -11,7 +11,7 @@ no-store` et les en-têtes de sécurité de [research R10](../research.md#r10--s
 | GET | `/dashboard` | Basic | page HTML, ou résumé JSON (`Accept: application/json`) |
 | GET | `/dashboard/live?period=&v=` | Basic | fragment des sections, ou 204 si inchangé |
 | GET | `/ui/{fichier}` | non | ressources statiques embarquées |
-| * | toute autre adresse | — | 404 (HTML si `Accept` contient `text/html`, sinon JSON actuel) |
+| * | toute autre adresse | — | 404 (HTML si `Accept` contient `text/html`, sinon réponse actuelle) ; 405 et routes de l'API inchangés |
 
 ## `GET /`
 
@@ -45,7 +45,7 @@ dépôt. La zone d'état se recharge par `GET /?part=status` toutes les 2 s (htm
 }
 ```
 
-- `sender.phase` : `connecting`, `sending`, `pausing`, `waiting`, `retrying` ou `disabled`.
+- `sender.phase` : `connecting`, `sending`, `pausing`, `waiting`, `retrying`, `stopping` ou `disabled`.
 - `delta` vaut `null` quand la période précédente dépasse la conservation.
 - Aucun numéro, alias, nom, texte ni identifiant de message client.
 

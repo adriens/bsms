@@ -212,7 +212,12 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 	}
 
 	wake := make(chan struct{}, 1)
+	tracker, events := &statusTracker{}, &eventRing{}
+	if err := seedEvents(st, events); err != nil {
+		return err
+	}
 	api := &apiServer{st: st, user: user, password: password, port: port, poll: poll,
+		tracker: tracker, events: events,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -258,7 +263,12 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}
 		ps := a.newPass(st, 0)
 		ps.wake, ps.every = wake, servePoll
-		ps.log = eventLogger(a.opts.json, stdout, logs)
+		logEvent := eventLogger(a.opts.json, stdout, logs)
+		ps.log = func(e event) {
+			events.add(e)
+			logEvent(e)
+		}
+		ps.status = tracker.set
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
 

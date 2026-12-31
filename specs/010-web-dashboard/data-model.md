@@ -31,9 +31,9 @@ Calculé à chaque requête par `store.activity(period, now)`.
 | Champ | Type | Règle |
 |-------|------|-------|
 | `Period` | enum | `24h` ou `7d` |
-| `From`, `To` | time | `To` = maintenant, `From` = `To` − période |
-| `Finished` | map[state]int | SMS terminés dans `[From, To)` : `sent`, `rejected`, `unknown`, `expired` |
-| `Previous` | map[state]int | mêmes états dans `[From − période, From)` ; absent si non conservé |
+| `From`, `To` | time | `To` = maintenant, `From` = début de la première tranche (heure pleine il y a 23 h, ou minuit il y a 6 jours, heure locale) : chiffres et histogramme couvrent le même temps |
+| `Finished` | map[state]int | SMS terminés dans `[From, To]` : `sent`, `rejected`, `unknown`, `expired` |
+| `Previous` | map[state]int | mêmes états dans `[From − (To − From), From)` ; absent si non conservé |
 | `Delta` | map[state]int | `Finished − Previous` ; absent si `Previous` absent |
 | `Pending`, `Sending` | int | états actuels de la file (pas de période) |
 | `DLQ` | int | total actuel `rejected` + `unknown` + `expired` (comme `bsms queue dlq`) |

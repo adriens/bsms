@@ -91,9 +91,10 @@ Décisions techniques prises pour le plan. Aucune inconnue ne reste ouverte.
 
 - **Decision**: nouvelles routes dans `apiRoutes` : `GET /{$}` (accueil, public),
   `GET /dashboard` (auth, HTML ou JSON selon `Accept`), `GET /dashboard/live` (auth, fragment
-  ou 204), `GET /ui/` (fichiers statiques, public). Une route attrape-tout `/` répond 404 :
-  page HTML avec lien vers l'accueil si `Accept` contient `text/html`, sinon l'erreur JSON
-  actuelle. Authentification Basic existante : le navigateur affiche sa fenêtre et renvoie
+  ou 204), `GET /ui/` (fichiers statiques, public). Pas de route attrape-tout `/` (elle
+  changerait les 405 en 404) : le mux est enveloppé ; quand aucune route ne correspond et
+  que `Accept` contient `text/html`, son 404 devient une page HTML avec lien vers l'accueil,
+  sinon la réponse actuelle est gardée. Authentification Basic existante : le navigateur affiche sa fenêtre et renvoie
   les identifiants aux requêtes htmx de la même origine.
 - **Rationale**: un seul middleware d'auth, un seul contrôle `Host` (anti DNS rebinding,
   007 R3) ; `/ui/` et `/` publics ne révèlent rien de plus que `/health` (FR-002), comme

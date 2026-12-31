@@ -1,0 +1,40 @@
+{{define "live"}}
+<p class="state {{.State.Class}}"><span class="dot"></span>{{.Label}}</p>
+{{if .Retention}}<p class="note">Pas d'écart : la période précédente dépasse la conservation (données depuis le {{.Retention}}).</p>{{end}}
+<section class="cards">
+{{range .Cards}}<div class="card {{.Class}}"><span class="label">{{.Label}}</span><strong>{{.Value}}</strong>{{if .HasDelta}}<span class="delta{{if gt .Delta 0}} up{{else if lt .Delta 0}} down{{end}}">{{if gt .Delta 0}}▲{{else if lt .Delta 0}}▼{{else}}={{end}} {{signed .Delta}}</span>{{end}}</div>
+{{end}}</section>
+<section>
+<h2>Activité</h2>
+{{if .Empty}}<p class="empty">Aucune activité sur la période.</p>{{end}}
+<svg class="chart" viewBox="0 0 720 160" role="img" aria-label="SMS terminés par {{if eq .Period "7d"}}jour{{else}}heure{{end}}">
+<line class="axis" x1="0" y1="140" x2="720" y2="140"/>
+{{range .Bars}}<g><title>{{.Title}}</title>
+<rect class="bar-sent" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .SentY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .SentH}}"/>
+<rect class="bar-failed" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .FailY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .FailH}}"/>
+<rect class="bar-expired" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .ExpY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .ExpH}}"/>
+{{if .TickShown}}<text class="tick" x="{{printf "%.1f" .X}}" y="155">{{.Tick}}</text>{{end}}</g>
+{{end}}</svg>
+<p class="legend"><span class="key sent"></span>envoyés <span class="key failed"></span>en échec <span class="key expired"></span>expirés</p>
+<table class="sr-only"><caption>SMS terminés par tranche</caption>
+<tr><th>Tranche</th><th>Envoyés</th><th>En échec</th><th>Expirés</th></tr>
+{{range .Bars}}<tr><td>{{.Tick}}</td><td>{{.Sent}}</td><td>{{.Failed}}</td><td>{{.Expired}}</td></tr>{{end}}
+</table>
+</section>
+<div class="columns">
+<section>
+<h2>File d'envoi</h2>
+{{if .Rows}}<table class="queue">
+<tr><th>Rang</th><th>SMS</th><th>Priorité</th><th>État</th><th>Âge</th><th>Échéance</th></tr>
+{{range .Rows}}<tr><td>{{.Rank}}</td><td>#{{.ID}}</td><td class="prio {{.Priority}}">{{.Priority}}</td><td>{{.State}}</td><td>{{.Age}}</td><td>{{.Deadline}}</td></tr>
+{{end}}</table>
+<p class="total">{{.Total}} au total</p>{{else}}<p class="empty">File vide.</p>{{end}}
+</section>
+<section>
+<h2>Derniers événements</h2>
+{{if .Feed}}<ol class="feed">
+{{range .Feed}}<li class="{{.Level}}"><time>{{.Time}}</time> <span class="sym">{{.Symbol}}</span> {{.Label}}{{with .SMS}} <span class="sms">{{.}}</span>{{end}}{{with .Cause}} <span class="cause">{{.}}</span>{{end}}</li>
+{{end}}</ol>{{else}}<p class="empty">Aucun événement depuis le démarrage.</p>{{end}}
+</section>
+</div>
+{{end}}

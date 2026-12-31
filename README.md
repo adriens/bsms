@@ -443,6 +443,51 @@ Hors terminal interactif (script, cron, service), httpie lit l'entrée standard
 et refuse de l'associer aux champs `clé=valeur` : ajoutez `--ignore-stdin`
 (`http --ignore-stdin -a "bsms:$P" POST …`).
 
+### Accueil et tableau de bord
+
+Ouvrez `http://127.0.0.1:8080/` dans un navigateur :
+
+- **Accueil** (`/`, sans identifiants) : version, état de l'envoi, nombre de
+  SMS en attente, liens vers la documentation de l'API, `/openapi.json`,
+  `/health`, le tableau de bord et le dépôt. Rien de plus que `/health`.
+- **Tableau de bord** (`/dashboard`, identifiants de l'API : utilisateur
+  `bsms config get api.user`, mot de passe `bsms config get api.password`) :
+  état de l'envoi ; SMS envoyés, rejetés, au résultat inconnu et expirés sur
+  24 heures ou 7 jours, avec l'écart sur la période précédente ; SMS en file
+  et en DLQ ; histogramme par heure ou par jour ; file d'envoi dans l'ordre
+  d'envoi (100 premières lignes) ; 50 derniers événements. Jamais de numéro,
+  de nom, d'alias ni de texte.
+- Les deux pages se mettent à jour toutes les 2 s sans recharger, signalent
+  un `serve` arrêté et restent lisibles sans JavaScript (à jour au
+  chargement). Thème clair ou sombre selon le système. Tout est embarqué dans
+  le binaire, sans CDN : la page marche hors ligne.
+- **Résumé JSON** pour les scripts, mêmes chiffres :
+
+```bash
+curl -s -u "bsms:$P" -H 'Accept: application/json' 'http://127.0.0.1:8080/dashboard?period=7d'
+# {"version":"0.13.0","queue":"default","period":"7d",…,
+#  "sender":{"phase":"waiting","poll":true,"retry_at":null},
+#  "queued":{"pending":3,"sending":0},"dlq":2,
+#  "finished":{"sent":12,"rejected":1,"unknown":0,"expired":0},
+#  "delta":{"sent":4,"rejected":1,"unknown":0,"expired":-1},…}
+```
+
+`delta` vaut `null` quand la période précédente dépasse la conservation
+(réglage `retention`).
+
+Les chiffres suivent des mesures nommées selon les conventions
+OpenTelemetry, prêtes pour un futur export :
+
+| Mesure | Type | Unité | Attributs | Sens |
+|--------|------|-------|-----------|------|
+| `bsms.sms.finished` | compteur | `{sms}` | `bsms.queue`, `bsms.sms.state`, `bsms.sms.priority` | SMS terminés (envoyés, rejetés, inconnus, expirés) |
+| `bsms.sms.queued` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state`, `bsms.sms.priority` | SMS en attente ou en cours d'envoi |
+| `bsms.sms.dlq` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state` | SMS en DLQ |
+| `bsms.sender.retry_in` | jauge | `s` | `bsms.queue` | délai avant le prochain essai de connexion |
+
+Les pages utilisent [htmx](https://htmx.org) 2.0.11 (licence 0BSD), embarqué
+dans `web/ui/`.
+
 ### Service systemd (utilisateur)
 
 Les paquets `.deb`/`.rpm` installent `bsms-serve.service` (remplace

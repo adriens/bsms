@@ -27,6 +27,9 @@ type apiServer struct {
 	wake           func()
 	// logRequest receives one line per request; never a body nor an id.
 	logRequest func(method, route string, status int, d time.Duration)
+	tracker    *statusTracker // last status of the sending pass, may be nil
+	events     *eventRing     // last events for the dashboard, may be nil
+	loc        *time.Location // time zone of the dashboard, time.Local if nil
 }
 
 const maxAPIBody = 64 << 10
@@ -54,6 +57,10 @@ var apiRoutes = []apiRoute{
 	{"GET", "/docs/", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {
 		http.StripPrefix("/docs/", http.FileServerFS(docsFS)).ServeHTTP(w, r)
 	}},
+	{"GET", "/{$}", false, false, (*apiServer).home},
+	{"GET", "/dashboard", true, false, (*apiServer).dashboard},
+	{"GET", "/dashboard/live", true, false, (*apiServer).dashboardLive},
+	{"GET", "/ui/", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) { serveUI(w, r) }},
 }
 
 func (s *apiServer) handler() http.Handler {
@@ -66,7 +73,7 @@ func (s *apiServer) handler() http.Handler {
 		}
 		mux.HandleFunc(rt.method+" "+rt.path, h)
 	}
-	return s.logged(s.localHostOnly(mux))
+	return s.logged(s.localHostOnly(htmlNotFound(mux)))
 }
 
 // statusWriter records the status of a response for the request log.
@@ -103,11 +110,26 @@ func (s *apiServer) logged(next http.Handler) http.Handler {
 		if _, path, ok := strings.Cut(r.Pattern, " "); ok {
 			route = path
 		}
+		if route == "/{$}" {
+			route = "/"
+		}
 		if sw.status == 0 {
 			sw.status = http.StatusOK
 		}
+		if quietPoll(r, route, sw.status) {
+			return
+		}
 		s.logRequest(r.Method, route, sw.status, time.Since(start))
 	})
+}
+
+// quietPoll tells whether a request is a successful poll of a page, which
+// would otherwise fill the log every 2 s.
+func quietPoll(r *http.Request, route string, status int) bool {
+	if r.Header.Get("HX-Request") != "true" || status < 200 || status > 299 {
+		return false
+	}
+	return route == "/dashboard/live" || route == "/" && r.URL.Query().Get("part") == "status"
 }
 
 // localHostOnly refuses the requests whose Host is not the loopback address

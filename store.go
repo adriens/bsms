@@ -610,6 +610,14 @@ func (st *store) queueView(kind, filter string, limit int) ([]queuedSMS, int, er
 	return rows, total, err
 }
 
+// recentFinished returns the last n SMS of the queue finished in a counted
+// state, newest first, to seed the feed of the dashboard.
+func (st *store) recentFinished(n int) ([]queuedSMS, error) {
+	return st.query(`SELECT `+smsColumns+` FROM sms WHERE queue = ?
+		AND state IN ('sent', 'rejected', 'unknown', 'expired') AND finished_at IS NOT NULL
+		ORDER BY finished_at DESC, id DESC LIMIT ?`, st.queue, n)
+}
+
 // stateCounts counts the SMS of the queue by state.
 func (st *store) stateCounts() (map[string]int, error) {
 	counts := map[string]int{}

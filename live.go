@@ -24,6 +24,7 @@ const (
 	phaseSending    livePhase = "sending"
 	phaseWaiting    livePhase = "waiting"
 	phaseRetrying   livePhase = "retrying"
+	phasePausing    livePhase = "pausing"
 	phaseStopping   livePhase = "stopping"
 )
 
@@ -162,6 +163,9 @@ func statusText(s liveStatus, now time.Time) string {
 	case phaseRetrying:
 		left := int(math.Ceil(s.RetryAt.Sub(now).Seconds()))
 		return fmt.Sprintf("téléphone injoignable, nouvel essai dans %d s", max(left, 0))
+	case phasePausing:
+		left := int(math.Ceil(s.RetryAt.Sub(now).Seconds()))
+		return fmt.Sprintf("pause  %d/%d traités, suivant dans %d s", s.Done, s.Total, max(left, 0))
 	case phaseStopping:
 		return "arrêt…"
 	}

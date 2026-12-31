@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -93,6 +94,10 @@ var knownSettings = map[string]func(string) error{
 	"country":      validCountry,
 	"api.user":     validAPIUser,
 	"api.password": validAPIPassword,
+	"send.interval": func(s string) error {
+		_, err := parseSendInterval(s)
+		return err
+	},
 }
 
 // secretSettings are masked when all the settings are listed.
@@ -110,6 +115,21 @@ func validAPIUser(s string) error {
 		return usagef("utilisateur de l'API invalide : 1 à 64 caractères, sans « : »")
 	}
 	return nil
+}
+
+const maxSendInterval = 10 * time.Minute
+
+// parseSendInterval reads send.interval, the pause between two SMS of a pass:
+// a duration such as 500ms or 2s, from 0 (no pause, the default) to 10m.
+func parseSendInterval(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 || d > maxSendInterval {
+		return 0, usagef("pause entre deux envois invalide : %q (une durée de 0 à 10m, ex. 500ms, 2s)", s)
+	}
+	return d, nil
 }
 
 const minAPIPassword = 12
@@ -174,6 +194,15 @@ func getSetting(q querier, name string) (string, error) {
 		return "", nil
 	}
 	return v, err
+}
+
+// sendInterval returns the pause between two SMS (setting send.interval).
+func (st *store) sendInterval() (time.Duration, error) {
+	v, err := getSetting(st.db, "send.interval")
+	if err != nil {
+		return 0, err
+	}
+	return parseSendInterval(v)
 }
 
 func (st *store) setSetting(name, value string) error {

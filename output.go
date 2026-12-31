@@ -22,6 +22,7 @@ import (
 type options struct {
 	json    bool
 	verbose bool
+	mask    bool // masked display for humans (014); never the JSON
 	device  string
 	timeout time.Duration
 }
@@ -87,6 +88,9 @@ var errPending = errors.New("SMS encore en attente")
 func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 	return func(w io.Writer, styles fang.Styles, err error) {
 		if !opts.json {
+			if opts.mask {
+				err = maskedError{err}
+			}
 			if isTerminal(stderr) {
 				fang.DefaultErrorHandler(w, styles, err)
 			} else {
@@ -147,6 +151,20 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 		printJSON(stdout, out)
 	}
 }
+
+// maskedError shows an error with its phone numbers and Bluetooth addresses
+// masked; the JSON error stays complete.
+type maskedError struct{ err error }
+
+func (e maskedError) Error() string {
+	msg := e.err.Error()
+	var oe optOutError
+	if errors.As(e.err, &oe) {
+		msg = strings.ReplaceAll(msg, oe.who.label(), display{true}.recipient(oe.who))
+	}
+	return scrubNumbers(msg)
+}
+func (e maskedError) Unwrap() error { return e.err }
 
 // printJSON writes one JSON document, indented when w is a terminal and
 // compact otherwise (pipes, files, HTTP).

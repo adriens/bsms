@@ -250,7 +250,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		return err
 	}
 	api := &apiServer{st: st, user: user, password: password, port: port, poll: poll,
-		tracker: tracker, events: events, simulation: demo != nil,
+		tracker: tracker, events: events, simulation: demo != nil, masked: a.opts.mask,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -276,6 +276,9 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		logs.demoBanner(st.path, urls, user, password, demo)
 	} else {
 		logs.serveBanner(urls, user, st.queue, poll)
+	}
+	if a.opts.mask {
+		fmt.Fprintln(a.stderr, "bsms: affichage masqué : pages web masquées, API complète")
 	}
 
 	errs := make(chan error, len(listeners)+1)

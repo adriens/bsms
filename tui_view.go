@@ -28,7 +28,7 @@ var priorityStyles = map[priority]lipgloss.Style{
 // tuiView.cells, tuiView.widths), so that drawing a frame costs only the
 // visible rows.
 func (m *tuiModel) renderCells(v *tuiView) {
-	r := renderer{m.styles, m.st.now().Local().Format("2006-01-02")}
+	r := renderer{m.styles, m.st.now().Local().Format("2006-01-02"), m.show}
 	var headers []string
 	var row func(queuedSMS) []string
 	switch v.kind {
@@ -145,12 +145,19 @@ func (m *tuiModel) headerLines() []string {
 	logoCol := m.width - logoWidth - 2
 	label := func(s string) string { return m.styles.border.Render(fmt.Sprintf("%-10s : ", s)) }
 	path := shortPath(m.st.path)
-	if room := logoCol - 2 - 13 - ansi.StringWidth(" · file default"); ansi.StringWidth(path) > room {
+	masked := ""
+	if m.show.masked {
+		masked = " · ● masqué"
+	}
+	if room := logoCol - 2 - 13 - ansi.StringWidth(" · file default"+masked); ansi.StringWidth(path) > room {
 		path = "…" + ansi.TruncateLeft(path, ansi.StringWidth(path)-max(room-1, 1), "")
 	}
 	base := label("base") + path + " · file default"
 	if m.st.demo {
 		base = label("base") + m.styles.warning.Bold(true).Render("SIMULATION") + " · " + path
+	}
+	if masked != "" {
+		base += " · " + m.styles.warning.Bold(true).Render("● masqué")
 	}
 	left := []string{
 		base,
@@ -300,7 +307,7 @@ func (m *tuiModel) statusLine() string {
 	case overlayCommand:
 		return ":" + m.input + "▏  (" + tuiCommands + ")"
 	}
-	return spread(cleanText(m.status, false), m.styles.key.Render(tuiHints), m.width)
+	return spread(cleanText(m.show.scrub(m.status), false), m.styles.key.Render(tuiHints), m.width)
 }
 
 func (m *tuiModel) listLines(page int) []string {
@@ -336,24 +343,24 @@ func (m *tuiModel) listLines(page int) []string {
 // detailLines shows every field of the SMS, its text with its line breaks.
 func (m *tuiModel) detailLines() []string {
 	s := displaySMS(*m.detail, true)
-	r := renderer{m.styles, m.st.now().Local().Format("2006-01-02")}
+	r := renderer{m.styles, m.st.now().Local().Format("2006-01-02"), m.show}
 	var lines []string
 	add := func(label, value string) {
 		if value != "" {
 			lines = append(lines, m.styles.header.Render(pad(label, 14))+value)
 		}
 	}
-	add("numéro", s.Number)
+	add("numéro", m.show.number(s.Number))
 	if m.detailName != nil {
-		add("contact", cleanText(*m.detailName, false))
+		add("contact", cleanText(m.show.label(*m.detailName, deref(s.Alias)), false))
 	}
 	add("alias", deref(s.Alias))
 	add("groupe", deref(s.Group))
 	add("priorité", s.Priority.String())
 	add("état", r.state(s))
 	add("tentatives", fmt.Sprint(s.Attempts))
-	add("erreur", deref(s.LastError))
-	add("appareil", deref(s.Device))
+	add("erreur", m.show.scrub(deref(s.LastError)))
+	add("appareil", m.show.mac(deref(s.Device)))
 	add("soumis", r.when(s.EnqueuedAt))
 	add("échéance", r.when(s.Deadline))
 	add("fin", r.finishedAt(s))
@@ -367,7 +374,7 @@ func (m *tuiModel) detailLines() []string {
 		add("rejoué en", fmt.Sprintf("#%d", *s.ReplayedAs))
 	}
 	lines = append(lines, "", m.styles.header.Render(fmt.Sprintf("texte (%d segment(s), %s)", s.Segments, s.Encoding)))
-	for _, l := range strings.Split(ansi.Wrap(s.Text, m.width-2, ""), "\n") {
+	for _, l := range strings.Split(ansi.Wrap(m.show.text(s.Text), m.width-2, ""), "\n") {
 		lines = append(lines, "  "+l)
 	}
 	lines = append(lines, "", m.styles.disconnected.Render(m.detailKeys(s)))
@@ -392,8 +399,9 @@ func (m *tuiModel) detailKeys(s queuedSMS) string {
 }
 
 // recipientLine is "alias — Name (number)", or the number alone.
-func recipientLine(s queuedSMS, name *string) string {
+func recipientLine(s queuedSMS, name *string, d display) string {
 	s = displaySMS(s, false)
+	s.Number = d.number(s.Number)
 	if s.Alias == nil {
 		return s.Number
 	}
@@ -402,7 +410,7 @@ func recipientLine(s queuedSMS, name *string) string {
 		who = *s.Group + "/" + who
 	}
 	if name != nil {
-		who += " — " + cleanText(*name, false)
+		who += " — " + cleanText(d.label(*name, deref(s.Alias)), false)
 	}
 	return who + " (" + s.Number + ")"
 }
@@ -418,7 +426,7 @@ func (m *tuiModel) confirmLines() []string {
 	if act.reinforced {
 		return []string{
 			m.styles.warning.Render(fmt.Sprintf("Rejouer #%d ?  ⚠ résultat inconnu : le téléphone l'a peut-être déjà envoyé.", s.ID)),
-			fmt.Sprintf("Le rejouer peut envoyer un doublon à %s.", cleanText(s.Number, false)),
+			fmt.Sprintf("Le rejouer peut envoyer un doublon à %s.", cleanText(m.show.number(s.Number), false)),
 			"Tape « oui » puis Entrée pour confirmer, Échap pour abandonner : " + act.input + "▏",
 		}
 	}
@@ -428,7 +436,7 @@ func (m *tuiModel) confirmLines() []string {
 	}
 	lines := []string{
 		m.styles.header.Render(fmt.Sprintf("%s #%d ?", question, s.ID)),
-		"  destinataire : " + recipientLine(s, act.name),
+		"  destinataire : " + recipientLine(s, act.name, m.show),
 		"  texte : " + preview(cleanText(s.Text, false)),
 		"",
 	}
@@ -494,6 +502,7 @@ func (m *tuiModel) helpLines() []string {
 		"  1 2 3 4 5, :file :history :dlq :contacts :groups   changer de vue",
 		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
 		"  p                              lancer une passe d'envoi",
+		"  m                              masquer ou démasquer noms et numéros (démos)",
 		"  q, Ctrl-C, :q                  quitter",
 		"",
 		m.styles.disconnected.Render("une touche pour fermer l'aide"))

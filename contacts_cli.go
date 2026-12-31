@@ -83,8 +83,12 @@ func (a *app) printContact(c contact, warning, verb string) error {
 		return printJSON(a.stdout, out)
 	}
 	a.printWarnings(warning)
+	who := contactRecipient(c).labelOrNumber()
+	if d := a.show(); d.masked {
+		who = d.recipient(contactRecipient(c))
+	}
 	printHuman(a.stdout, humanStyles(a.stdout).success.Render(
-		fmt.Sprintf("contact %s %s : %s", c.Alias, verb, contactRecipient(c).labelOrNumber())))
+		fmt.Sprintf("contact %s %s : %s", c.Alias, verb, who)))
 	return nil
 }
 
@@ -230,7 +234,7 @@ func newContactListCmd(a *app) *cobra.Command {
 					if c.SMSOptOut {
 						refuses = "oui"
 					}
-					rows = append(rows, []string{c.Alias, deref(contactRecipient(c).Name), c.Number,
+					rows = append(rows, []string{c.Alias, a.show().label(deref(contactRecipient(c).Name), c.Alias), a.show().number(c.Number),
 						strings.Join(c.Groups, ", "), refuses})
 				}
 				writeTable(a.stdout, []string{"ALIAS", "NOM", "NUMÉRO", "GROUPES", "REFUS"}, rows)
@@ -249,7 +253,7 @@ func deref(s *string) string {
 
 // contactFields are the fields shown by contact show; empty ones are
 // skipped by writeFields.
-func contactFields(c contact) [][2]string {
+func contactFields(c contact, d display) [][2]string {
 	optOut := ""
 	if c.SMSOptOut {
 		optOut = "oui"
@@ -257,12 +261,12 @@ func contactFields(c contact) [][2]string {
 			optOut += " (depuis le " + c.SMSOptOutAt.Local().Format("2006-01-02 15:04") + ")"
 		}
 	}
-	return [][2]string{{"alias", c.Alias}, {"nom affiché", deref(contactRecipient(c).Name)},
-		{"prénom", deref(c.FirstName)}, {"nom de famille", deref(c.LastName)}, {"numéro", c.Number},
-		{"identifiant client", deref(c.ClientID)}, {"e-mail", deref(c.Email)},
-		{"organisation", deref(c.Organization)}, {"fonction", deref(c.Title)},
-		{"anniversaire", deref(c.Birthday)}, {"langue", deref(c.Language)}, {"refus des SMS", optOut},
-		{"note", deref(c.Note)}, {"groupes", strings.Join(c.Groups, ", ")}}
+	return [][2]string{{"alias", c.Alias}, {"nom affiché", d.label(deref(contactRecipient(c).Name), c.Alias)},
+		{"prénom", deref(c.FirstName)}, {"nom de famille", d.lastName(deref(c.LastName))}, {"numéro", d.number(c.Number)},
+		{"identifiant client", d.secret(deref(c.ClientID))}, {"e-mail", d.email(deref(c.Email))},
+		{"organisation", d.secret(deref(c.Organization))}, {"fonction", d.secret(deref(c.Title))},
+		{"anniversaire", d.secret(deref(c.Birthday))}, {"langue", deref(c.Language)}, {"refus des SMS", optOut},
+		{"note", d.secret(deref(c.Note))}, {"groupes", strings.Join(c.Groups, ", ")}}
 }
 
 func newContactShowCmd(a *app) *cobra.Command {
@@ -299,7 +303,7 @@ func newContactShowCmd(a *app) *cobra.Command {
 				if a.opts.json {
 					return printJSON(a.stdout, map[string]any{"contact": c})
 				}
-				writeFields(a.stdout, contactFields(c)...)
+				writeFields(a.stdout, contactFields(c, a.show())...)
 				return nil
 			})
 		},
@@ -429,23 +433,23 @@ func (a *app) printImport(plan []importEntry, dryRun bool) error {
 		return printJSON(a.stdout, map[string]any{"dry_run": dryRun, "added": counts[actionAdded],
 			"replaced": counts[actionReplaced], "skipped": counts[actionSkipped], "entries": plan})
 	}
-	st := humanStyles(a.stdout)
+	st, d := humanStyles(a.stdout), a.show()
 	for _, e := range plan {
 		note := ""
 		if e.Note != "" {
-			note = " (" + e.Note + ")"
+			note = " (" + d.scrub(e.Note) + ")"
 		}
 		switch e.Action {
 		case actionAdded:
-			printHuman(a.stdout, st.success.Render("+ "+e.Alias+" "+e.Number+note))
+			printHuman(a.stdout, st.success.Render("+ "+e.Alias+" "+d.number(e.Number)+note))
 		case actionReplaced:
-			printHuman(a.stdout, st.success.Render("= "+e.Alias+" "+e.Number+" (remplacé)"+note))
+			printHuman(a.stdout, st.success.Render("= "+e.Alias+" "+d.number(e.Number)+" (remplacé)"+note))
 		default:
 			who := e.Alias
 			if who == "" {
-				who = e.Card
+				who = d.label(e.Card, "")
 			}
-			printHuman(a.stdout, st.warning.Render("! "+who+" ignorée : "+e.Cause))
+			printHuman(a.stdout, st.warning.Render("! "+who+" ignorée : "+d.scrub(e.Cause)))
 		}
 	}
 	printHuman(a.stdout, strings.Join([]string{plural(counts[actionAdded], "ajouté"),
@@ -504,7 +508,7 @@ func newGroupCreateCmd(a *app) *cobra.Command {
 					return usagef("assistant indisponible hors terminal : bsms group create <nom> [alias…] [--description T]")
 				}
 				return a.withStore(func(st *store) error {
-					g, err := groupWizard(cmd.Context(), newPrompter(a.stdin, a.stderr), st)
+					g, err := groupWizard(cmd.Context(), newPrompter(a.stdin, a.stderr), a.show(), st)
 					if err != nil {
 						return err
 					}
@@ -591,7 +595,7 @@ func newGroupShowCmd(a *app) *cobra.Command {
 				for _, c := range list {
 					rs = append(rs, contactRecipient(c))
 				}
-				writeRecipients(a.stdout, rs)
+				writeRecipients(a.stdout, a.show(), rs)
 				return nil
 			})
 		},

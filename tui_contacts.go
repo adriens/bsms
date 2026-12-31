@@ -120,8 +120,8 @@ func (m *tuiModel) renderBookCells(v *tuiView) {
 			if c.SMSOptOut {
 				refusal = m.styles.warning.Render("refus")
 			}
-			cells = append(cells, []string{cleanText(c.label(), false), cleanText(c.Alias, false),
-				cleanText(c.Number, false), cleanText(deref(c.ClientID), false),
+			cells = append(cells, []string{cleanText(m.show.label(c.label(), c.Alias), false), cleanText(c.Alias, false),
+				cleanText(m.show.number(c.Number), false), cleanText(m.show.secret(deref(c.ClientID)), false),
 				cleanText(strings.Join(c.Groups, ", "), false), refusal})
 		}
 	} else {
@@ -147,13 +147,15 @@ func (m *tuiModel) bookKey(key string) bool {
 		}
 	case "a":
 		if m.cur == viewContacts {
-			m.form = m.newContactForm(nil)
+			if !m.maskBlocked() {
+				m.form = m.newContactForm(nil)
+			}
 		} else {
 			m.form = m.newGroupForm(nil)
 		}
 	case "e":
 		if m.cur == viewContacts {
-			if c, ok := m.selectedContact(); ok {
+			if c, ok := m.selectedContact(); ok && !m.maskBlocked() {
 				m.form = m.newContactForm(&c)
 			}
 		} else if g, ok := m.selectedGroup(); ok {
@@ -162,12 +164,12 @@ func (m *tuiModel) bookKey(key string) bool {
 	case "x":
 		if m.cur != viewContacts {
 			m.status = "sans effet dans l'onglet " + where
-		} else if c, ok := m.selectedContact(); ok {
+		} else if c, ok := m.selectedContact(); ok && !m.maskBlocked() {
 			m.action, m.overlay = &tuiAction{kind: "contact-optout", contact: c}, overlayConfirm
 		}
 	case "delete", "ctrl+d":
 		if m.cur == viewContacts {
-			if c, ok := m.selectedContact(); ok {
+			if c, ok := m.selectedContact(); ok && !m.maskBlocked() {
 				m.action, m.overlay = &tuiAction{kind: "contact-delete", contact: c}, overlayConfirm
 			}
 		} else if g, ok := m.selectedGroup(); ok {
@@ -216,7 +218,7 @@ func (m *tuiModel) openBook(v *tuiView) {
 func (m *tuiModel) cardLines() []string {
 	c := *m.card
 	var lines []string
-	for _, f := range contactFields(c) {
+	for _, f := range contactFields(c, m.show) {
 		if f[1] == "" {
 			continue
 		}
@@ -295,7 +297,7 @@ func (m *tuiModel) membersLines(page int) []string {
 	}
 	width, aliasWidth := 0, 0
 	for _, c := range ms.contacts {
-		width = max(width, ansi.StringWidth(cleanText(c.label(), false)))
+		width = max(width, ansi.StringWidth(cleanText(m.show.label(c.label(), c.Alias), false)))
 		aliasWidth = max(aliasWidth, ansi.StringWidth(cleanText(c.Alias, false)))
 	}
 	var lines []string
@@ -305,9 +307,9 @@ func (m *tuiModel) membersLines(page int) []string {
 		if ms.member[aliasKey(c.Alias)] {
 			box = "[x] "
 		}
-		name, alias := cleanText(c.label(), false), cleanText(c.Alias, false)
+		name, alias := cleanText(m.show.label(c.label(), c.Alias), false), cleanText(c.Alias, false)
 		l := box + name + strings.Repeat(" ", width-ansi.StringWidth(name)) + "  " +
-			alias + strings.Repeat(" ", aliasWidth-ansi.StringWidth(alias)) + "  " + cleanText(c.Number, false)
+			alias + strings.Repeat(" ", aliasWidth-ansi.StringWidth(alias)) + "  " + cleanText(m.show.number(c.Number), false)
 		if i == ms.cursor {
 			lines = append(lines, reverse.Render("> "+l))
 		} else {

@@ -286,7 +286,7 @@ func TestGroupWizard(t *testing.T) {
 			t.Error(err)
 		}
 	}}
-	if _, err := groupWizard(t.Context(), &prompter{lines: lines, out: out2}, st); err == nil ||
+	if _, err := groupWizard(t.Context(), &prompter{lines: lines, out: out2}, display{}, st); err == nil ||
 		!strings.Contains(err.Error(), "contact introuvable : paul") {
 		t.Errorf("membre disparu : %v", err)
 	}

@@ -42,6 +42,7 @@ type buildInfo struct {
 	Repository string `json:"repository"`
 	Homebrew   string `json:"homebrew"`
 	Docker     string `json:"docker"`
+	Masked     bool   `json:"masked,omitempty"` // --mask / BSMS_MASK (014)
 }
 
 // currentBuild reads the version set by -ldflags and the VCS data that the
@@ -85,6 +86,8 @@ func versionLabel(v string) string {
 	return "v" + v
 }
 
+const maskedNote = "masqué (--mask / BSMS_MASK)"
+
 func newVersionCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:     "version",
@@ -93,6 +96,7 @@ func newVersionCmd(a *app) *cobra.Command {
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(*cobra.Command, []string) error {
 			b := currentBuild()
+			b.Masked = a.opts.mask
 			if a.opts.json {
 				return printJSON(a.stdout, b)
 			}
@@ -121,6 +125,7 @@ func versionText(b buildInfo) string {
 		{"go", b.Go},
 		{"compilateur", b.Compiler},
 		{"plateforme", b.OS + "/" + b.Arch},
+		{"affichage", map[bool]string{true: maskedNote}[b.Masked]},
 	} {
 		if r[1] != "" {
 			fmt.Fprintf(&sb, "%-15s %s\n", r[0], r[1])
@@ -137,6 +142,7 @@ func newAboutCmd(a *app) *cobra.Command {
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			b := currentBuild()
+			b.Masked = a.opts.mask
 			if a.opts.json {
 				return printJSON(a.stdout, b)
 			}
@@ -152,9 +158,12 @@ func newAboutCmd(a *app) *cobra.Command {
 					dark = am.dark
 				}
 				printHuman(a.stdout, aboutCard(b, newStyles(dark)))
-				return nil
+			} else {
+				printHuman(a.stdout, aboutCard(b, humanStyles(a.stdout)))
 			}
-			printHuman(a.stdout, aboutCard(b, humanStyles(a.stdout)))
+			if b.Masked {
+				printHuman(a.stdout, "affichage "+maskedNote)
+			}
 			return nil
 		},
 	}

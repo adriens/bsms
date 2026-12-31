@@ -1185,14 +1185,14 @@ var errAllOptedOut = errors.New("aucun destinataire")
 
 // optOutError is a send to a recipient who refuses SMS: exit code 1, HTTP 400.
 type optOutError struct {
-	who   string // label of the recipient: "Name (+number)", or the number
-	alias string // alias of the refusing contact, for the hint
+	who   recipient // shown as "Name (+number)", or the number
+	alias string    // alias of the refusing contact, for the hint
 	since time.Time
 }
 
 func (e optOutError) Error() string {
 	return fmt.Sprintf("%s refuse les SMS depuis le %s ;\npour lever le refus : bsms contact edit %s --sms-opt-out=false\n"+
-		"(ou --ignore-opt-out pour cet envoi seulement)", e.who, e.since.Local().Format("2006-01-02"), e.alias)
+		"(ou --ignore-opt-out pour cet envoi seulement)", e.who.label(), e.since.Local().Format("2006-01-02"), e.alias)
 }
 
 // optedOutContact returns a contact of the number who refuses SMS, if any
@@ -1212,12 +1212,12 @@ func checkOptOut(q querier, r recipient) error {
 	if err != nil || !found {
 		return err
 	}
-	e := optOutError{who: r.label(), alias: c.Alias}
+	e := optOutError{who: r, alias: c.Alias}
 	if c.SMSOptOutAt != nil {
 		e.since = c.SMSOptOutAt.Time
 	}
 	if r.Alias == "" {
-		e.who = contactRecipient(c).label()
+		e.who = contactRecipient(c)
 	}
 	return e
 }

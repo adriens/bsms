@@ -4,6 +4,14 @@
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 
+[![Linux](https://img.shields.io/badge/Linux-uniquement-FCC624?logo=linux&logoColor=black)](#installation)
+[![BlueZ](https://img.shields.io/badge/BlueZ-requis-0082FC?logo=bluetooth&logoColor=white)](https://github.com/bluez/bluez)
+[![obexd](https://img.shields.io/badge/obexd-requis-0082FC?logo=bluetooth&logoColor=white)](https://github.com/bluez/bluez/tree/master/obexd)
+[![Bluetooth MAP](https://img.shields.io/badge/Bluetooth%20MAP-profil%20requis-0082FC?logo=bluetooth&logoColor=white)](https://www.bluetooth.com/specifications/specs/message-access-profile-1-4-2/)
+[![D-Bus](https://img.shields.io/badge/D--Bus-requis-555555?logo=freedesktop.org&logoColor=white)](https://www.freedesktop.org/wiki/Software/dbus/)
+[![godbus](https://img.shields.io/badge/godbus%2Fdbus-v5-00ADD8?logo=go&logoColor=white)](https://github.com/godbus/dbus)
+[![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](COMPATIBILITE.md)
+
 Envoie des SMS depuis Linux via un téléphone Android appairé en **Bluetooth** :
 ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
 

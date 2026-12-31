@@ -16,6 +16,14 @@ const tuiHints = "?:aide  :vue  /:filtre  q:quitter"
 
 var reverse = lipgloss.NewStyle().Reverse(true)
 
+// priorityStyles colour the priority column of the queue view, so that the
+// send order (rank, then priority) reads at a glance.
+var priorityStyles = map[priority]lipgloss.Style{
+	urgent: lipgloss.NewStyle().Bold(true).Foreground(animPink),
+	high:   lipgloss.NewStyle().Foreground(animPurple),
+	low:    lipgloss.NewStyle().Foreground(animGrey),
+}
+
 // renderCells formats the rows of v once per load (data-model.md,
 // tuiView.cells, tuiView.widths), so that drawing a frame costs only the
 // visible rows.
@@ -34,6 +42,13 @@ func (m *tuiModel) renderCells(v *tuiView) {
 	cells := make([][]string, len(v.rows))
 	for i, s := range v.rows {
 		cells[i] = row(displaySMS(s, false))
+		if v.kind == viewQueue {
+			cells[i][1] = priorityStyles[s.Priority].Render(cells[i][1])
+			cells[i] = append([]string{fmt.Sprint(i + 1)}, cells[i]...)
+		}
+	}
+	if v.kind == viewQueue {
+		headers = append([]string{"RANG"}, headers...)
 	}
 	if len(cells) > 0 {
 		headers, cells = dropEmptyColumns(headers, cells)
@@ -194,6 +209,9 @@ func (m *tuiModel) countsLine() string {
 func (m *tuiModel) titleLeft() string {
 	if m.detail != nil {
 		return fmt.Sprintf("%s › #%d", tuiViewTitles[m.cur], m.detail.ID)
+	}
+	if m.cur == viewQueue {
+		return tuiViewTitles[m.cur] + " · ordre d'envoi"
 	}
 	return tuiViewTitles[m.cur]
 }

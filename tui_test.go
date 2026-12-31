@@ -188,7 +188,8 @@ func TestTUIQueue(t *testing.T) {
 	if strings.Index(s, fmt.Sprintf("#%d", urg.ID)) > strings.Index(s, fmt.Sprintf("#%d", low1.ID)) {
 		t.Fatalf("urgent après low :\n%s", s)
 	}
-	tt.wantScreen("en attente 2 · en cours 0", "traitement : aucun", "> #"+fmt.Sprint(urg.ID), "1/2")
+	tt.wantScreen("en attente 2 · en cours 0", "traitement : aucun", "> 1     #"+fmt.Sprint(urg.ID), "1/2",
+		"file · ordre d'envoi", "RANG  SMS  PRIORITÉ")
 
 	// Another process adds an SMS and cancels one: seen at the next tick.
 	other := e.open()
@@ -269,7 +270,7 @@ func TestTUIViewsAndNavigation(t *testing.T) {
 		t.Fatalf("curseur %d", tt.view().cursor)
 	}
 	tt.press("G")
-	tt.wantScreen("38/38", fmt.Sprintf("> #%d", ids[39]))
+	tt.wantScreen("38/38", fmt.Sprintf("> 38    #%d", ids[39]))
 	tt.press("down", "pgdown")
 	if tt.view().cursor != 37 {
 		t.Fatal("dépasse la fin")

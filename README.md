@@ -326,17 +326,19 @@ de commandes (`bsms tui` reste accepté). Elle lit la même base que la CLI et
 `bsms serve`, et se met à jour seule (moins d'une seconde) dès qu'un SMS est
 ajouté, envoyé ou annulé ailleurs. L'en-tête rappelle la base, qui envoie la
 file et les compteurs, avec le logo et la version ; les onglets montrent la vue
-affichée.
+affichée. La vue file suit l'ordre d'envoi : le rang dit qui part en premier
+(priorité, puis ancienneté), et la priorité est en couleur (`urgent` en rose,
+`high` en violet, `low` en gris).
 
 ```text
 base       : ~/.config/bsms/bsms.db · file default             █▄▄ █▀ █▀▄▀█ █▀
 traitement : serve (envoi)                                     █▄█ ▄█ █ ▀ █ ▄█
 compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
  1 file   2 historique   3 DLQ                                  filtre : famille
-─ file ──────────────────────────────────────────────────────────────────── 1/3 ─
-  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT
-> #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
-  #19  high      famille/papa (+687000002)   « Bonjour »
+─ file · ordre d'envoi ──────────────────────────────────────────────────── 1/3 ─
+  RANG  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT
+> 1     #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
+  2     #19  high      famille/papa (+687000002)   « Bonjour »
 ─────────────────────────────────────────────────────────────────────────────────
 #17 annulé                                       ?:aide  :vue  /:filtre  q:quitter
 ```

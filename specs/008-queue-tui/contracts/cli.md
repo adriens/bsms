@@ -37,14 +37,16 @@ bsms console [--device MAC] [--timeout 30s]
 ```text
 bsms · base ~/.config/bsms/bsms.db · file default · traitement : serve (envoi)
 en attente 3 · en cours 1 · envoyés 42 · DLQ 2                    filtre : famille
-─ file ──────────────────────────────────────────────────────────────── 2/4 ─
-  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT ...
-> #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
-  #19  high      +687000002                  « Bonjour »
+─ file · ordre d'envoi ──────────────────────────────────────────────── 2/4 ─
+  RANG  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT ...
+> 1     #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
+  2     #19  high      +687000002                  « Bonjour »
 ─────────────────────────────────────────────────────────────────────────────
 #17 annulé                                       ?:aide  :vue  /:filtre  q:quitter
 ```
 
+- Vue file : une colonne RANG (position dans l'ordre d'envoi) précède celles de `queue list`, et la
+  priorité est en couleur (urgent rose gras, high violet, low gris).
 - Colonnes et libellés : ceux de `queue list` (file), `queue history` (historique), `queue dlq`
   (DLQ).
 - Ligne d'état : résultat de la dernière action ou passe, ou raison d'un refus.

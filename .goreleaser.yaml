@@ -64,6 +64,26 @@ dockers_v2:
       "index,manifest:org.opencontainers.image.revision": "{{ .FullCommit }}"
       "index,manifest:org.opencontainers.image.created": "{{ .Date }}"
 
+homebrew_casks:
+  - name: bsms
+    homepage: https://github.com/adriens/bsms
+    description: "Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP)"
+    generate_completions_from_executable:
+      args: [completion]
+      shell_parameter_format: cobra
+      shells: [bash, zsh, fish]
+    caveats: |
+      bsms passe par BlueZ et obexd, que Homebrew ne fournit pas :
+        sudo apt install bluez bluez-obexd   # Debian, Ubuntu
+        sudo dnf install bluez bluez-obexd   # Fedora
+      Puis appairer le téléphone : https://github.com/adriens/bsms#appairer-le-téléphone
+    repository:
+      owner: adriens
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_msg_template: "feat(bsms): cask {{ .Tag }}"
+    skip_upload: auto
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

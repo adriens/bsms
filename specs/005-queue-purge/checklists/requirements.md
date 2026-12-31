@@ -32,4 +32,4 @@
 ## Notes
 
 - Noms de commande et options cités comme hypothèses (interface CLI = surface utilisateur), à figer au plan.
-- Points à trancher par /speckit-clarify : suppression réelle vs état « annulé » pour le vidage ; confirmation pour `delete` d'un SMS en attente.
+- Clarifié le 2026-12-31 : suppression définitive au vidage ; confirmation de `delete` seulement pour un SMS en attente.

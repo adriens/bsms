@@ -175,6 +175,7 @@ bsms queue poll --watch            # en continu, jusqu'à Ctrl-C / SIGTERM
 bsms queue history --state sent --limit 5
 bsms queue cancel 12               # « 12 » ou « #12 »
 bsms queue priority 12 urgent
+bsms queue delete 12               # efface définitivement (voir plus bas)
 ```
 
 - **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
@@ -225,6 +226,30 @@ bsms queue replay 11 --ttl 1h      # nouveau SMS #N lié au #11, nouvelle éché
 
 Vérifiez sur le téléphone qu'un SMS « résultat inconnu » n'est pas parti avant
 de le rejouer.
+
+### Vider la file, effacer un SMS
+
+```bash
+bsms queue purge                   # supprime les SMS en attente (confirmation)
+bsms queue purge --all             # + historique et DLQ
+bsms queue delete 12               # efface #12, en attente ou terminé
+bsms queue delete 3 4 '#7' --force # sans confirmation
+```
+
+- **Suppression définitive** : un SMS retiré ou effacé ne part jamais et
+  disparaît de `queue list`, `history` et `dlq`. Pour garder une trace, utilisez
+  plutôt `bsms queue cancel` (état « annulé »). Le contenu effacé est aussi
+  écrasé dans le fichier de la base.
+- **Confirmation** : `purge` annonce le nombre de SMS par priorité (et par état
+  avec `--all`) puis demande `[o/N]` ; `delete` ne demande que si un SMS visé
+  est en attente. Hors terminal ou avec `--json`, ajoutez `--force` (sinon
+  code 2, rien n'est modifié). Un refus ne change rien (code 1).
+- **Jamais touchés** : un SMS en cours d'envoi (signalé, à effacer une fois
+  l'envoi fini), un SMS mis en file pendant la confirmation, les SMS rejoués
+  à partir d'un SMS effacé, ainsi que les contacts, groupes et réglages.
+- `delete` traite chaque numéro : un numéro introuvable est signalé comme avec
+  `queue cancel`, les autres sont effacés, et le code de sortie vaut 1.
+- La purge automatique des SMS terminés (`BSMS_RETENTION`) est inchangée.
 
 ### Base de données
 

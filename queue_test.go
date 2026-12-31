@@ -551,3 +551,165 @@ func benchmarkPass(b *testing.B, live bool) {
 
 func BenchmarkPassPlain(b *testing.B) { benchmarkPass(b, false) }
 func BenchmarkPassLive(b *testing.B)  { benchmarkPass(b, true) }
+
+// hidesContacts fails if an output shows a number, an alias or a text.
+func hidesContacts(t *testing.T, outputs ...string) {
+	t.Helper()
+	for _, s := range outputs {
+		for _, secret := range []string{"+687", "michele", "secret"} {
+			if strings.Contains(s, secret) {
+				t.Errorf("%q dans %q", secret, s)
+			}
+		}
+	}
+}
+
+// US1: purge with confirmation, refusal, --force, --json, empty queue.
+func TestQueuePurgeCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	if out, _, code := e.run(f, nil, "queue", "purge"); code != 0 || out != "file default déjà vide\n" {
+		t.Errorf("vide : %d %q", code, out)
+	}
+	e.mustRun(f, nil, "contact", "add", "michele", "+687000001")
+	e.mustRun(f, nil, "send", "--queue", "--priority", "urgent", "michele", "secret 1")
+	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 2")
+	e.mustRun(f, nil, "send", "--queue", "+687000003", "secret 3")
+
+	for _, args := range [][]string{{"queue", "purge"}, {"queue", "purge", "--json"}} {
+		out, errOut, code := e.run(f, nil, args...)
+		if code != 2 || !strings.Contains(out+errOut, "vider la file hors terminal : ajoute --force") {
+			t.Errorf("%v hors terminal : %d %q %q", args, code, out, errOut)
+		}
+	}
+	setInteractive(t, true)
+	for _, answer := range []string{"n\n", "", "oui mais non\n"} {
+		_, errOut, code := e.run(f, strings.NewReader(answer), "queue", "purge")
+		if code != 1 || !strings.Contains(errOut, "vidage annulé, rien n'est effacé") ||
+			!strings.Contains(errOut, "File default : 3 SMS en attente (urgent 1, high 0, low 2)") {
+			t.Errorf("refus %q : %d %q", answer, code, errOut)
+		}
+	}
+	if ids := pendingIDs(t, e.open()); len(ids) != 3 {
+		t.Fatalf("refus : %v", ids)
+	}
+	out, errOut, code := e.run(f, strings.NewReader("o\n"), "queue", "purge")
+	if code != 0 || out != "3 SMS retirés de la file default\n" || !strings.Contains(errOut, "Vider la file default ? [o/N]") {
+		t.Errorf("accord : %d %q %q", code, out, errOut)
+	}
+	hidesContacts(t, out, errOut)
+	if out, _, _ := e.run(f, nil, "queue", "list"); out != "file default : vide\n" {
+		t.Errorf("list %q", out)
+	}
+	if out, _, _ := e.run(f, nil, "queue", "history"); !strings.Contains(out, "vide") {
+		t.Errorf("history %q", out)
+	}
+
+	// --force --json, with one SMS being sent left in place.
+	setInteractive(t, false)
+	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 4")
+	e.mustRun(f, nil, "send", "--queue", "+687000002", "secret 5")
+	st := e.open()
+	st.claimNext("AA:BB:CC:DD:EE:FF")
+	out, _, code = e.run(f, nil, "queue", "purge", "--force", "--json")
+	m := decode(t, out)
+	if code != 0 || m["queue"] != "default" || m["all"] != false || m["removed"].(map[string]any)["pending"] != 1.0 ||
+		fmt.Sprint(m["ids"]) != "[5]" || fmt.Sprint(m["sending"]) != "[4]" || m["remaining"] != 0.0 {
+		t.Errorf("JSON %d %v", code, m)
+	}
+	hidesContacts(t, out)
+	out, errOut, code = e.run(f, nil, "queue", "purge", "--force")
+	if code != 0 || out != "file default déjà vide\n" || !strings.Contains(errOut, "#4 en cours d'envoi : laissé en place") {
+		t.Errorf("en cours : %d %q %q", code, out, errOut)
+	}
+}
+
+// US3: --all erases history and DLQ too.
+func TestQueuePurgeAllCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	e.mustRun(f, nil, "send", "--queue", "+687000001", "a")
+	e.mustRun(f, nil, "send", "--queue", "+687000002", "b")
+	e.mustRun(f, nil, "queue", "poll")
+	e.mustRun(f, nil, "send", "--queue", "+687000003", "c")
+	e.mustRun(f, nil, "queue", "cancel", "3")
+	e.mustRun(f, nil, "send", "--queue", "+687000003", "d")
+
+	setInteractive(t, true)
+	out, errOut, code := e.run(f, strings.NewReader("o\n"), "queue", "purge", "--all")
+	if code != 0 || out != "4 SMS effacés de la file default (en attente 1, envoyé 2, annulé 1)\n" ||
+		!strings.Contains(errOut, "File default : 1 SMS en attente (urgent 0, high 0, low 1), 3 SMS terminés (envoyé 2, annulé 1)") {
+		t.Errorf("--all : %d %q %q", code, out, errOut)
+	}
+	for _, cmd := range []string{"list", "history", "dlq"} {
+		out, _, _ := e.run(f, nil, "queue", cmd, "--json")
+		if list, _ := decode(t, out)["sms"].([]any); len(list) != 0 {
+			t.Errorf("%s : %v", cmd, list)
+		}
+	}
+	if out, _, code := e.run(f, nil, "queue", "purge", "--all"); code != 0 || out != "file default : rien à effacer\n" {
+		t.Errorf("rien : %d %q", code, out)
+	}
+}
+
+// US2: delete by id.
+func TestQueueDeleteCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	for i := range 5 {
+		e.mustRun(f, nil, "send", "--queue", fmt.Sprintf("+68700000%d", i+1), "secret")
+	}
+	e.mustRun(f, nil, "queue", "cancel", "1")
+	e.mustRun(f, nil, "queue", "cancel", "2")
+
+	// Finished SMS only: no question, even off a terminal.
+	if out, errOut, code := e.run(f, nil, "queue", "delete", "#1"); code != 0 || out != "#1 effacé\n" || errOut != "" {
+		t.Errorf("terminé : %d %q %q", code, out, errOut)
+	}
+	for _, args := range [][]string{{"queue", "delete", "3"}, {"queue", "delete", "2", "3", "--json"}} {
+		out, errOut, code := e.run(f, nil, args...)
+		if code != 2 || !strings.Contains(out+errOut, "effacer un SMS en attente hors terminal : ajoute --force") {
+			t.Errorf("%v : %d %q %q", args, code, out, errOut)
+		}
+	}
+	for args, want := range map[string]int{"queue delete": 2, "queue delete x": 2, "queue delete 2 x": 2} {
+		if _, _, code := e.run(f, nil, strings.Fields(args)...); code != want {
+			t.Errorf("%s : code %d", args, code)
+		}
+	}
+	setInteractive(t, true)
+	_, errOut, code := e.run(f, strings.NewReader("n\n"), "queue", "delete", "2", "3", "4")
+	if code != 1 || !strings.Contains(errOut, "Effacer définitivement #3, #4 (en attente) ? [o/N]") ||
+		!strings.Contains(errOut, "effacement annulé, rien n'est effacé") {
+		t.Errorf("refus : %d %q", code, errOut)
+	}
+	if _, err := e.open().get(2); err != nil {
+		t.Error("refus : #2 effacé")
+	}
+	out, errOut, code := e.run(f, strings.NewReader("o\n"), "queue", "delete", "3", "#3", "99", "2")
+	if code != 1 || out != "#3 effacé\n#2 effacé\n" || !strings.Contains(errOut, "#99 introuvable\n") ||
+		!strings.Contains(errOut, "1 SMS sur 3 non effacé") {
+		t.Errorf("partiel : %d %q %q", code, out, errOut)
+	}
+	hidesContacts(t, out, errOut)
+	_, cancelErr, _ := e.run(f, nil, "queue", "cancel", "98")
+	_, deleteErr, code := e.run(f, nil, "queue", "delete", "98")
+	if code != 1 || deleteErr != cancelErr {
+		t.Errorf("introuvable : %d %q ≠ %q", code, deleteErr, cancelErr)
+	}
+
+	setInteractive(t, false)
+	out, _, code = e.run(f, nil, "queue", "delete", "4", "--force", "--json")
+	if m := decode(t, out); code != 0 || fmt.Sprint(m["deleted"]) != "[map[id:4 state:pending]]" || m["failed"] != nil {
+		t.Errorf("JSON : %d %v", code, m)
+	}
+	out, _, code = e.run(f, nil, "queue", "delete", "5", "97", "--force", "--json")
+	m := decode(t, out)
+	if code != 1 || m["error"] != "1 SMS sur 2 non effacé" || m["code"] != 1.0 ||
+		fmt.Sprint(m["failed"]) != "[map[error:#97 introuvable id:97]]" || fmt.Sprint(m["deleted"]) != "[map[id:5 state:pending]]" {
+		t.Errorf("JSON échec : %d %v", code, m)
+	}
+	if out, _, _ := e.run(f, nil, "queue", "list"); out != "file default : vide\n" {
+		t.Errorf("list %q", out)
+	}
+}

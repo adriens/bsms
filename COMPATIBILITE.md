@@ -21,12 +21,12 @@ plus.**
 
 ## Téléphones testés
 
-Légende : ✅ fonctionne · ⚠️ fonctionne avec réserve · ❌ ne fonctionne pas ·
-— non testé
+Résultat : ✅ SMS envoyé et reçu · ⚠️ fonctionne avec réserve (voir le retour) ·
+❌ ne fonctionne pas
 
-| Marque | Modèle | Android / surcouche | Linux / BlueZ | bsms | `devices` | `check` | Envoi | Nom du réglage | Retour |
-|---|---|---|---|---|---|---|---|---|---|
-| Samsung | Galaxy S23 | Android 17 / One UI | Ubuntu 26.04 / 5.85 | 0.16.0 | ✅ | ✅ | ✅ | Accès aux messages | @adriens, 2027-01-01 |
+| Téléphone | Android | Linux | bsms | Résultat | Nom du réglage | Retour |
+|---|---|---|---|---|---|---|
+| Samsung Galaxy S23 | 17 (One UI) | Ubuntu 26.04 · BlueZ 5.85 | 0.16.0 | ✅ | Accès aux messages | @adriens, 2027-01-01 |
 
 Remarques sur le Galaxy S23 : la batterie du téléphone est visible ; un SMS
 envoyé apparaît dans le dossier « envoyés » du téléphone en environ 1 s.
@@ -76,7 +76,8 @@ Estimation, à confirmer par vos retours (une issue par famille) :
      « Téléphones testés ».
 
 Le modèle exact et la version d'Android se trouvent dans Réglages → À propos du
-téléphone. La version de BlueZ : `bluetoothctl --version`.
+téléphone. La distribution et sa version : `cat /etc/os-release` (ligne `PRETTY_NAME`) ; la version de BlueZ :
+`bluetoothctl --version`.
 
 > ⚠️ Ne publiez jamais de numéro de téléphone ni de contenu de SMS, et masquez
 > l'adresse Bluetooth (ex. `AA:BB:CC:XX:XX:XX`).

@@ -31,11 +31,25 @@ body:
     validations:
       required: true
   - type: input
-    id: linux
+    id: distribution
     attributes:
-      label: Distribution Linux et version de BlueZ
+      label: Distribution Linux et sa version
+      description: "`cat /etc/os-release` (ligne PRETTY_NAME)"
+      placeholder: Ubuntu 26.04 LTS, Fedora 45, Arch…
+    validations:
+      required: true
+  - type: input
+    id: bureau
+    attributes:
+      label: Environnement de bureau (facultatif)
+      description: Utile en cas de problème d'appairage
+      placeholder: KDE Plasma, GNOME, Xfce, aucun (serveur)…
+  - type: input
+    id: bluez
+    attributes:
+      label: Version de BlueZ
       description: "`bluetoothctl --version`"
-      placeholder: Ubuntu 26.04, BlueZ 5.85
+      placeholder: "5.85"
     validations:
       required: true
   - type: input

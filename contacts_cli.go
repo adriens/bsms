@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -537,11 +539,15 @@ func newGroupRmCmd(a *app) *cobra.Command {
 func newConfigCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Lit ou modifie les réglages (country : indicatif des numéros locaux)",
+		Short: "Lit ou modifie les réglages (country, api.user, api.password)",
 		Long: "Lit ou modifie les réglages enregistrés dans la base.\n\n" +
 			"country : indicatif ajouté aux numéros locaux des contacts (ex. +687, +33) ; le premier 0\n" +
-			"d'un numéro local est retiré. Changer l'indicatif ne modifie pas les contacts existants.",
-		Example: "  bsms config set country +687\n  bsms config get",
+			"d'un numéro local est retiré. Changer l'indicatif ne modifie pas les contacts existants.\n\n" +
+			"api.user, api.password : identifiants de l'API locale (bsms serve), utilisateur bsms par\n" +
+			"défaut, mot de passe généré au premier lancement de bsms serve (12 caractères minimum).\n" +
+			"bsms config get masque le mot de passe ; bsms config get api.password l'affiche.\n" +
+			"Relance bsms serve après un changement.",
+		Example: "  bsms config set country +687\n  bsms config get\n  bsms config get api.password",
 		Args:    cobra.ArbitraryArgs,
 		RunE:    helpOrUsage(a.opts, a.stderr),
 	}
@@ -549,7 +555,8 @@ func newConfigCmd(a *app) *cobra.Command {
 		if len(args) > 0 {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		return []cobra.Completion{"country\tindicatif des numéros locaux"}, cobra.ShellCompDirectiveNoFileComp
+		return []cobra.Completion{"country\tindicatif des numéros locaux", "api.user\tutilisateur de l'API locale",
+			"api.password\tmot de passe de l'API locale"}, cobra.ShellCompDirectiveNoFileComp
 	}
 	show := func(st *store, only string) error {
 		all, err := st.settings()
@@ -558,13 +565,20 @@ func newConfigCmd(a *app) *cobra.Command {
 		}
 		if only != "" {
 			all = map[string]*string{only: all[only]}
+		} else {
+			for name, v := range all {
+				if secretSettings[name] && v != nil {
+					masked := "********"
+					all[name] = &masked
+				}
+			}
 		}
 		if a.opts.json {
 			return printJSON(a.stdout, map[string]any{"settings": all})
 		}
-		for name, v := range all {
+		for _, name := range slices.Sorted(maps.Keys(all)) {
 			value := "(non défini)"
-			if v != nil {
+			if v := all[name]; v != nil {
 				value = *v
 			}
 			printHuman(a.stdout, name+" : "+value)

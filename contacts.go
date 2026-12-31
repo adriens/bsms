@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -87,13 +89,76 @@ func validNote(s string) error        { return validText(s, "note", 500, false) 
 func validDescription(s string) error { return validText(s, "description", 200, true) }
 
 // knownSettings lists the settings and their validation (FR-021).
-var knownSettings = map[string]func(string) error{"country": validCountry}
+var knownSettings = map[string]func(string) error{
+	"country":      validCountry,
+	"api.user":     validAPIUser,
+	"api.password": validAPIPassword,
+}
+
+// secretSettings are masked when all the settings are listed.
+var secretSettings = map[string]bool{"api.password": true}
 
 func checkSettingName(name string) error {
 	if _, ok := knownSettings[name]; !ok {
-		return usagef("réglage inconnu : %q (réglages : country)", name)
+		return usagef("réglage inconnu : %q (réglages : %s)", name, strings.Join(slices.Sorted(maps.Keys(knownSettings)), ", "))
 	}
 	return nil
+}
+
+func validAPIUser(s string) error {
+	if n := utf8.RuneCountInString(s); n == 0 || n > 64 || strings.ContainsAny(s, ":\r\n") {
+		return usagef("utilisateur de l'API invalide : 1 à 64 caractères, sans « : »")
+	}
+	return nil
+}
+
+const minAPIPassword = 12
+
+func validAPIPassword(s string) error {
+	if utf8.RuneCountInString(s) < minAPIPassword || strings.ContainsAny(s, "\r\n") {
+		return usagef("mot de passe de l'API trop court : %d caractères minimum, sur une ligne", minAPIPassword)
+	}
+	return nil
+}
+
+const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+// randomBase62 returns n random base62 characters (crypto/rand).
+func randomBase62(n int) string {
+	out := make([]byte, 0, n)
+	buf := make([]byte, 2*n)
+	for len(out) < n {
+		rand.Read(buf) // never fails (crypto/rand)
+		for _, c := range buf {
+			// 248 = 4 × 62: rejecting the rest keeps the distribution uniform.
+			if c < 248 && len(out) < n {
+				out = append(out, base62[c%62])
+			}
+		}
+	}
+	return string(out)
+}
+
+// apiCredentials returns the API user (default bsms) and password, creating
+// a random password if none is set (research R4).
+func (st *store) apiCredentials() (user, password string, created bool, err error) {
+	if user, err = getSetting(st.db, "api.user"); err != nil {
+		return
+	}
+	if user == "" {
+		user = "bsms"
+	}
+	if password, err = getSetting(st.db, "api.password"); err != nil || password != "" {
+		return
+	}
+	password = randomBase62(20)
+	_, err = st.db.Exec(`INSERT INTO setting (name, value) VALUES ('api.password', ?) ON CONFLICT (name) DO NOTHING`, password)
+	if err != nil {
+		return
+	}
+	// Another process may have set it first.
+	stored, err := getSetting(st.db, "api.password")
+	return user, stored, stored == password, err
 }
 
 type querier interface {

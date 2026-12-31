@@ -33,5 +33,5 @@ traitement de la file : actif
 
 ## bsms config
 
-`api.user`, `api.password` ajoutés aux réglages ; `config list` affiche
+`api.user`, `api.password` ajoutés aux réglages ; `config get` affiche
 `api.password = ********`.

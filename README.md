@@ -289,6 +289,104 @@ systemctl --user enable --now bsms-queue
 journalctl --user -u bsms-queue -f
 ```
 
+## API HTTP locale (`bsms serve`)
+
+`bsms serve` expose une API HTTP compatible avec
+[SMS Gateway for Android](https://docs.sms-gate.app/) (messages texte) et envoie
+la file en continu : tout SMS mis en file, par l'API ou par `bsms send`, part
+dès que possible.
+
+```bash
+bsms serve                          # http://127.0.0.1:8080 et http://[::1]:8080
+bsms serve --port 9090 --json       # journal JSON Lines sur stdout
+bsms serve --no-poll                # API seule : les messages restent en file
+bsms config get api.password        # mot de passe, généré au premier lancement
+```
+
+- **Locale uniquement** : écoute sur 127.0.0.1 et ::1, jamais sur le réseau ;
+  en-tête `Host` vérifié ; authentification Basic (utilisateur `bsms` par
+  défaut ; `bsms config set api.user|api.password`, puis relancer `serve`).
+- **Documentation** : `/docs` (Swagger UI embarqué, sans CDN), spécification
+  OpenAPI 3.1 sur `/openapi.json`, santé sur `/health` (sans authentification).
+- **Routes** : `POST /messages`, `GET /messages[?state=Pending&limit=50&offset=0]`,
+  `GET /messages/{id}`, `DELETE /messages/{id}` (annule les SMS encore en
+  attente) ; `POST /message` et `GET /message/{id}` pour les anciens clients.
+- **Message** : `textMessage.text`, `phoneNumbers` (numéros, alias ou groupes du
+  carnet, 100 au plus), `id` optionnel, `priority` (-128 à 127 ou
+  `low`/`high`/`urgent`), `ttl` (secondes) ou `validUntil`. Les données, MMS,
+  messages chiffrés et envois programmés sont refusés (400).
+- **États** : `Pending` (en file ou en cours), `Processed` (accepté par le
+  téléphone, ou résultat inconnu avec `error` : ne pas renvoyer), `Failed`
+  (rejeté, expiré), `Cancelled` ; l'extension `bsms.sms` donne l'état exact de
+  chaque SMS.
+- **Un seul `serve` par base** ; `bsms send --queue` le détecte et suit ses SMS
+  envoyés par `serve` (`"via": "serve"` en JSON) au lieu de faire sa propre
+  passe.
+- Le journal (une ligne par requête et par événement) ne contient ni numéro,
+  ni texte, ni identifiant de message.
+
+```bash
+P=$(bsms config get api.password | sed 's/^api.password : //')
+http -a "bsms:$P" POST :8080/messages textMessage[text]='Bonjour' phoneNumbers[]=+687000001
+http -a "bsms:$P" :8080/messages/ID
+curl -u "bsms:$P" -H 'Content-Type: application/json' \
+  -d '{"textMessage":{"text":"Bonjour"},"phoneNumbers":["michele"],"priority":"urgent"}' \
+  http://127.0.0.1:8080/messages
+```
+
+### Service systemd (utilisateur)
+
+`~/.config/systemd/user/bsms-serve.service` (remplace `bsms-queue.service`,
+dont il reprend l'envoi continu) :
+
+```ini
+[Unit]
+Description=bsms : API HTTP locale et envoi continu de la file
+
+[Service]
+ExecStart=%h/go/bin/bsms serve --json
+Environment=BSMS_DEVICE=AA:BB:CC:DD:EE:FF
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+### Conteneur (Podman/Quadlet)
+
+`serve` n'écoutant que sur la boucle locale, le conteneur partage le réseau de
+l'hôte (un `-p` publierait vers une interface où `serve` n'écoute pas). Il
+parle à BlueZ et obexd par les bus D-Bus de l'hôte et partage la base, et ses
+verrous, avec la CLI de l'hôte. `~/.config/containers/systemd/bsms.container` :
+
+```ini
+[Unit]
+Description=bsms serve (conteneur)
+
+[Container]
+Image=localhost/bsms:latest
+Exec=serve --json
+Network=host
+UserNS=keep-id
+Environment=HOME=%h
+Environment=BSMS_DEVICE=AA:BB:CC:DD:EE:FF
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+Volume=%t/bus:%t/bus
+Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+Volume=%h/.config/bsms:%h/.config/bsms:Z
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user start bsms
+journalctl --user -u bsms -f     # journal JSON de serve
+```
+
 ## Codes de sortie
 
 | Code | Sens |

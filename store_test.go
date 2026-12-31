@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -362,5 +363,72 @@ func TestDeleteSMS(t *testing.T) {
 	}
 	if _, err := st.cancel(99); err == nil || err.Error() != rep.Failed[1].Error {
 		t.Errorf("message différent de cancel : %v", err)
+	}
+}
+
+// Migration 3 keeps the SMS of v0.6.0, unlinked from any API message.
+func TestMigrationFromV060(t *testing.T) {
+	e := newTestEnv(t)
+	all := migrations
+	t.Cleanup(func() { migrations = all })
+	migrations = all[:2]
+	st := e.open()
+	if _, err := st.db.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, state, enqueued_at, deadline)
+		VALUES ('default', '+687000001', 'a', 'gsm7', 1, 'pending', ?, ?)`,
+		ts(e.clock.now()), ts(e.clock.now().Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	migrations = all
+	st = e.open()
+	var linked int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sms WHERE message_id IS NOT NULL`).Scan(&linked); err != nil || linked != 0 {
+		t.Fatalf("%d %v", linked, err)
+	}
+	if m, err := st.get(1); err != nil || m.State != statePending {
+		t.Errorf("%+v %v", m, err)
+	}
+	if list, err := st.listMessages(); err != nil || len(list) != 0 {
+		t.Errorf("%v %v", list, err)
+	}
+}
+
+// API messages: one transaction, unique id, cancel, removed with their SMS.
+func TestAPIMessageStore(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	rows := []queuedRecipient{{recipient{Number: "+687000001"}, ""}, {recipient{Alias: "michele", Number: "+687000002"}, "famille"}}
+	msg, err := st.enqueueMessage("demo", rows, "x", "gsm7", 1, high, e.clock.now().Add(time.Hour))
+	if err != nil || msg.ID != "demo" || len(msg.SMS) != 2 || *msg.SMS[1].Group != "famille" || msg.SMS[0].Group != nil {
+		t.Fatalf("%+v %v", msg, err)
+	}
+	if _, err := st.enqueueMessage("demo", rows, "x", "gsm7", 1, high, e.clock.now().Add(time.Hour)); !errors.Is(err, errMessageExists) {
+		t.Fatalf("doublon : %v", err)
+	}
+	if n, _, _ := st.countActive(); n != 2 {
+		t.Errorf("doublon mis en file : %d", n)
+	}
+	if _, err := st.getMessage("autre"); !errors.Is(err, errMessageNotFound) {
+		t.Errorf("%v", err)
+	}
+	e.clock.add(time.Second)
+	if _, err := st.enqueueMessage("second", rows[:1], "y", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := st.listMessages(); len(list) != 2 || list[0].ID != "second" || len(list[1].SMS) != 2 {
+		t.Errorf("%+v", list)
+	}
+	msg, err = st.cancelMessage("demo")
+	if err != nil || msg.SMS[0].State != stateCancelled || msg.SMS[1].State != stateCancelled {
+		t.Errorf("%+v %v", msg, err)
+	}
+	if _, err := st.deleteSMS([]int64{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.getMessage("demo"); !errors.Is(err, errMessageNotFound) {
+		t.Errorf("message orphelin : %v", err)
+	}
+	if _, err := st.enqueueMessage("demo", rows[:1], "z", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Errorf("identifiant libéré : %v", err)
 	}
 }

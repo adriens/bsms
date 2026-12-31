@@ -19,7 +19,7 @@ func newQueueCmd(a *app) *cobra.Command {
 		Long: "Gère la file d'attente « default » des SMS mis en file par bsms send --queue.\n\n" +
 			"Les SMS partent par priorité (urgent avant high avant low, urgent étant absolu),\n" +
 			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll, ou la passe\n" +
-			"que bsms send --queue lance aussitôt (sauf avec --no-poll).\n" +
+			"que bsms send --queue lance aussitôt (sauf avec --no-poll), ou en continu par bsms serve.\n" +
 			"Un SMS dont l'échéance (--ttl) est passée n'est jamais envoyé.\n" +
 			"La DLQ regroupe les SMS rejetés, au résultat inconnu ou expirés ; bsms queue replay\n" +
 			"en remet un en file.\n\n" +

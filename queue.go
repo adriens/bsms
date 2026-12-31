@@ -167,6 +167,10 @@ type pass struct {
 	log      func(event)
 	opened   func() // called once the session is open
 	status   func(liveStatus)
+	// wake, if set, interrupts watch's wait: a new SMS was just enqueued.
+	wake <-chan struct{}
+	// every is watch's database polling interval (default watchPoll).
+	every time.Duration
 }
 
 func (ps pass) publish(s liveStatus) {
@@ -329,9 +333,10 @@ const (
 	minDuration = time.Duration(0)
 )
 
-// watch runs passes until ctx is done: it polls the database every 2 s and,
-// while the phone is unreachable, retries after 1 s, 2 s, 4 s… up to 30 s.
-// A new SMS in the queue resets the delay. It returns nil once stopped.
+// watch runs passes until ctx is done: it polls the database every 2 s (or
+// ps.every) and, while the phone is unreachable, retries after 1 s, 2 s, 4 s…
+// up to 30 s. A new SMS in the queue, or a wake-up, resets the delay and
+// starts a pass at once. It returns nil once stopped.
 func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Duration) error) error {
 	st := ps.st
 	ps.emit(st.event("started", nil))
@@ -357,6 +362,10 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 		}
 		down = false
 	}
+	every := ps.every
+	if every <= 0 {
+		every = watchPoll
+	}
 	last, err := st.maxID()
 	if err != nil {
 		return err
@@ -369,7 +378,7 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 		if err != nil {
 			return err
 		}
-		wait := watchPoll
+		wait := every
 		if sum.connectErr != nil {
 			down = true
 			backoff = min(max(2*backoff, backoffMin), backoffMax)
@@ -389,9 +398,17 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 			show(liveStatus{Phase: phaseWaiting, Since: idleSince})
 		}
 		for waited := minDuration; waited < wait; {
-			d := min(watchPoll, wait-waited)
-			if sleep(ctx, d) != nil {
+			d := min(every, wait-waited)
+			woken, err := ps.sleepOrWake(ctx, sleep, d)
+			if err != nil {
 				return stopped()
+			}
+			if woken {
+				backoff = minDuration
+				if last, err = st.maxID(); err != nil {
+					return err
+				}
+				break
 			}
 			waited += d
 			id, err := st.maxID()
@@ -404,6 +421,35 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 			}
 		}
 	}
+}
+
+// sleepOrWake sleeps d, or less if a wake-up comes; its error is ctx's.
+func (ps pass) sleepOrWake(ctx context.Context, sleep func(context.Context, time.Duration) error,
+	d time.Duration) (woken bool, err error) {
+	if ps.wake == nil {
+		return false, sleep(ctx, d)
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	done := make(chan bool, 1)
+	go func() {
+		select {
+		case <-ps.wake:
+			cancel()
+			done <- true
+		case <-sctx.Done():
+			done <- false
+		}
+	}()
+	err = sleep(sctx, d)
+	cancel()
+	woken = <-done
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if woken {
+		return true, nil
+	}
+	return false, err
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

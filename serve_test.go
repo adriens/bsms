@@ -1,0 +1,284 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startServe runs bsms serve args on a free port until the test ends; it
+// returns the port and a function stopping serve and giving its output.
+func startServe(t *testing.T, e *testEnv, f *fakePhone, args ...string) (int, func() (string, string, int)) {
+	t.Helper()
+	ready := make(chan int, 1)
+	old := serveReady
+	serveReady = func(port int) { ready <- port }
+	t.Cleanup(func() { serveReady = old })
+	ctx, cancel := context.WithCancel(context.Background())
+	run := *e
+	run.ctx = ctx
+	type result struct {
+		out, errOut string
+		code        int
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, errOut, code := run.run(f, nil, append([]string{"serve", "--port", "0"}, args...)...)
+		done <- result{out, errOut, code}
+	}()
+	var stop func() (string, string, int)
+	var once bool
+	var res result
+	stop = func() (string, string, int) {
+		if !once {
+			once = true
+			cancel()
+			select {
+			case res = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve ne s'arrête pas")
+			}
+		}
+		return res.out, res.errOut, res.code
+	}
+	t.Cleanup(func() { stop() })
+	select {
+	case port := <-ready:
+		return port, stop
+	case r := <-done:
+		t.Fatalf("serve : code %d, %s%s", r.code, r.out, r.errOut)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve ne démarre pas")
+	}
+	return 0, nil
+}
+
+func password(t *testing.T, e *testEnv) string {
+	t.Helper()
+	_, pass, _, err := e.open().apiCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pass
+}
+
+func request(t *testing.T, method, url, pass, body string) (int, map[string]any) {
+	t.Helper()
+	r, _ := http.NewRequest(method, url, strings.NewReader(body))
+	r.SetBasicAuth("bsms", pass)
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var doc map[string]any
+	json.NewDecoder(resp.Body).Decode(&doc)
+	return resp.StatusCode, doc
+}
+
+func (f *fakePhone) sentCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent)
+}
+
+// waitFor polls cond for up to 5 s.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("délai dépassé : %s", what)
+		}
+	}
+}
+
+func TestServeSendsAPIMessage(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	f := &fakePhone{devices: onePhone}
+	port, stop := startServe(t, e, f)
+	pass := password(t, e)
+	if len(pass) != 20 {
+		t.Fatalf("mot de passe %q", pass)
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	code, doc := request(t, "POST", base+"/messages", pass,
+		`{"textMessage":{"text":"Bonjour"},"phoneNumbers":["michele"]}`)
+	if code != 202 || doc["state"] != "Pending" {
+		t.Fatalf("%d %v", code, doc)
+	}
+	// Woken at once: sent well before the 500 ms polling interval would matter.
+	waitFor(t, "envoi", func() bool { return f.sentCount() == 1 })
+	waitFor(t, "état Processed", func() bool {
+		_, doc := request(t, "GET", base+"/messages/"+doc["id"].(string), pass, "")
+		return doc["state"] == "Processed"
+	})
+	if code, _ := request(t, "GET", fmt.Sprintf("http://[::1]:%d/health", port), "", ""); code != 200 {
+		t.Errorf("[::1] : %d", code)
+	}
+
+	// A second serve on the same database refuses to start.
+	_, errOut, c := e.run(&fakePhone{}, nil, "serve", "--port", "0")
+	if c != 1 || !strings.Contains(errOut, fmt.Sprintf("bsms serve tourne déjà pour cette base (port %d)", port)) {
+		t.Errorf("second serve : %d %s", c, errOut)
+	}
+	if s, ok := readServeState(e.db); !ok || s != (serveState{port, true}) {
+		t.Errorf("état %v %v", s, ok)
+	}
+
+	out, errOut, c := stop()
+	if c != 0 || out != "" {
+		t.Fatalf("arrêt : %d %s%s", c, out, errOut)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("API bsms : http://127.0.0.1:%d et http://[::1]:%d (documentation : /docs)", port, port),
+		"identifiants : utilisateur bsms, mot de passe : bsms config get api.password",
+		"traitement de la file : actif", "POST  /messages  202", "envoyé", "arrêté",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("journal sans %q :\n%s", want, errOut)
+		}
+	}
+	// SC-005: neither number, alias, name, text, password nor message id.
+	for _, secret := range []string{"+687000001", "michele", "Michèle", "Bonjour", pass, doc["id"].(string)} {
+		if strings.Contains(errOut, secret) {
+			t.Errorf("le journal contient %q", secret)
+		}
+	}
+	if _, ok := readServeState(e.db); ok {
+		t.Error("verrou de serve encore pris")
+	}
+}
+
+// Without --no-poll, serve sends what bsms send --queue --no-poll enqueued,
+// within its 500 ms polling interval.
+func TestServePollsDatabase(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	startServe(t, e, f, "--json")
+	e.mustRun(f, nil, "send", "--queue", "--no-poll", "+687000002", "par la CLI")
+	waitFor(t, "envoi", func() bool { return f.sentCount() == 1 })
+}
+
+func TestServeNoPoll(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	port, stop := startServe(t, e, f, "--no-poll", "--json")
+	pass := password(t, e)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if code, _ := request(t, "POST", base+"/messages", pass, `{"textMessage":{"text":"x"},"phoneNumbers":["+687000001"]}`); code != 202 {
+		t.Fatal(code)
+	}
+	if _, doc := request(t, "GET", base+"/health", "", ""); doc["status"] != "warn" {
+		t.Errorf("santé %v", doc)
+	}
+	if s, ok := readServeState(e.db); !ok || s.Poll {
+		t.Errorf("état %v %v", s, ok)
+	}
+	time.Sleep(700 * time.Millisecond)
+	out, errOut, code := stop()
+	if f.sentCount() != 0 || code != 0 || !strings.Contains(errOut, "traitement de la file : désactivé") {
+		t.Errorf("%d envois, code %d, %s", f.sentCount(), code, errOut)
+	}
+	// --json: one JSON object per line on stdout, with the request.
+	var events []string
+	for line := range strings.Lines(out) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("ligne %q : %v", line, err)
+		}
+		events = append(events, fmt.Sprint(m["event"], " ", m["route"]))
+	}
+	if strings.Join(events, ",") != "request /messages,request /health" {
+		t.Errorf("JSON Lines %v", events)
+	}
+}
+
+func TestServeErrors(t *testing.T) {
+	e := newTestEnv(t)
+	for _, port := range []string{"-1", "65536"} {
+		if _, errOut, code := e.run(&fakePhone{}, nil, "serve", "--port", port); code != 2 {
+			t.Errorf("--port %s : %d %s", port, code, errOut)
+		}
+	}
+	port, _ := startServe(t, e, &fakePhone{devices: onePhone}, "--no-poll")
+	other := newTestEnv(t)
+	_, errOut, code := other.run(&fakePhone{}, nil, "serve", "--port", fmt.Sprint(port))
+	if code != 1 || !strings.Contains(errOut, fmt.Sprintf("port %d occupé : choisis-en un autre avec --port", port)) {
+		t.Errorf("port occupé : %d %s", code, errOut)
+	}
+}
+
+// With serve sending the queue, send --queue only follows its SMS: its own
+// phone (without any device) is never used (research R6).
+func TestSendFollowsServe(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	startServe(t, e, f)
+	cli := &fakePhone{}
+	out, errOut, code := e.run(cli, nil, "send", "--queue", "+687000001", "Bonjour")
+	if code != 0 || !strings.Contains(out, "pris en charge par bsms serve") ||
+		!strings.Contains(out, "file default : 1 envoyé, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente") {
+		t.Errorf("code %d\n%s%s", code, out, errOut)
+	}
+	out, _, code = e.run(cli, nil, "send", "--queue", "--json", "+687000002", "Bonjour")
+	doc := decode(t, out)
+	if code != 0 || doc["via"] != "serve" || doc["poll"].(map[string]any)["sent"] != float64(1) {
+		t.Errorf("JSON : %d %v", code, doc)
+	}
+	if f.sentCount() != 2 || cli.sentCount() != 0 {
+		t.Errorf("envois serve %d, CLI %d", f.sentCount(), cli.sentCount())
+	}
+}
+
+// If serve cannot send within --timeout, the SMS stays queued: code 4.
+func TestSendFollowsServeTimeout(t *testing.T) {
+	e := newTestEnv(t)
+	startServe(t, e, &fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")})
+	out, errOut, code := e.run(&fakePhone{}, nil, "send", "--queue", "--timeout", "1s", "+687000001", "x")
+	if code != 4 || !strings.Contains(errOut, servedHint) {
+		t.Errorf("code %d\n%s%s", code, out, errOut)
+	}
+}
+
+// With serve --no-poll, send --queue runs its own pass as in v0.6.0.
+func TestSendWithServeNoPoll(t *testing.T) {
+	e := newTestEnv(t)
+	startServe(t, e, &fakePhone{devices: onePhone}, "--no-poll")
+	cli := &fakePhone{devices: onePhone}
+	out, errOut, code := e.run(cli, nil, "send", "--queue", "+687000001", "x")
+	if code != 0 || strings.Contains(out, "bsms serve") || cli.sentCount() != 1 {
+		t.Errorf("code %d\n%s%s", code, out, errOut)
+	}
+}
+
+// A new serve forgets the state left by the previous one as soon as it holds
+// the lock: until it writes its own, send --queue sees no serve.
+func TestServeLockStaleState(t *testing.T) {
+	e := newTestEnv(t)
+	e.open()
+	if err := os.WriteFile(serveLockPath(e.db), []byte(`{"port":1234,"poll":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, held, err := acquireServeLock(e.db)
+	if err != nil || held != nil {
+		t.Fatal(err, held)
+	}
+	defer f.Close()
+	if s, ok := readServeState(e.db); ok {
+		t.Errorf("état périmé lu : %v", s)
+	}
+	writeServeState(f, serveState{8080, false})
+	if s, ok := readServeState(e.db); !ok || s != (serveState{8080, false}) {
+		t.Errorf("état %v %v", s, ok)
+	}
+}

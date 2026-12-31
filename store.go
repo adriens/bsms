@@ -28,6 +28,8 @@ type store struct {
 	now       func() time.Time
 	retention time.Duration
 	queue     string
+	path      string // database file, next to which serve keeps its lock
+	schema    int    // schema version after migration
 }
 
 // migrations are applied in order, once each; never edit a published one.
@@ -101,6 +103,14 @@ CREATE TRIGGER group_key_free_update BEFORE UPDATE OF key ON contact_group
 	BEGIN SELECT RAISE(ABORT, 'nom déjà utilisé par un contact'); END;
 ALTER TABLE sms ADD COLUMN alias TEXT;
 ALTER TABLE sms ADD COLUMN group_name TEXT;
+`, `
+CREATE TABLE api_message (
+	id         TEXT PRIMARY KEY,
+	queue      TEXT NOT NULL REFERENCES queue(name),
+	created_at TEXT NOT NULL
+);
+ALTER TABLE sms ADD COLUMN message_id TEXT REFERENCES api_message(id) ON DELETE SET NULL;
+CREATE INDEX sms_message ON sms (message_id);
 `}
 
 // openStore opens (creating it if needed) and migrates the database at path,
@@ -128,7 +138,7 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 		return nil, fmt.Errorf("base de la file illisible : %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	st := &store{db: db, now: now, retention: retention, queue: defaultQueue}
+	st := &store{db: db, now: now, retention: retention, queue: defaultQueue, path: path}
 	if err := st.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("base de la file illisible : %w", err)
@@ -177,6 +187,7 @@ func (st *store) migrate() error {
 	if _, err := tx.Exec(`UPDATE schema_version SET version = ?`, len(migrations)); err != nil {
 		return err
 	}
+	st.schema = len(migrations)
 	return tx.Commit()
 }
 
@@ -341,26 +352,50 @@ func (st *store) enqueue(number, text, encoding string, segments int, p priority
 // the alias and group frozen for display.
 func (st *store) enqueueAll(recipients []recipient, group, text, encoding string, segments int, p priority,
 	deadline time.Time) ([]queuedSMS, error) {
+	rows := make([]queuedRecipient, len(recipients))
+	for i, r := range recipients {
+		rows[i] = queuedRecipient{r, group}
+	}
 	var ids []int64
 	err := st.inTx(func(tx *sql.Tx) error {
-		for _, r := range recipients {
-			res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at,
-				deadline, alias, group_name) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-				st.queue, r.Number, text, encoding, segments, p, ts(st.now()), ts(deadline), nullable(r.Alias), nullable(group))
-			if err != nil {
-				return err
-			}
-			id, err := res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			ids = append(ids, id)
-		}
-		return nil
+		var err error
+		ids, err = st.insertSMS(tx, "", rows, text, encoding, segments, p, deadline)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	return st.getAll(ids)
+}
+
+// queuedRecipient is a recipient with the group it comes from, if any.
+type queuedRecipient struct {
+	recipient
+	Group string
+}
+
+// insertSMS inserts one pending SMS per recipient, linked to messageID if set.
+func (st *store) insertSMS(tx *sql.Tx, messageID string, rows []queuedRecipient, text, encoding string, segments int,
+	p priority, deadline time.Time) ([]int64, error) {
+	var ids []int64
+	for _, r := range rows {
+		res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at,
+			deadline, alias, group_name, message_id) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+			st.queue, r.Number, text, encoding, segments, p, ts(st.now()), ts(deadline), nullable(r.Alias),
+			nullable(r.Group), nullable(messageID))
+		if err != nil {
+			return nil, err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (st *store) getAll(ids []int64) ([]queuedSMS, error) {
 	list := make([]queuedSMS, 0, len(ids))
 	for _, id := range ids {
 		m, err := st.get(id)
@@ -465,8 +500,21 @@ func (st *store) maxID() (int64, error) {
 
 // purge deletes the finished SMS older than the retention period.
 func (st *store) purge() error {
-	_, err := st.db.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`,
-		ts(st.now().Add(-st.retention)))
+	if _, err := st.db.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`,
+		ts(st.now().Add(-st.retention))); err != nil {
+		return err
+	}
+	return st.pruneMessages(st.db)
+}
+
+// pruneMessages deletes the API messages left without any SMS.
+func (st *store) pruneMessages(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}) error {
+	if st.schema < 3 { // older schema, only seen by the migration tests
+		return nil
+	}
+	_, err := q.Exec(`DELETE FROM api_message WHERE NOT EXISTS (SELECT 1 FROM sms WHERE sms.message_id = api_message.id)`)
 	return err
 }
 
@@ -726,6 +774,9 @@ func (st *store) purgeQueue(t purgeTarget, all bool) (purgeResult, error) {
 	}
 	rows.Close()
 	slices.Sort(res.IDs)
+	if err := st.pruneMessages(st.db); err != nil {
+		return res, err
+	}
 	if res.Remaining, _, err = st.countActive(); err != nil {
 		return res, err
 	}
@@ -775,10 +826,119 @@ func (st *store) deleteSMS(ids []int64) (deleteReport, error) {
 			}
 			rep.Failed = append(rep.Failed, deleteFailure{id, msg})
 		}
-		return nil
+		return st.pruneMessages(tx)
 	})
 	if err == nil && len(rep.Deleted) > 0 {
 		st.checkpoint()
 	}
 	return rep, err
+}
+
+var errMessageExists = errors.New("identifiant de message déjà utilisé")
+
+// apiMessageRow is a message received by the API with its SMS, in the order
+// of its recipients.
+type apiMessageRow struct {
+	ID        string
+	CreatedAt instant
+	SMS       []queuedSMS
+}
+
+// enqueueMessage records an API message and one pending SMS per recipient in
+// one transaction; errMessageExists if id is taken.
+func (st *store) enqueueMessage(id string, rows []queuedRecipient, text, encoding string, segments int, p priority,
+	deadline time.Time) (apiMessageRow, error) {
+	err := st.inTx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM api_message WHERE id = ?`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errMessageExists
+		}
+		if _, err := tx.Exec(`INSERT INTO api_message (id, queue, created_at) VALUES (?, ?, ?)`,
+			id, st.queue, ts(st.now())); err != nil {
+			return err
+		}
+		_, err := st.insertSMS(tx, id, rows, text, encoding, segments, p, deadline)
+		return err
+	})
+	if err != nil {
+		return apiMessageRow{}, err
+	}
+	return st.getMessage(id)
+}
+
+var errMessageNotFound = errors.New("message introuvable")
+
+// getMessage returns an API message of the queue and its SMS.
+func (st *store) getMessage(id string) (apiMessageRow, error) {
+	list, err := st.messages(`AND m.id = ?`, id)
+	if err != nil {
+		return apiMessageRow{}, err
+	}
+	if len(list) == 0 {
+		return apiMessageRow{}, errMessageNotFound
+	}
+	return list[0], nil
+}
+
+// listMessages returns the API messages of the queue, most recent first.
+func (st *store) listMessages() ([]apiMessageRow, error) {
+	return st.messages("")
+}
+
+func (st *store) messages(where string, args ...any) ([]apiMessageRow, error) {
+	rows, err := st.db.Query(`SELECT m.id, m.created_at, `+prefixed("s.", smsColumns)+`
+		FROM api_message m JOIN sms s ON s.message_id = m.id WHERE m.queue = ? `+where+`
+		ORDER BY m.created_at DESC, m.rowid DESC, s.id`, append([]any{st.queue}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []apiMessageRow{}
+	for rows.Next() {
+		var id, created string
+		m, err := scanSMS(prefixScanner{rows, []any{&id, &created}})
+		if err != nil {
+			return nil, err
+		}
+		if n := len(list); n == 0 || list[n-1].ID != id {
+			at, err := parseTS(created)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, apiMessageRow{ID: id, CreatedAt: at})
+		}
+		list[len(list)-1].SMS = append(list[len(list)-1].SMS, m)
+	}
+	return list, rows.Err()
+}
+
+// prefixScanner scans leading columns into head before the SMS columns.
+type prefixScanner struct {
+	row  scanner
+	head []any
+}
+
+func (p prefixScanner) Scan(dest ...any) error { return p.row.Scan(append(p.head, dest...)...) }
+
+func prefixed(prefix, columns string) string {
+	parts := strings.Split(columns, ",")
+	for i, c := range parts {
+		parts[i] = prefix + strings.TrimSpace(c)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// cancelMessage cancels the pending SMS of an API message.
+func (st *store) cancelMessage(id string) (apiMessageRow, error) {
+	if _, err := st.getMessage(id); err != nil {
+		return apiMessageRow{}, err
+	}
+	if _, err := st.db.Exec(`UPDATE sms SET state = 'cancelled', finished_at = ? WHERE message_id = ? AND queue = ?
+		AND state = 'pending'`, ts(st.now()), id, st.queue); err != nil {
+		return apiMessageRow{}, err
+	}
+	return st.getMessage(id)
 }

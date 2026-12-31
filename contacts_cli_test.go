@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -314,5 +315,43 @@ func TestCompletion(t *testing.T) {
 	out, errOut, code := e.run(f, nil, "__complete", "send", "mi")
 	if code != 0 || out != ":4\n" || strings.Contains(errOut, "bsms") {
 		t.Errorf("base illisible : %d %q %q", code, out, errOut)
+	}
+}
+
+// API credentials: generated once, validated, masked in the full listing (R4).
+func TestAPISettings(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	st := e.open()
+	user, pass, created, err := st.apiCredentials()
+	if err != nil || user != "bsms" || len(pass) != 20 || !created || strings.Trim(pass, base62) != "" {
+		t.Fatalf("%q %q %v %v", user, pass, created, err)
+	}
+	if _, again, created, _ := st.apiCredentials(); again != pass || created {
+		t.Errorf("régénéré : %q", again)
+	}
+	if out := e.mustRun(f, nil, "config", "get"); !strings.Contains(out, "api.password : ********") ||
+		strings.Contains(out, pass) || !strings.Contains(out, "api.user : (non défini)") {
+		t.Errorf("config get : %q", out)
+	}
+	if m := decode(t, e.mustRun(f, nil, "config", "get", "--json")); strings.Contains(fmt.Sprint(m), pass) {
+		t.Errorf("JSON : %v", m)
+	}
+	if out := e.mustRun(f, nil, "config", "get", "api.password"); !strings.Contains(out, pass) {
+		t.Errorf("config get api.password : %q", out)
+	}
+	for _, args := range [][]string{
+		{"config", "set", "api.password", "court"},
+		{"config", "set", "api.user", "a:b"},
+		{"config", "set", "api.user", ""},
+	} {
+		if _, errOut, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%v : code %d, %q", args, code, errOut)
+		}
+	}
+	e.mustRun(f, nil, "config", "set", "api.user", "moi")
+	e.mustRun(f, nil, "config", "set", "api.password", "un-mot-de-passe-long")
+	if user, pass, _, _ := st.apiCredentials(); user != "moi" || pass != "un-mot-de-passe-long" {
+		t.Errorf("%q %q", user, pass)
 	}
 }

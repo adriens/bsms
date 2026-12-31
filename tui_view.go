@@ -65,7 +65,7 @@ func (v *tuiView) line(cells []string) string {
 func (m *tuiModel) View() tea.View {
 	v := tea.NewView(m.screen())
 	v.AltScreen = true
-	v.WindowTitle = "bsms tui"
+	v.WindowTitle = "bsms console"
 	return v
 }
 
@@ -78,7 +78,7 @@ func (m *tuiModel) screen() string {
 		return "agrandis le terminal (80×24 minimum)"
 	}
 	page := m.pageSize()
-	lines := []string{m.headerLine(), m.countsLine(), m.separator(m.titleLeft(), m.titleRight())}
+	lines := append(m.headerLines(), m.separator(m.titleLeft(), m.titleRight()))
 	var body []string
 	switch {
 	case m.overlay == overlayHelp:
@@ -100,7 +100,7 @@ func (m *tuiModel) screen() string {
 	}
 	body = body[:min(len(body), page)]
 	lines = append(lines, body...)
-	for len(lines) < page+4 {
+	for len(lines) < page+tuiChrome-2 {
 		lines = append(lines, "")
 	}
 	lines = append(lines, m.separator("", ""), m.statusLine())
@@ -110,13 +110,47 @@ func (m *tuiModel) screen() string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *tuiModel) headerLine() string {
-	rest := fmt.Sprintf(" · file default · traitement : %s", m.processing())
+// headerLines draws the k9s-like header: context on the left, the bsms logo
+// and version on the right, then the view tabs.
+func (m *tuiModel) headerLines() []string {
+	logoCol := m.width - logoWidth - 2
+	label := func(s string) string { return m.styles.border.Render(fmt.Sprintf("%-10s : ", s)) }
 	path := shortPath(m.st.path)
-	if room := m.width - ansi.StringWidth("bsms · base "+rest); ansi.StringWidth(path) > room {
+	if room := logoCol - 2 - 13 - ansi.StringWidth(" · file default"); ansi.StringWidth(path) > room {
 		path = "…" + ansi.TruncateLeft(path, ansi.StringWidth(path)-max(room-1, 1), "")
 	}
-	return m.styles.header.Render("bsms") + " · base " + path + rest
+	left := []string{
+		label("base") + path + " · file default",
+		label("traitement") + m.processing(),
+		label("compteurs") + m.countsLine(),
+	}
+	logo := gradientLogo()
+	right := []string{logo[0], logo[1], m.styles.key.Bold(true).Render(versionLabel(displayVersion(version)))}
+	lines := make([]string, len(left))
+	for i := range left {
+		l := ansi.Truncate(left[i], logoCol-2, "…")
+		lines[i] = l + strings.Repeat(" ", max(logoCol-ansi.StringWidth(l), 1)) + right[i]
+	}
+	return append(lines, m.tabsLine())
+}
+
+// tabsLine shows the three views, the current one highlighted, and the filter.
+func (m *tuiModel) tabsLine() string {
+	active := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(animPurple)
+	var b strings.Builder
+	for i, kind := range []string{viewQueue, viewHistory, viewDLQ} {
+		tab := fmt.Sprintf(" %d %s ", i+1, tuiViewTitles[kind])
+		if kind == m.cur {
+			tab = active.Render(tab)
+		} else {
+			tab = m.styles.border.Render(tab)
+		}
+		b.WriteString(tab + " ")
+	}
+	if f := m.view().filter; f != "" {
+		return spread(b.String(), "filtre : "+cleanText(f, false), m.width)
+	}
+	return b.String()
 }
 
 // processing tells who sends the queue (data-model.md, tuiHeader.serve).
@@ -146,19 +180,15 @@ func shortPath(p string) string {
 }
 
 // countsLine shows the counters of every state (data-model.md,
-// tuiHeader.compteurs) and the filter of the view.
+// tuiHeader.compteurs).
 func (m *tuiModel) countsLine() string {
 	c := m.header.counts
 	dlq := 0
 	for _, s := range dlqStates {
 		dlq += c[s]
 	}
-	left := fmt.Sprintf("en attente %d · en cours %d · envoyés %d · DLQ %d",
+	return fmt.Sprintf("en attente %d · en cours %d · envoyés %d · DLQ %d",
 		c[statePending], c[stateSending], c[stateSent], dlq)
-	if f := m.view().filter; f != "" {
-		return spread(left, "filtre : "+cleanText(f, false), m.width)
-	}
-	return left
 }
 
 func (m *tuiModel) titleLeft() string {
@@ -191,7 +221,11 @@ func (m *tuiModel) separator(left, right string) string {
 		tail = " " + right + " ─"
 	}
 	fill := max(m.width-ansi.StringWidth(line)-ansi.StringWidth(tail), 0)
-	return m.styles.border.Render(line + strings.Repeat("─", fill) + tail)
+	if left == "" {
+		return m.styles.border.Render(line + strings.Repeat("─", fill) + tail)
+	}
+	return m.styles.border.Render("─ ") + lipgloss.NewStyle().Bold(true).Foreground(animPink).Render(left) +
+		m.styles.border.Render(" "+strings.Repeat("─", fill)+tail)
 }
 
 // spread puts right at the end of a line of the given width.
@@ -276,7 +310,7 @@ func (m *tuiModel) detailKeys(s queuedSMS) string {
 	keys := "Échap : retour"
 	switch {
 	case s.State == statePending:
-		keys += " · c : annuler · o : priorité"
+		keys += " · c : annuler · o : priorité · Suppr : effacer"
 	case s.State == stateSending:
 	default:
 		for _, st := range dlqStates {
@@ -284,7 +318,7 @@ func (m *tuiModel) detailKeys(s queuedSMS) string {
 				keys += " · r : rejouer"
 			}
 		}
-		keys += " · Ctrl-D : effacer"
+		keys += " · Suppr : effacer"
 	}
 	return keys
 }
@@ -347,14 +381,12 @@ func (m *tuiModel) helpLines() []string {
 	}
 	switch m.cur {
 	case viewQueue:
-		lines = append(lines, "  c                              annuler le SMS sélectionné",
+		lines = append(lines, "  c                              annuler le SMS sélectionné (trace gardée)",
 			"  o                              changer sa priorité (l, h, u)")
-	case viewHistory:
-		lines = append(lines, "  Ctrl-D                         effacer définitivement le SMS sélectionné")
 	case viewDLQ:
-		lines = append(lines, "  r                              rejouer le SMS sélectionné (lance une passe si serve n'envoie pas)",
-			"  Ctrl-D                         effacer définitivement le SMS sélectionné")
+		lines = append(lines, "  r                              rejouer le SMS sélectionné (lance une passe si serve n'envoie pas)")
 	}
+	lines = append(lines, "  Suppr, Ctrl-D                  effacer définitivement le SMS sélectionné")
 	return append(lines,
 		"  p                              lancer une passe d'envoi",
 		"  q, Ctrl-C, :q                  quitter",

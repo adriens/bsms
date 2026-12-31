@@ -212,14 +212,12 @@ func (m aboutAnim) scene() string {
 		dev.Render("  ╰────╯") + pad + dev.Render("╰──╯") + "\n"
 }
 
-// aboutCard renders the logo in a gradient next to the version, then the
-// build details and links, in a rounded frame.
-func aboutCard(b buildInfo, st styles) string {
-	width := 0
-	for _, l := range logo {
-		width = max(width, len([]rune(l)))
-	}
-	ramp := lipgloss.Blend1D(width, animPurple, animPink)
+// logoWidth is the width of the bsms logo, in cells.
+var logoWidth = len([]rune(logo[0]))
+
+// gradientLogo colors the logo from purple to pink, column by column.
+func gradientLogo() []string {
+	ramp := lipgloss.Blend1D(logoWidth, animPurple, animPink)
 	lines := make([]string, len(logo))
 	for i, l := range logo {
 		var sb strings.Builder
@@ -228,6 +226,13 @@ func aboutCard(b buildInfo, st styles) string {
 		}
 		lines[i] = sb.String()
 	}
+	return lines
+}
+
+// aboutCard renders the logo in a gradient next to the version, then the
+// build details and links, in a rounded frame.
+func aboutCard(b buildInfo, st styles) string {
+	lines := gradientLogo()
 	lines[len(lines)-1] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
 	lines = append(lines, st.header.Render("SMS depuis Linux, via un téléphone en Bluetooth"), "")
 

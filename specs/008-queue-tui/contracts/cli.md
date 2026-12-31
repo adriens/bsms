@@ -1,11 +1,11 @@
-# Contract: `bsms tui`
+# Contract: `bsms console` (alias `bsms tui`)
 
 **Feature**: [spec.md](../spec.md) | **Data model**: [data-model.md](../data-model.md)
 
 ## Commande
 
 ```text
-bsms tui [--device MAC] [--timeout 30s]
+bsms console [--device MAC] [--timeout 30s]
 ```
 
 - Ouvre la console plein écran sur la file `default` de `BSMS_DB` (défaut
@@ -20,7 +20,7 @@ bsms tui [--device MAC] [--timeout 30s]
 
 | Cas | Message (stderr) |
 |-----|------------------|
-| stdin ou stdout n'est pas un terminal | `bsms tui demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq` |
+| stdin ou stdout n'est pas un terminal | `bsms console demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq` |
 | `--json` | même message, en JSON (`{"error": …}`) |
 | `--verbose` | `--verbose n'est pas disponible avec bsms tui : la trace brouillerait l'écran` |
 
@@ -75,7 +75,7 @@ en attente 3 · en cours 1 · envoyés 42 · DLQ 2                    filtre : f
 | `c` | file, détail d'un SMS en attente | annuler (confirmation) |
 | `o` | file, détail d'un SMS en attente | priorité : choix `l` low, `h` high, `u` urgent (confirmation) |
 | `r` | DLQ, détail d'un SMS de la DLQ | rejouer (confirmation ; renforcée pour un résultat inconnu) |
-| `Ctrl-D` | historique, DLQ, détail d'un SMS terminé | effacer définitivement (confirmation) |
+| `Suppr`, `Ctrl-D` | toutes les vues et le détail, sauf SMS en cours d'envoi | effacer définitivement (confirmation) |
 | `p` | partout | lancer une passe (refusée si `serve` envoie ou si une passe tourne) |
 | `q`, `Ctrl-C` | partout | quitter (confirmation si une passe tourne) |
 

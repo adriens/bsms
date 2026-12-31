@@ -60,7 +60,7 @@ var (
 	}
 )
 
-// tuiTerminal tells whether bsms tui can run: stdin and stdout are both
+// tuiTerminal tells whether bsms console can run: stdin and stdout are both
 // terminals. Replaced by the tests.
 var tuiTerminal = func(stdin io.Reader, stdout io.Writer) bool { return isTerminal(stdin) && isTerminal(stdout) }
 

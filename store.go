@@ -553,14 +553,14 @@ func (st *store) dlq(state string, limit int) ([]queuedSMS, error) {
 	return st.finished(dlqStates, state, limit)
 }
 
-// Views of bsms tui.
+// Views of bsms console.
 const (
 	viewQueue   = "file"
 	viewHistory = "history"
 	viewDLQ     = "dlq"
 )
 
-// queueView returns the rows of a bsms tui view and the number of matching
+// queueView returns the rows of a bsms console view and the number of matching
 // SMS. The queue view lists the active SMS in send order, without limit; the
 // history and the DLQ list the most recent first, at most limit. A non-empty
 // filter keeps the SMS whose number, alias or group contains it, ignoring case.

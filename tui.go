@@ -18,33 +18,34 @@ const (
 	tuiLimit     = 500                    // rows loaded in the history and the DLQ (R3)
 	tuiMinWidth  = 80
 	tuiMinHeight = 24
-	tuiChrome    = 6 // lines around the rows: header, counters, separators, column titles, status
+	tuiChrome    = 8 // lines around the rows: header (3), tabs, separators, column titles, status
 
-	tuiNeedsTerminal = "bsms tui demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq"
+	tuiNeedsTerminal = "bsms console demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq"
 )
 
 var tuiViewTitles = map[string]string{viewQueue: "file", viewHistory: "historique", viewDLQ: "DLQ"}
 
 func newTUICmd(a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:   "tui",
-		Short: "Console plein écran pour suivre et gérer la file (façon k9s)",
+		Use:     "console",
+		Aliases: []string{"tui"},
+		Short:   "Console plein écran pour suivre et gérer la file (façon k9s)",
 		Long: "Ouvre une console plein écran sur la file de la base (BSMS_DB) : la file en attente,\n" +
 			"l'historique et la DLQ, mis à jour seuls dès qu'un SMS change.\n\n" +
 			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq. Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G,\n" +
 			"Entrée (détail), Échap (retour), / (filtre sur numéro, alias, groupe), ? (aide).\n" +
-			"Actions, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Ctrl-D effacer\n" +
-			"(historique, DLQ), p lancer une passe. q ou Ctrl-C quittent.\n\n" +
+			"Actions, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
+			"effacer définitivement, p lancer une passe. q ou Ctrl-C quittent.\n\n" +
 			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
 			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
 			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.",
-		Example:     "  bsms tui\n  BSMS_DB=/srv/bsms/bsms.db bsms tui --timeout 1m",
+		Example:     "  bsms console\n  BSMS_DB=/srv/bsms/bsms.db bsms console --timeout 1m",
 		Args:        usageArgs(cobra.NoArgs),
 		Annotations: map[string]string{stepTimeout: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			switch {
 			case a.opts.verbose:
-				return usagef("--verbose n'est pas disponible avec bsms tui : la trace brouillerait l'écran")
+				return usagef("--verbose n'est pas disponible avec bsms console : la trace brouillerait l'écran")
 			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
 				return usagef(tuiNeedsTerminal)
 			}
@@ -352,7 +353,7 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 	case "r":
 		m.ask("replay")
 		return nil
-	case "ctrl+d":
+	case "delete", "ctrl+d":
 		m.ask("delete")
 		return nil
 	}
@@ -499,11 +500,8 @@ func (m *tuiModel) refusal(kind string, s queuedSMS) string {
 			return fmt.Sprintf("#%d n'est pas dans la DLQ (état : %s)", s.ID, stateLabels[s.State])
 		}
 	case "delete":
-		if inList && m.cur == viewQueue {
-			return "effacer : seulement depuis l'historique (2) ou la DLQ (3) ; annule d'abord un SMS en attente"
-		}
-		if s.State == statePending || s.State == stateSending {
-			return fmt.Sprintf("#%d n'est pas terminé (état : %s)", s.ID, stateLabels[s.State])
+		if s.State == stateSending {
+			return fmt.Sprintf("#%d en cours d'envoi : attends la fin de l'envoi", s.ID)
 		}
 	}
 	return ""

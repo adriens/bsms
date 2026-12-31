@@ -73,7 +73,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
   bsms queue list
   bsms contact add rastadidi +687000001 --name "Rastadidi"
   bsms serve
-  bsms tui`,
+  bsms console`,
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(opts, stderr),
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {

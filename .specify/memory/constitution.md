@@ -5,9 +5,14 @@
 ### I. Local et Bluetooth uniquement
 
 - `bsms` MUST échanger avec le téléphone uniquement en Bluetooth, via BlueZ.
-- `bsms` MUST NOT utiliser de service cloud, ouvrir de port réseau ni émettre de télémétrie.
+- `bsms` MUST NOT utiliser de service cloud ni émettre de télémétrie.
+- `bsms` MUST NOT ouvrir de port réseau, à une seule exception : `bsms serve`, lancé explicitement
+  par l'utilisateur, MAY ouvrir un port HTTP qui MUST écouter uniquement sur la boucle locale
+  (127.0.0.1 et ::1), sans option pour une autre adresse, et MUST exiger une authentification.
+- Les autres commandes MUST NOT ouvrir de port ni démarrer `serve` implicitement.
 
 Justification : c'est la raison d'être de l'outil ; il doit fonctionner sans Internet ni Wi-Fi.
+L'API locale sert les scripts de la même machine sans exposer l'envoi de SMS au réseau.
 
 ### II. Données personnelles protégées
 
@@ -88,4 +93,4 @@ coupures Bluetooth, pas à retarder l'envoi.
 - Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
   écart n'est admis pour les principes marqués NON-NEGOTIABLE.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31
+**Version**: 1.2.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31

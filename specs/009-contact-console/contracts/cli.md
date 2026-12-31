@@ -74,7 +74,7 @@ o : oui · autre touche : non
 ```text
 ─ nouveau contact ─────────────────────── Tab/Maj-Tab : champ · Ctrl-S : enregistrer · Échap : annuler ─
   Alias               jeanne
-  Numéro              000001▏          → +687000001
+  Numéro              00687000001▏     → +687000001
   Prénom              Jeanne
   Nom                 Fictive
   Nom affiché                          → Jeanne Fictive

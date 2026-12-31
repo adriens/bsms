@@ -25,7 +25,7 @@ func newTestTUI(t *testing.T, e *testEnv) *testTUI {
 	t.Helper()
 	f := &fakePhone{devices: onePhone}
 	a := &app{opts: &options{timeout: 5 * time.Second}, phone: f, lockDir: e.lockDir}
-	m, err := newTUIModel(a, e.open(), context.Background(), newStyles(true))
+	m, err := newTUIModel(a, e.open(), context.Background(), newStyles(true), viewQueue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,9 @@ var tuiKeys = map[string]tea.KeyPressMsg{
 	"down": {Code: tea.KeyDown}, "up": {Code: tea.KeyUp}, "pgdown": {Code: tea.KeyPgDown}, "pgup": {Code: tea.KeyPgUp},
 	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "ctrl+d": {Code: 'd', Mod: tea.ModCtrl},
 	"delete": {Code: tea.KeyDelete},
+	"tab":    {Code: tea.KeyTab}, "shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift}, "space": {Code: tea.KeySpace, Text: " "},
+	"ctrl+s": {Code: 's', Mod: tea.ModCtrl}, "ctrl+u": {Code: 'u', Mod: tea.ModCtrl}, "left": {Code: tea.KeyLeft},
+	"home": {Code: tea.KeyHome}, "f1": {Code: tea.KeyF1},
 }
 
 // press sends keys: a name of tuiKeys, or text typed one rune at a time. It

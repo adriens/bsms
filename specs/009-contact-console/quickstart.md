@@ -21,7 +21,7 @@ bsms group create famille jeanne
    `bsms console` s'ouvre sur la file.
 2. **Filtre et fiche** : `/` `CRM-0001` Entrée → seule `jeanne` ; Entrée → fiche avec
    identifiant client et groupe `famille`.
-3. **Ajout** : `a`, alias `marie`, numéro `000003` → aperçu `→ +687000003` ; e-mail `marie@` →
+3. **Ajout** : `a`, alias `marie`, numéro `00687000003` → aperçu `→ +687000003` ; e-mail `marie@` →
    erreur à droite ; corriger en `marie@example.nc` ; Ctrl-S → `marie ajouté (+687000003)`.
    Vérifier : `bsms contact show marie`.
 4. **Règles** : `a`, alias `famille` → erreur (déjà un groupe) ; identifiant client `CRM-0001` →

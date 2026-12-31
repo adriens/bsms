@@ -27,8 +27,35 @@ func newContactCmd(a *app) *cobra.Command {
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
 	cmd.AddCommand(newContactAddCmd(a), newContactListCmd(a), newContactShowCmd(a), newContactEditCmd(a),
-		newContactRmCmd(a), newContactImportCmd(a))
+		newContactRmCmd(a), newContactImportCmd(a), newContactConsoleCmd(a))
 	return cmd
+}
+
+// newContactConsoleCmd opens bsms console on the contacts view (research.md R9).
+func newContactConsoleCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "console",
+		Aliases: []string{"tui"},
+		Short:   "Édite le carnet et les groupes dans la console plein écran",
+		Long: "Ouvre bsms console sur l'onglet contacts : parcourir et filtrer le carnet (/),\n" +
+			"voir la fiche d'un contact (Entrée), l'ajouter (a) ou le modifier (e) dans un\n" +
+			"formulaire validé à la frappe (Ctrl-S enregistre, Échap annule), marquer ou lever\n" +
+			"le refus des SMS (x), le supprimer (Suppr). L'onglet 5 gère les groupes et leurs membres.\n" +
+			"Les onglets 1 à 3 de la file restent accessibles. Demande un terminal ; hors terminal,\n" +
+			"utilise bsms contact add, edit, rm, list et bsms group.",
+		Example:     "  bsms contact console\n  BSMS_DB=/srv/bsms/bsms.db bsms contact tui",
+		Args:        usageArgs(cobra.NoArgs),
+		Annotations: map[string]string{stepTimeout: "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch {
+			case a.opts.verbose:
+				return usagef("--verbose n'est pas disponible avec bsms contact console : la trace brouillerait l'écran")
+			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
+				return usagef("bsms contact console demande un terminal interactif : utilise bsms contact add, edit, rm, list et bsms group")
+			}
+			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st, viewContacts) })
+		},
+	}
 }
 
 // printWarnings writes the warnings on stderr, unless --json is set.

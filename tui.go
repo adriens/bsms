@@ -23,7 +23,17 @@ const (
 	tuiNeedsTerminal = "bsms console demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq"
 )
 
-var tuiViewTitles = map[string]string{viewQueue: "file", viewHistory: "historique", viewDLQ: "DLQ"}
+// Views of the address book (research.md R1), next to those of the queue.
+const (
+	viewContacts = "contacts"
+	viewGroups   = "groups"
+)
+
+var (
+	tuiViewTitles = map[string]string{viewQueue: "file", viewHistory: "historique", viewDLQ: "DLQ",
+		viewContacts: "contacts", viewGroups: "groupes"}
+	tuiViewOrder = []string{viewQueue, viewHistory, viewDLQ, viewContacts, viewGroups}
+)
 
 func newTUICmd(a *app) *cobra.Command {
 	return &cobra.Command{
@@ -32,10 +42,13 @@ func newTUICmd(a *app) *cobra.Command {
 		Short:   "Console plein écran pour suivre et gérer la file (façon k9s)",
 		Long: "Ouvre une console plein écran sur la file de la base (BSMS_DB) : la file en attente,\n" +
 			"l'historique et la DLQ, mis à jour seuls dès qu'un SMS change.\n\n" +
-			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq. Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G,\n" +
-			"Entrée (détail), Échap (retour), / (filtre sur numéro, alias, groupe), ? (aide).\n" +
-			"Actions, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
-			"effacer définitivement, p lancer une passe. q ou Ctrl-C quittent.\n\n" +
+			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq, 4 ou :contacts, 5 ou :groups.\n" +
+			"Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G, Entrée (détail), Échap (retour), / (filtre), ? (aide).\n" +
+			"File, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
+			"effacer définitivement, p lancer une passe. q ou Ctrl-C quittent.\n" +
+			"Carnet (4) : a ajouter, e modifier (formulaire, Ctrl-S enregistre), x refus des SMS,\n" +
+			"Suppr supprimer. Groupes (5) : a créer, e renommer, Suppr supprimer, Entrée membres\n" +
+			"(Espace coche ou décoche). Voir aussi bsms contact console.\n\n" +
 			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
 			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
 			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.",
@@ -49,16 +62,17 @@ func newTUICmd(a *app) *cobra.Command {
 			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
 				return usagef(tuiNeedsTerminal)
 			}
-			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st) })
+			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st, viewQueue) })
 		},
 	}
 }
 
-// runTUI runs the console until q, Ctrl-C or the end of ctx (SIGTERM).
-func (a *app) runTUI(ctx context.Context, st *store) error {
+// runTUI runs the console on the start view until q, Ctrl-C or the end of ctx
+// (SIGTERM).
+func (a *app) runTUI(ctx context.Context, st *store, start string) error {
 	// The background is asked through the program, so that waiting for the
 	// terminal's reply cannot swallow keys.
-	m, err := newTUIModel(a, st, ctx, newStyles(true))
+	m, err := newTUIModel(a, st, ctx, newStyles(true), start)
 	if err != nil {
 		return err
 	}
@@ -74,15 +88,17 @@ func (a *app) runTUI(ctx context.Context, st *store) error {
 
 // tuiView is one list of the console (data-model.md, tuiView).
 type tuiView struct {
-	kind    string
-	rows    []queuedSMS
-	headers []string   // column titles, without the columns empty in every row
-	cells   [][]string // rendered rows, sanitized
-	widths  []int      // widest cell of each column, 0 for an empty column
-	total   int
-	filter  string
-	cursor  int
-	offset  int
+	kind     string
+	rows     []queuedSMS
+	contacts []contact // address book views (data-model.md, tuiView.contacts)
+	groups   []group
+	headers  []string   // column titles, without the columns empty in every row
+	cells    [][]string // rendered rows, sanitized
+	widths   []int      // widest cell of each column, 0 for an empty column
+	total    int
+	filter   string
+	cursor   int
+	offset   int
 }
 
 // tuiHeader is what the banner shows besides the view (data-model.md, tuiHeader).
@@ -94,8 +110,10 @@ type tuiHeader struct {
 
 // tuiAction is an action waiting for its confirmation (data-model.md, tuiAction).
 type tuiAction struct {
-	kind       string // cancel, priority, replay, delete
+	kind       string // cancel, priority, replay, delete, contact-optout, contact-delete, group-delete
 	sms        queuedSMS
+	contact    contact
+	group      group
 	name       *string // contact name, while the contact still has this number
 	priority   priority
 	reinforced bool
@@ -146,6 +164,12 @@ type tuiModel struct {
 	detailMsg  *string
 	detailName *string
 
+	card    *contact    // contact card (Enter in the contacts view)
+	cardOf  int64       // id of the card's contact, which reloads replace
+	form    *tuiForm    // contact or group form
+	members *tuiMembers // members of a group
+	book    tuiCounts
+
 	header  tuiHeader
 	version int64
 
@@ -158,8 +182,8 @@ type tuiModel struct {
 	quitting      bool
 }
 
-func newTUIModel(a *app, st *store, ctx context.Context, s styles) (*tuiModel, error) {
-	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, send: func(tea.Msg) {}, cur: viewQueue, views: map[string]*tuiView{}}
+func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string) (*tuiModel, error) {
+	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, send: func(tea.Msg) {}, cur: start, views: map[string]*tuiView{}}
 	for kind := range tuiViewTitles {
 		m.views[kind] = &tuiView{kind: kind}
 	}
@@ -175,24 +199,66 @@ func (m *tuiModel) view() *tuiView { return m.views[m.cur] }
 
 func (m *tuiModel) pageSize() int { return max(m.height-tuiChrome, 1) }
 
+// isBook tells whether the current view is the address book or the groups.
+func (m *tuiModel) isBook() bool { return m.cur == viewContacts || m.cur == viewGroups }
+
+// len is the number of rows of the view, whatever their kind.
+func (v *tuiView) len() int {
+	switch v.kind {
+	case viewContacts:
+		return len(v.contacts)
+	case viewGroups:
+		return len(v.groups)
+	}
+	return len(v.rows)
+}
+
+// id identifies the row i, so that the selection follows it across reloads.
+func (v *tuiView) id(i int) int64 {
+	if i < 0 || i >= v.len() {
+		return 0
+	}
+	switch v.kind {
+	case viewContacts:
+		return v.contacts[i].ID
+	case viewGroups:
+		return v.groups[i].ID
+	}
+	return v.rows[i].ID
+}
+
+// selectID moves the selection on the row id, if shown.
+func (v *tuiView) selectID(id int64, page int) {
+	for i := range v.len() {
+		if v.id(i) == id {
+			v.cursor = i
+		}
+	}
+	v.scroll(page)
+}
+
 // reload reads the current view, the counters and the detail again; the
 // selection follows its SMS.
 func (m *tuiModel) reload() error {
 	v := m.view()
-	var selected int64
-	if v.cursor < len(v.rows) {
-		selected = v.rows[v.cursor].ID
+	selected := v.id(v.cursor)
+	var err error
+	switch v.kind {
+	case viewContacts, viewGroups:
+		err = m.reloadBook(v)
+	default:
+		v.rows, v.total, err = m.st.queueView(v.kind, v.filter, tuiLimit)
 	}
-	rows, total, err := m.st.queueView(v.kind, v.filter, tuiLimit)
 	if err != nil {
 		return err
 	}
-	v.rows, v.total = rows, total
 	m.renderCells(v)
-	if i := slices.IndexFunc(rows, func(r queuedSMS) bool { return r.ID == selected }); i >= 0 {
-		v.cursor = i
+	for i := range v.len() {
+		if v.id(i) == selected {
+			v.cursor = i
+		}
 	}
-	v.cursor = max(min(v.cursor, len(rows)-1), 0)
+	v.cursor = max(min(v.cursor, v.len()-1), 0)
 	v.scroll(m.pageSize())
 	if m.header.counts, err = m.st.stateCounts(); err != nil {
 		return err
@@ -243,7 +309,7 @@ func (v *tuiView) scroll(page int) {
 	if v.cursor >= v.offset+page {
 		v.offset = v.cursor - page + 1
 	}
-	v.offset = max(min(v.offset, len(v.rows)-page), 0)
+	v.offset = max(min(v.offset, v.len()-page), 0)
 }
 
 // refresh reloads when another process changed the database or when serve
@@ -290,6 +356,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.passDone(msg)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.PasteMsg:
+		m.paste(msg.Content)
 	}
 	return m, nil
 }
@@ -301,7 +369,7 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.inputKey(k)
 	case overlayHelp:
 		m.overlay = overlayNone
-		if key == "q" || key == "ctrl+c" {
+		if (key == "q" || key == "ctrl+c") && m.form == nil {
 			return m.quit()
 		}
 		return nil
@@ -332,6 +400,9 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.form != nil {
+		return m.formKey(k)
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return m.quit()
@@ -344,33 +415,43 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 	case "p":
 		m.startPass(false)
 		return nil
-	case "c":
-		m.ask("cancel")
-		return nil
-	case "o":
-		m.ask("priority")
-		return nil
-	case "r":
-		m.ask("replay")
-		return nil
-	case "delete", "ctrl+d":
-		m.ask("delete")
-		return nil
 	}
-	if m.detail != nil {
+	if m.isBook() {
+		if m.bookKey(key) {
+			return nil
+		}
+	} else {
+		switch key {
+		case "c":
+			m.ask("cancel")
+			return nil
+		case "o":
+			m.ask("priority")
+			return nil
+		case "r":
+			m.ask("replay")
+			return nil
+		case "delete", "ctrl+d":
+			m.ask("delete")
+			return nil
+		}
+	}
+	if m.detail != nil || m.card != nil {
 		if key == "esc" {
-			m.detail = nil
+			m.detail, m.card = nil, nil
 		}
 		return nil
 	}
+	if m.members != nil {
+		m.membersKey(key)
+		return nil
+	}
 	v := m.view()
+	if i := slices.Index([]string{"1", "2", "3", "4", "5"}, key); i >= 0 {
+		m.switchView(tuiViewOrder[i])
+		return nil
+	}
 	switch key {
-	case "1":
-		m.switchView(viewQueue)
-	case "2":
-		m.switchView(viewHistory)
-	case "3":
-		m.switchView(viewDLQ)
 	case "j", "down":
 		v.cursor++
 	case "k", "up":
@@ -382,9 +463,13 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 	case "g", "home":
 		v.cursor = 0
 	case "G", "end":
-		v.cursor = len(v.rows) - 1
+		v.cursor = v.len() - 1
 	case "enter":
-		if len(v.rows) > 0 {
+		switch {
+		case v.len() == 0:
+		case m.isBook():
+			m.openBook(v)
+		default:
 			if err := m.loadDetail(v.rows[v.cursor].ID); err != nil {
 				m.status = "lecture de la base : " + err.Error()
 			}
@@ -396,7 +481,7 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 	case "/":
 		m.overlay, m.input = overlayFilter, v.filter
 	}
-	v.cursor = max(min(v.cursor, len(v.rows)-1), 0)
+	v.cursor = max(min(v.cursor, v.len()-1), 0)
 	v.scroll(m.pageSize())
 	return nil
 }
@@ -430,6 +515,8 @@ func (m *tuiModel) inputKey(k tea.KeyPressMsg) tea.Cmd {
 		if r := []rune(m.input); len(r) > 0 {
 			m.input = string(r[:len(r)-1])
 		}
+	case "ctrl+u":
+		m.input = ""
 	default:
 		m.input += cleanText(k.Text, false)
 	}
@@ -445,22 +532,33 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.switchView(viewHistory)
 	case "dlq":
 		m.switchView(viewDLQ)
+	case "contacts", "contact":
+		m.switchView(viewContacts)
+	case "groups", "group":
+		m.switchView(viewGroups)
 	case "q", "quit":
 		return m.quit()
 	default:
-		m.status = fmt.Sprintf("commande inconnue : :%s (:file, :history, :dlq, :q)", text)
+		m.status = fmt.Sprintf("commande inconnue : :%s (%s)", text, tuiCommands)
 	}
 	return nil
 }
 
+const tuiCommands = ":file, :history, :dlq, :contacts, :groups, :q"
+
 func (m *tuiModel) switchView(kind string) {
-	m.cur, m.detail = kind, nil
+	m.cur, m.detail, m.card, m.members = kind, nil, nil, nil
 	m.reloadOrReport()
 }
 
 // setFilter filters the current view (data-model.md, tuiView.filter); each
 // view keeps its own.
 func (m *tuiModel) setFilter(filter string) {
+	if m.members != nil {
+		m.members.filter, m.members.cursor, m.members.offset = filter, 0, 0
+		m.reloadOrReport()
+		return
+	}
 	v := m.view()
 	v.filter, v.cursor, v.offset = filter, 0, 0
 	m.reloadOrReport()
@@ -575,6 +673,10 @@ func (m *tuiModel) confirmKey(k tea.KeyPressMsg) tea.Cmd {
 func (m *tuiModel) execute() tea.Cmd {
 	act := m.action
 	m.overlay, m.action = overlayNone, nil
+	if m.executeBook(act) {
+		m.reloadOrReport()
+		return nil
+	}
 	id := act.sms.ID
 	switch act.kind {
 	case "cancel":

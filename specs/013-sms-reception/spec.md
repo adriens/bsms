@@ -20,6 +20,7 @@ SMS reçus par le téléphone appairé, les garder en local et les montrer, pour
 - Q: Les SMS reçus apparaissent-ils dans la console terminal et le tableau de bord web ? → A: Oui pour la console (onglet « Reçus » : liste, détail, filtre par expéditeur) ; sur le web, seulement une carte « SMS reçus 24 h » au tableau de bord, sans page dédiée.
 - Q: Un « STOP » reçu d'un contact le marque-t-il comme refusant les SMS ? → A: Pas automatiquement : le SMS est signalé « demande de désinscription » (liste, détail, console, JSON) et une commande explicite enregistre le refus sur la fiche du contact.
 - Q: bsms suit-il l'état lu / non lu des SMS reçus ? → A: Oui, localement seulement (jamais sur le téléphone) : un SMS est non lu jusqu'à l'ouverture de son détail (`inbox show` ou console) ; compteur de non-lus dans la console et filtre `--unread`.
+- Q: Sous quel nom regrouper la réception dans la CLI ? → A: `bsms inbox` : `inbox fetch [--since <durée>]` (relève ponctuelle), `inbox list`, `inbox show <id>`, `inbox stop <id>` (appliquer une demande de désinscription), `inbox purge` (effacement) ; réglages `inbox.enabled`, `inbox.interval`, `inbox.retention`.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -308,6 +309,15 @@ démo montre des SMS reçus fictifs.
   `bsms` est lancée.
 
 ## Assumptions
+
+- Noms retenus (Clarifications) : commandes `bsms inbox fetch|list|show|stop|purge`, réglages
+  `inbox.enabled` (FR-015), `inbox.interval` (FR-005), `inbox.retention` (FR-013) ; les mentions
+  « relève ponctuelle » (FR-008), « commande d'effacement » (FR-014) et « commande explicite »
+  (FR-014b) désignent respectivement `inbox fetch`, `inbox purge` et `inbox stop`.
+- Par prudence (hypothèse, à confirmer au plan) : une demande de désinscription d'un contact
+  connu, pas encore appliquée par `inbox stop`, n'est pas supprimée par la conservation
+  automatique (FR-013) ; seul un effacement explicite (`inbox purge`) la retire. Les autres SMS
+  reçus suivent la conservation normale.
 
 - Le téléphone expose sa boîte de réception par le même profil Bluetooth que l'envoi (MAP) et
   l'utilisateur a autorisé l'accès aux messages sur le téléphone ; sinon la réception échoue

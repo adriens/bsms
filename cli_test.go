@@ -736,7 +736,7 @@ func TestSendOptOut(t *testing.T) {
 	e.mustRun(f, nil, "contact", "edit", "michele", "--sms-opt-out")
 	for _, dest := range []string{"michele", "+687000001"} {
 		_, errOut, code := e.run(f, nil, "send", dest, "Bonjour")
-		if code != 1 || !strings.Contains(errOut, "Michèle (+687000001) refuse les SMS depuis le 2026-12-31") ||
+		if code != 1 || !strings.Contains(errOut, "Michèle (+687000001) refuse les SMS depuis le "+e.clock.now().Local().Format(time.DateOnly)) ||
 			!strings.Contains(errOut, "--ignore-opt-out") {
 			t.Errorf("%s : %d %q", dest, code, errOut)
 		}

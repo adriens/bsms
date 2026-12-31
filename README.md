@@ -28,6 +28,13 @@ Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`, et
 fournissent l'unité utilisateur `bsms-serve.service`
 (voir [Service systemd](#service-systemd-utilisateur)).
 
+Avec [Homebrew](https://brew.sh) sur Linux (installer BlueZ et obexd à
+part, voir [Appairer le téléphone](#appairer-le-téléphone)) :
+
+```bash
+brew install adriens/tap/bsms
+```
+
 Image conteneur multi-arch (`bsms serve` par défaut) :
 [`docker.io/rastadidi/bsms`](https://hub.docker.com/r/rastadidi/bsms)
 (voir [Conteneur](#conteneur-podmanquadlet)).
@@ -432,6 +439,9 @@ task release:snapshot    # archives et paquets deb/rpm dans dist/, sans publier
 
 Publier une version : `git tag v0.2.0 && git push origin v0.2.0` ; le workflow
 `release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`,
-image multi-arch poussée sur Docker Hub). Secrets du dépôt requis :
-`DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub
-« Read & Write », pas le mot de passe).
+image multi-arch poussée sur Docker Hub, cask publié dans
+[`adriens/homebrew-tap`](https://github.com/adriens/homebrew-tap)). Secrets du
+dépôt requis : `DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès
+Docker Hub « Read & Write », pas le mot de passe), `HOMEBREW_TAP_GITHUB_TOKEN`
+(fine-grained PAT limité à `adriens/homebrew-tap`, permission
+*Contents: Read and write*).

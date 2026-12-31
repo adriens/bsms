@@ -34,3 +34,5 @@
 - Les noms de commande et de touches sont l'interface visible par l'utilisateur, pas un détail
   d'implémentation ; ils suivent `bsms console` (008).
 - Hors périmètre explicite : import vCard, réglage de l'indicatif, envoi de SMS.
+- 2027-01-01 : spec revue après 012 (tous les champs de la fiche, refus des SMS, identifiant
+  client) ; validation repassée, tous les points restent conformes.

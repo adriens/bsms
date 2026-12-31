@@ -118,13 +118,20 @@ type requestLog struct {
 	DurationMS int64   `json:"duration_ms"`
 }
 
+// portBusyError is a port already used by another program.
+type portBusyError int
+
+func (p portBusyError) Error() string {
+	return fmt.Sprintf("port %d occupé : choisis-en un autre avec --port", int(p))
+}
+
 // listenLoopback listens on 127.0.0.1:port and [::1]:port; port 0 picks a
 // free port, the same for both. ::1 is optional (warning).
 func listenLoopback(port int, warn func(string)) ([]net.Listener, int, error) {
 	l4, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return nil, 0, fmt.Errorf("port %d occupé : choisis-en un autre avec --port", port)
+			return nil, 0, portBusyError(port)
 		}
 		return nil, 0, fmt.Errorf("écoute sur 127.0.0.1:%d : %w", port, err)
 	}
@@ -133,7 +140,7 @@ func listenLoopback(port int, warn func(string)) ([]net.Listener, int, error) {
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
 			l4.Close()
-			return nil, 0, fmt.Errorf("port %d occupé : choisis-en un autre avec --port", port)
+			return nil, 0, portBusyError(port)
 		}
 		warn(fmt.Sprintf("écoute sur [::1]:%d impossible (%v) : IPv4 seulement", port, err))
 		return []net.Listener{l4}, port, nil
@@ -167,7 +174,7 @@ func newServeCmd(a *app) *cobra.Command {
 				return usagef("--port invalide : %d (de 0 à 65535)", port)
 			}
 			return a.withStore(func(st *store) error {
-				return a.serve(cmd.Context(), st, port, !noPoll)
+				return a.serve(cmd.Context(), st, serveOptions{port: port, poll: !noPoll})
 			})
 		},
 	}
@@ -179,16 +186,29 @@ func newServeCmd(a *app) *cobra.Command {
 // serveReady is called by the tests once serve listens.
 var serveReady = func(port int) {}
 
-func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
+// serveOptions are the settings of a.serve; demo is set by bsms demo.
+type serveOptions struct {
+	port  int
+	poll  bool
+	demo  *demoOptions
+	ready func(urls []string) // called once serve listens
+}
+
+func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
+	port, poll, demo := o.port, o.poll, o.demo
 	lock, held, err := acquireServeLock(st.path)
 	if err != nil {
 		return err
 	}
 	if held != nil {
-		if held.Port == 0 {
-			return errors.New("bsms serve tourne déjà pour cette base")
+		what := "bsms serve tourne"
+		if demo != nil {
+			what = "une démo tourne"
 		}
-		return fmt.Errorf("bsms serve tourne déjà pour cette base (port %d)", held.Port)
+		if held.Port == 0 {
+			return fmt.Errorf("%s déjà pour cette base", what)
+		}
+		return fmt.Errorf("%s déjà pour cette base (port %d)", what, held.Port)
 	}
 	defer lock.Close()
 	user, password, _, err := st.apiCredentials()
@@ -199,9 +219,22 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 	stdout, stderr := lockedWriter{mu, a.stdout}, lockedWriter{mu, a.stderr}
 	logs := newLogSink(stderr, liveEnabled(a.stderr, a.opts.json, false))
 	logs.colorsFrom(a.stderr)
+	jsonLine := func(v any) { printJSONLine(stdout, v) }
+	if demo != nil {
+		logs.prefix = demoLogPrefix
+		jsonLine = func(v any) { printJSONLine(stdout, simulated(v)) }
+		if demo.quiet {
+			logs = newLogSink(io.Discard, false)
+			jsonLine = func(any) {}
+		}
+	}
 	warn := func(s string) { logs.warn(s) }
 	listeners, port, err := listenLoopback(port, warn)
 	if err != nil {
+		var busy portBusyError
+		if demo != nil && errors.As(err, &busy) {
+			return fmt.Errorf("port %d occupé : choisissez un autre port avec --port", int(busy))
+		}
 		return err
 	}
 	if err := writeServeState(lock, serveState{port, poll}); err != nil {
@@ -217,7 +250,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		return err
 	}
 	api := &apiServer{st: st, user: user, password: password, port: port, poll: poll,
-		tracker: tracker, events: events,
+		tracker: tracker, events: events, simulation: demo != nil,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -226,7 +259,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}}
 	if a.opts.json {
 		api.logRequest = func(method, route string, status int, d time.Duration) {
-			printJSONLine(stdout, requestLog{instant{time.Now()}, "request", method, route, status, d.Milliseconds()})
+			jsonLine(requestLog{instant{time.Now()}, "request", method, route, status, d.Milliseconds()})
 		}
 	} else {
 		api.logRequest = logs.request
@@ -239,9 +272,13 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 	if len(listeners) == 2 {
 		urls = append(urls, fmt.Sprintf("http://[::1]:%d", port))
 	}
-	logs.serveBanner(urls, user, st.queue, poll)
+	if demo != nil {
+		logs.demoBanner(st.path, urls, user, password, demo)
+	} else {
+		logs.serveBanner(urls, user, st.queue, poll)
+	}
 
-	errs := make(chan error, len(listeners))
+	errs := make(chan error, len(listeners)+1)
 	for _, l := range listeners {
 		go func() {
 			if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
@@ -250,6 +287,9 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}()
 	}
 	serveReady(port)
+	if o.ready != nil {
+		o.ready(urls)
+	}
 
 	var loopErr error
 	loopDone := make(chan struct{})
@@ -263,7 +303,10 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}
 		ps := a.newPass(st, 0)
 		ps.wake, ps.every = wake, servePoll
-		logEvent := eventLogger(a.opts.json, stdout, logs)
+		logEvent := logs.event
+		if a.opts.json {
+			logEvent = func(e event) { jsonLine(e) }
+		}
 		ps.log = func(e event) {
 			events.add(e)
 			logEvent(e)
@@ -271,6 +314,25 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		ps.status = tracker.set
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
+
+	if demo != nil && demo.interval > 0 {
+		g := &demoTraffic{st: st, rnd: demo.rnd, interval: demo.interval, wake: api.wake, sleep: sleepCtx,
+			report: func(ev trafficEvent) {
+				if a.opts.json {
+					jsonLine(ev.doc())
+				} else {
+					logs.traffic(ev)
+				}
+			}}
+		go func() {
+			if err := g.run(loopCtx); err != nil {
+				select {
+				case errs <- err:
+				default:
+				}
+			}
+		}()
+	}
 
 	var serveErr error
 	select {

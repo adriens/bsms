@@ -351,6 +351,9 @@ func TestAPIHealth(t *testing.T) {
 		checks["queue:pending"].(map[string]any)["observedValue"] != float64(1) {
 		t.Errorf("%d %v", code, doc)
 	}
+	if _, ok := doc["simulation"]; ok {
+		t.Errorf("simulation hors démo : %v", doc)
+	}
 	at.api.poll = false
 	if _, doc, _ := at.do("GET", "/health", nil); doc["status"] != "warn" {
 		t.Errorf("--no-poll : %v", doc)

@@ -30,6 +30,7 @@ type apiServer struct {
 	tracker    *statusTracker // last status of the sending pass, may be nil
 	events     *eventRing     // last events for the dashboard, may be nil
 	loc        *time.Location // time zone of the dashboard, time.Local if nil
+	simulation bool           // bsms demo: nothing is really sent (011)
 }
 
 const maxAPIBody = 64 << 10
@@ -73,7 +74,7 @@ func (s *apiServer) handler() http.Handler {
 		}
 		mux.HandleFunc(rt.method+" "+rt.path, h)
 	}
-	return s.logged(s.localHostOnly(htmlNotFound(mux)))
+	return s.logged(s.localHostOnly(htmlNotFound(mux, s.simulation)))
 }
 
 // statusWriter records the status of a response for the request log.
@@ -587,10 +588,16 @@ func (s *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 		v = "dev"
 	}
 	poll := healthCheck{Status: "pass", Description: "envoi actif"}
-	if !s.poll {
+	switch {
+	case !s.poll:
 		poll = healthCheck{Status: "warn", Description: "envoi désactivé (serve --no-poll) : les messages restent en file"}
+	case s.simulation:
+		poll.Description = "envoi simulé : aucun SMS réel"
 	}
 	doc := map[string]any{"status": poll.Status, "version": v}
+	if s.simulation {
+		doc["simulation"] = true
+	}
 	status := http.StatusOK
 	pending, _, err := s.st.countActive()
 	queue := healthCheck{Status: "pass", ObservedValue: &pending}

@@ -32,6 +32,7 @@ type store struct {
 	queue     string
 	path      string // database file, next to which serve keeps its lock
 	schema    int    // schema version after migration
+	demo      bool   // demo database: no real SMS (011, setting demo)
 }
 
 // errNoStore: the database does not exist, and must not be created.
@@ -189,6 +190,18 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 			return nil, err
 		}
 	}
+	// The table setting may be missing from a schema older than its
+	// migration (tests of the migrations): no setting, no demo.
+	var demo string
+	err = db.QueryRow(`SELECT value FROM setting WHERE name = ?`, demoSetting).Scan(&demo)
+	if errors.Is(err, sql.ErrNoRows) || err != nil && strings.Contains(err.Error(), "no such table") {
+		err = nil
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("base de la file illisible : %w", err)
+	}
+	st.demo = demo == "1"
 	if st.retention == 0 {
 		v, err := getSetting(db, "retention")
 		if err == nil {

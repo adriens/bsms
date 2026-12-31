@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +37,8 @@ var (
 )
 
 func newTUICmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var demo bool
+	cmd := &cobra.Command{
 		Use:     "console",
 		Aliases: []string{"tui"},
 		Short:   "Console plein écran pour suivre et gérer la file (façon k9s)",
@@ -51,8 +53,9 @@ func newTUICmd(a *app) *cobra.Command {
 			"(Espace coche ou décoche). Voir aussi bsms contact console.\n\n" +
 			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
 			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
-			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.",
-		Example:     "  bsms console\n  BSMS_DB=/srv/bsms/bsms.db bsms console --timeout 1m",
+			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.\n" +
+			"--demo ouvre la base de bsms demo : bandeau SIMULATION, passes simulées.",
+		Example:     "  bsms console\n  BSMS_DB=/srv/bsms/bsms.db bsms console --timeout 1m\n  bsms console --demo",
 		Args:        usageArgs(cobra.NoArgs),
 		Annotations: map[string]string{stepTimeout: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -62,14 +65,27 @@ func newTUICmd(a *app) *cobra.Command {
 			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
 				return usagef(tuiNeedsTerminal)
 			}
-			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st, viewQueue) })
+			return a.consoleStore(demo, func(st *store) error { return a.runTUI(cmd.Context(), st, viewQueue) })
 		},
 	}
+	cmd.Flags().BoolVar(&demo, "demo", false, "ouvre la base de démo (bsms demo) au lieu de BSMS_DB")
+	return cmd
+}
+
+// consoleStore opens the database of a console: the demo one with --demo.
+func (a *app) consoleStore(demo bool, fn func(*store) error) error {
+	if demo {
+		return a.withDemoStore(fn)
+	}
+	return a.withStore(fn)
 }
 
 // runTUI runs the console on the start view until q, Ctrl-C or the end of ctx
 // (SIGTERM).
 func (a *app) runTUI(ctx context.Context, st *store, start string) error {
+	if st.demo {
+		a.simulate(filepath.Dir(st.path))
+	}
 	// The background is asked through the program, so that waiting for the
 	// terminal's reply cannot swallow keys.
 	m, err := newTUIModel(a, st, ctx, newStyles(true), start)
@@ -78,6 +94,7 @@ func (a *app) runTUI(ctx context.Context, st *store, start string) error {
 	}
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(a.stdin), tea.WithOutput(a.stdout))
 	m.send = p.Send
+	m.status = a.demoNote
 	_, err = p.Run()
 	m.stopPass()
 	if err != nil && ctx.Err() == nil {

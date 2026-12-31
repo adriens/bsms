@@ -197,6 +197,9 @@ func (ps pass) emit(e event) {
 func (ps pass) run(ctx context.Context) (passSummary, error) {
 	st := ps.st
 	sum := passSummary{Queue: st.queue}
+	if _, sim := ps.phone.(*simPhone); st.demo && !sim {
+		return sum, errDemoStore
+	}
 	start := time.Now()
 	expire := func() error {
 		expired, err := st.expireDue()

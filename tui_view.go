@@ -148,8 +148,12 @@ func (m *tuiModel) headerLines() []string {
 	if room := logoCol - 2 - 13 - ansi.StringWidth(" · file default"); ansi.StringWidth(path) > room {
 		path = "…" + ansi.TruncateLeft(path, ansi.StringWidth(path)-max(room-1, 1), "")
 	}
+	base := label("base") + path + " · file default"
+	if m.st.demo {
+		base = label("base") + m.styles.warning.Bold(true).Render("SIMULATION") + " · " + path
+	}
 	left := []string{
-		label("base") + path + " · file default",
+		base,
 		label("traitement") + m.processing(),
 		label("compteurs") + m.countsLine(),
 	}

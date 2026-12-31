@@ -1,3 +1,11 @@
+<!--
+Sync Impact Report
+- Version : 1.2.0 → 1.3.0 (MINOR : exception ajoutée au principe I)
+- Principe modifié : I. Local et Bluetooth uniquement — `bsms demo` rejoint `bsms serve` comme
+  seule commande autorisée à ouvrir un port, avec les mêmes garanties, et sans aucun envoi.
+- Gabarits : plan, spec et tâches inchangés (aucune section dépendante).
+- Suivi : specs/011-demo-mode (research.md R11).
+-->
 # bsms Constitution
 
 ## Core Principles
@@ -6,10 +14,11 @@
 
 - `bsms` MUST échanger avec le téléphone uniquement en Bluetooth, via BlueZ.
 - `bsms` MUST NOT utiliser de service cloud ni émettre de télémétrie.
-- `bsms` MUST NOT ouvrir de port réseau, à une seule exception : `bsms serve`, lancé explicitement
-  par l'utilisateur, MAY ouvrir un port HTTP qui MUST écouter uniquement sur la boucle locale
-  (127.0.0.1 et ::1), sans option pour une autre adresse, et MUST exiger une authentification.
-- Les autres commandes MUST NOT ouvrir de port ni démarrer `serve` implicitement.
+- `bsms` MUST NOT ouvrir de port réseau, à deux exceptions : `bsms serve` et `bsms demo`, lancés
+  explicitement par l'utilisateur, MAY ouvrir un port HTTP qui MUST écouter uniquement sur la
+  boucle locale (127.0.0.1 et ::1), sans option pour une autre adresse, et MUST exiger une
+  authentification. `bsms demo` MUST NOT envoyer de SMS ni contacter de téléphone.
+- Les autres commandes MUST NOT ouvrir de port ni démarrer `serve` ou `demo` implicitement.
 
 Justification : c'est la raison d'être de l'outil ; il doit fonctionner sans Internet ni Wi-Fi.
 L'API locale sert les scripts de la même machine sans exposer l'envoi de SMS au réseau.
@@ -93,4 +102,4 @@ coupures Bluetooth, pas à retarder l'envoi.
 - Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
   écart n'est admis pour les principes marqués NON-NEGOTIABLE.
 
-**Version**: 1.2.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31
+**Version**: 1.3.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2027-01-01

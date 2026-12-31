@@ -33,7 +33,8 @@ func newContactCmd(a *app) *cobra.Command {
 
 // newContactConsoleCmd opens bsms console on the contacts view (research.md R9).
 func newContactConsoleCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var demo bool
+	cmd := &cobra.Command{
 		Use:     "console",
 		Aliases: []string{"tui"},
 		Short:   "Édite le carnet et les groupes dans la console plein écran",
@@ -53,9 +54,11 @@ func newContactConsoleCmd(a *app) *cobra.Command {
 			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
 				return usagef("bsms contact console demande un terminal interactif : utilise bsms contact add, edit, rm, list et bsms group")
 			}
-			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st, viewContacts) })
+			return a.consoleStore(demo, func(st *store) error { return a.runTUI(cmd.Context(), st, viewContacts) })
 		},
 	}
+	cmd.Flags().BoolVar(&demo, "demo", false, "ouvre la base de démo (bsms demo) au lieu de BSMS_DB")
+	return cmd
 }
 
 // printWarnings writes the warnings on stderr, unless --json is set.

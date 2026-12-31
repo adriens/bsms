@@ -92,15 +92,15 @@ l'indicatif ne modifie pas les contacts existants.
 
 ```text
 Alias (ex. michele) : michele
-Numéro (ex. +687000001) : 000001
-  → +687000001 (indicatif +687)
+Numéro (ex. +687000001) : 0639980001
+  → +33639980001 (indicatif +33)
 Nom affiché [facultatif] : Michèle
 Note [facultatif] :
 Groupes [facultatif, existants, séparés par des espaces] : famille
 
   alias  michele
   nom    Michèle
-  numéro +687000001
+  numéro +33639980001
   groupes famille
 Enregistrer ? [O/n]
 ```

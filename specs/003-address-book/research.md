@@ -35,14 +35,15 @@ le package `main` plat. **Aucune nouvelle dépendance.**
   `bsms config get|set|unset`. Valeur valide : `^\+[1-9][0-9]{0,2}$`. Normalisation d'un numéro
   de contact (ajout, modification, import), après `normalizeNumber` :
   1. commence par `+` → inchangé ;
-  2. commence par `00` → `+` + reste (préfixe international) ;
+  2. commence par `00` → `+` + reste (préfixe international ; `00` suivi de `0` → numéro invalide) ;
   3. sinon, si `country` est défini → `country` + numéro privé d'**un** `0` initial ;
   4. sinon → inchangé, avec avertissement « numéro local : configure l'indicatif avec
      `bsms config set country +687` ».
   Le numéro littéral passé à `send` n'est **pas** converti (FR-021).
 - **Rationale** : un réglage en base est identique en shell, cron et service (même leçon que le
   verrou de la 002) ; le retrait d'un seul `0` couvre les préfixes nationaux (France, Belgique…)
-  et ne change rien là où il n'y en a pas (Nouvelle-Calédonie : 6 chiffres sans `0`).
+  et ne change rien là où il n'y en a pas (Nouvelle-Calédonie : 6 chiffres sans `0`). Exemples locaux fictifs : plage ARCEP réservée
+  à la fiction `06 39 98 xx xx` (la forme locale de `+687000xxx` commencerait par `00`).
 - **Alternatives** : variable `BSMS_COUNTRY` (absente sous cron) ; fichier YAML (fichier et
   format de plus) ; `libphonenumber` (dépendance lourde, inutile pour ce besoin).
 

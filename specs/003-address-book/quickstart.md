@@ -21,8 +21,10 @@ Attendu : aucun fichier listé, tests verts (téléphone simulé, bases `t.TempD
 ## 2. Indicatif et contacts
 
 ```bash
+bsms config set country +33
+bsms contact add lucie 06 39 98 00 01                # → +33639980001 (plage fictive ARCEP)
 bsms config set country +687
-bsms contact add michele 000001 --name "Michèle"     # → +687000001
+bsms contact add michele +687000001 --name "Michèle"
 bsms contact add Michele +687000009                  # code 2 : alias déjà utilisé
 bsms contact add 2pac +687000002                     # code 2 : règle d'alias rappelée
 bsms contact list mich

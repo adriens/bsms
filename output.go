@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -91,6 +92,13 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			} else {
 				fmt.Fprintln(stderr, "bsms:", err)
 			}
+			return
+		}
+		var qe queuedPollError
+		if errors.As(err, &qe) {
+			doc := maps.Clone(qe.doc)
+			doc["error"], doc["code"] = err.Error(), exitCode(err)
+			printJSON(stdout, doc)
 			return
 		}
 		var pe pollError

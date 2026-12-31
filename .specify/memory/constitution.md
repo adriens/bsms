@@ -1,12 +1,3 @@
-<!--
-Sync Impact Report (temporaire : à retirer avant le commit)
-- Version : aucune (gabarit) → 1.0.0
-- Principes ajoutés : I à V
-- Sections ajoutées : Contraintes techniques ; Développement et contrôles qualité
-- Sections retirées : aucune
-- TODO : aucun
--->
-
 # bsms Constitution
 
 ## Core Principles
@@ -53,11 +44,26 @@ Justification : `go test ./...` doit pouvoir être lancé partout, à tout momen
 
 - Les résultats MUST aller sur la sortie standard, les erreurs sur la sortie d'erreur.
 - Les messages MUST être en français et indiquer quoi faire quand une action est possible.
-- Les codes de sortie MUST rester stables : 0 succès, 1 échec, 2 erreur d'usage, 3 résultat inconnu.
+- Les codes de sortie MUST rester stables : 0 succès, 1 échec, 2 erreur d'usage, 3 résultat inconnu,
+  4 SMS encore en attente dans la file.
 - Toute nouvelle dépendance MUST être justifiée dans le plan de la fonctionnalité ; la bibliothèque
   standard est préférée.
 
 Justification : l'outil sert dans des scripts, et chaque dépendance est du code à maintenir.
+
+### VI. Envoi dès que possible
+
+- Par défaut, tout SMS soumis, quel que soit le canal (CLI, fichier, API locale), MUST être envoyé
+  dès que possible : mis en file, puis traité aussitôt par une passe ou par le traitement en cours.
+- Ne faire que mettre en file MUST être un choix explicite de l'utilisateur (`--no-poll` ou
+  équivalent).
+- Un SMS qui ne peut pas partir tout de suite (téléphone injoignable, autre transfert en cours,
+  interruption) MUST rester en file pour une passe suivante, sans être perdu.
+- Ce principe MUST NOT prévaloir sur le principe III : la rapidité ne justifie jamais un envoi
+  ambigu ni une relance d'un résultat inconnu.
+
+Justification : le but de `bsms` est d'envoyer des SMS au plus vite ; la file sert à résister aux
+coupures Bluetooth, pas à retarder l'envoi.
 
 ## Contraintes techniques
 
@@ -82,4 +88,4 @@ Justification : l'outil sert dans des scripts, et chaque dépendance est du code
 - Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
   écart n'est admis pour les principes marqués NON-NEGOTIABLE.
 
-**Version**: 1.0.1 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31
+**Version**: 1.1.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2026-12-31

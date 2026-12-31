@@ -18,7 +18,8 @@ func newQueueCmd(a *app) *cobra.Command {
 		Short: "Gère la file d'attente des SMS (list, history, dlq, poll, cancel, priority, replay, delete, purge)",
 		Long: "Gère la file d'attente « default » des SMS mis en file par bsms send --queue.\n\n" +
 			"Les SMS partent par priorité (urgent avant high avant low, urgent étant absolu),\n" +
-			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll.\n" +
+			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll, ou la passe\n" +
+			"que bsms send --queue lance aussitôt (sauf avec --no-poll).\n" +
 			"Un SMS dont l'échéance (--ttl) est passée n'est jamais envoyé.\n" +
 			"La DLQ regroupe les SMS rejetés, au résultat inconnu ou expirés ; bsms queue replay\n" +
 			"en remet un en file.\n\n" +
@@ -193,15 +194,15 @@ func newQueuePollCmd(a *app) *cobra.Command {
 		Annotations: map[string]string{stepTimeout: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.withStore(func(st *store) error {
-				if liveEnabled(a.stderr, a.opts.json, plain) {
-					return a.pollLive(cmd.Context(), st, watchMode)
-				}
-				ps := pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, step: a.opts.timeout, verbose: a.verbose}
 				if watchMode {
+					if liveEnabled(a.stderr, a.opts.json, plain) {
+						return a.watchLive(cmd.Context(), st)
+					}
+					ps := a.newPass(st, 0)
 					ps.log = eventLogger(a.opts.json, a.stdout, a.stderr)
 					return ps.watch(cmd.Context(), watchSleep)
 				}
-				sum, err := ps.run(cmd.Context())
+				sum, err := a.runPass(cmd.Context(), st, 0, plain)
 				if err != nil {
 					return err
 				}
@@ -211,7 +212,6 @@ func newQueuePollCmd(a *app) *cobra.Command {
 					}
 					return printJSON(a.stdout, sum)
 				}
-				printSummaryLine(a.stdout, sum)
 				return sum.err()
 			})
 		},
@@ -230,43 +230,45 @@ func printSummaryLine(w io.Writer, sum passSummary) {
 // liveRefresh is replaced by the tests (0: no redraw goroutine).
 var liveRefresh = liveInterval
 
-// pollLive runs queue poll with the animated display on stderr. The recap
-// goes to stdout: a table on a terminal, the summary line otherwise (a
-// single pass only, as with the plain log).
-func (a *app) pollLive(ctx context.Context, st *store, watchMode bool) error {
-	start := time.Now()
-	live := newLiveDisplay(a.stderr, liveRefresh)
-	defer live.Stop()
+func (a *app) newPass(st *store, lockWait time.Duration) pass {
+	return pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, lockWait: lockWait,
+		step: a.opts.timeout, verbose: a.verbose}
+}
+
+// livePass returns a pass drawn on live, counting its events in recap.
+func (a *app) livePass(st *store, lockWait time.Duration, live *liveDisplay, recap *liveSummary) pass {
 	if a.verbose != nil {
 		a.verbose = live
 		a.phone = a.newPhone(live)
 	}
-	recap := liveSummary{Queue: st.queue}
-	ps := pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, step: a.opts.timeout, verbose: a.verbose,
-		status: live.Set,
-		log: func(e event) {
-			recap.count(e)
-			live.Println(liveEventLine(e, live.st))
-		}}
-	if watchMode {
-		if err := ps.watch(ctx, watchSleep); err != nil {
-			return err
-		}
-		live.Stop()
-		if isTTY(a.stdout) {
-			var err error
-			if recap.Pending, _, err = st.countActive(); err != nil {
-				return err
-			}
-			recap.Duration = time.Since(start)
-			writeLiveSummary(a.stdout, recap)
-		}
-		return nil
+	ps := a.newPass(st, lockWait)
+	ps.status = live.Set
+	ps.log = func(e event) {
+		recap.count(e)
+		live.Println(liveEventLine(e, live.st))
 	}
-	sum, err := ps.run(ctx)
+	return ps
+}
+
+// runPass performs a single pass, used by queue poll and send --queue. On a
+// terminal it draws the animated display on stderr and the recap table on
+// stdout; otherwise it prints the summary line, except in JSON mode where the
+// caller prints the summary. Its error is a database, lock or context error.
+func (a *app) runPass(ctx context.Context, st *store, lockWait time.Duration, plain bool) (passSummary, error) {
+	if !liveEnabled(a.stderr, a.opts.json, plain) {
+		sum, err := a.newPass(st, lockWait).run(ctx)
+		if err == nil && !a.opts.json {
+			printSummaryLine(a.stdout, sum)
+		}
+		return sum, err
+	}
+	start := time.Now()
+	live := newLiveDisplay(a.stderr, liveRefresh)
+	defer live.Stop()
+	sum, err := a.livePass(st, lockWait, live, &liveSummary{}).run(ctx)
 	live.Stop()
 	if err != nil {
-		return err
+		return sum, err
 	}
 	if isTTY(a.stdout) {
 		writeLiveSummary(a.stdout, liveSummary{Queue: sum.Queue, Sent: sum.Sent, Rejected: sum.Rejected,
@@ -274,7 +276,29 @@ func (a *app) pollLive(ctx context.Context, st *store, watchMode bool) error {
 	} else {
 		printSummaryLine(a.stdout, sum)
 	}
-	return sum.err()
+	return sum, nil
+}
+
+// watchLive runs queue poll --watch with the animated display on stderr and,
+// on a terminal stdout, a recap table when it stops.
+func (a *app) watchLive(ctx context.Context, st *store) error {
+	start := time.Now()
+	live := newLiveDisplay(a.stderr, liveRefresh)
+	defer live.Stop()
+	recap := liveSummary{Queue: st.queue}
+	if err := a.livePass(st, 0, live, &recap).watch(ctx, watchSleep); err != nil {
+		return err
+	}
+	live.Stop()
+	if isTTY(a.stdout) {
+		var err error
+		if recap.Pending, _, err = st.countActive(); err != nil {
+			return err
+		}
+		recap.Duration = time.Since(start)
+		writeLiveSummary(a.stdout, recap)
+	}
+	return nil
 }
 
 func plural(n int, word string) string {

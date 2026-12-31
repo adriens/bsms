@@ -162,12 +162,15 @@ groupes après `send`, `contact` et `group`. Les journaux (`--verbose`,
 
 ## File d'attente
 
-Un SMS mis en file est enregistré tout de suite, sans Bluetooth, puis envoyé
-plus tard par `bsms queue poll` (une passe) ou `bsms queue poll --watch` (en
-continu) : rien n'est perdu si le téléphone est hors de portée.
+Un SMS mis en file est d'abord enregistré, sans Bluetooth ; `bsms send --queue`
+lance ensuite aussitôt une passe (comme `bsms queue poll`). Si le téléphone est
+hors de portée ou la connexion coupée, le SMS reste en file et part à la passe
+suivante (`bsms queue poll`, ou le service `bsms queue poll --watch`) : rien
+n'est perdu.
 
 ```bash
-bsms send --queue +687XXXXXX "Sauvegarde OK"                   # priorité low, valable 24h
+bsms send --queue +687XXXXXX "Sauvegarde OK"                   # priorité low, valable 24h, envoi aussitôt
+bsms send --queue --no-poll +687XXXXXX "Plus tard"             # mise en file seule
 bsms send --queue --priority urgent --ttl 2h +687XXXXXX "Alerte porte"
 bsms queue list                    # en attente, dans l'ordre d'envoi
 bsms queue poll                    # envoie ce qui peut l'être, puis s'arrête
@@ -181,9 +184,13 @@ bsms queue delete 12               # efface définitivement (voir plus bas)
 - **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
   est relu avant chaque SMS, donc un `urgent` mis en file pendant une passe part
   juste après le SMS en cours. À priorité égale, le plus ancien part d'abord.
-- **Rien ne part tout seul** : mettre en file n'envoie rien. Un rappel s'affiche
-  pour un SMS `urgent` ; pensez à lancer `bsms queue poll`, ou mieux le service
-  ci-dessous.
+- **Passe immédiate** : `send --queue` traite **toute la file** (par priorité),
+  pas seulement le nouveau SMS, avec le même affichage que `queue poll` ; son
+  code de sortie est celui de la passe (0 envoyé, 4 encore en attente, 1 rejeté,
+  3 inconnu). Si le service tient déjà le Bluetooth, la commande l'attend au plus
+  `--timeout`, puis laisse le SMS au service (code 4). Avec `--no-poll`, rien ne
+  part : un rappel s'affiche pour un SMS `urgent` ; pensez à `bsms queue poll`, ou
+  mieux au service ci-dessous.
 - **TTL** (`--ttl`) : `30m`, `2h`, `3d` ou une date RFC 3339
   (`2026-12-31T18:00:00+11:00`) ; 24h par défaut. Un SMS échu passe « expiré »
   et n'est jamais envoyé.
@@ -290,7 +297,7 @@ journalctl --user -u bsms-queue -f
 | 1 | Échec (aucun téléphone, refus, BlueZ, base inaccessible, SMS rejeté…) |
 | 2 | Erreur d'usage (option, numéro ou texte invalide, texte trop long) |
 | 3 | Résultat inconnu : vérifier sur le téléphone avant de relancer, pour éviter un doublon |
-| 4 | `queue poll` : SMS encore en attente (téléphone injoignable) |
+| 4 | `queue poll`, `send --queue` : SMS encore en attente (téléphone injoignable, autre transfert en cours) |
 
 ## Développement
 

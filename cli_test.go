@@ -92,14 +92,15 @@ type testEnv struct {
 	db      string
 	lockDir string
 	clock   *fakeClock
+	ctx     context.Context // nil: context.Background()
 }
 
 func newTestEnv(t testing.TB) *testEnv {
 	t.Helper()
 	t.Setenv("BSMS_DEVICE", "")
 	dir := t.TempDir()
-	return &testEnv{t, filepath.Join(dir, "bsms.db"), filepath.Join(dir, "lock"),
-		&fakeClock{t: time.Date(2026, 12, 30, 22, 30, 0, 0, time.UTC)}}
+	return &testEnv{t: t, db: filepath.Join(dir, "bsms.db"), lockDir: filepath.Join(dir, "lock"),
+		clock: &fakeClock{t: time.Date(2026, 12, 30, 22, 30, 0, 0, time.UTC)}}
 }
 
 func (e *testEnv) openStore() (*store, error) { return openStore(e.db, e.clock.now, 30*24*time.Hour) }
@@ -132,7 +133,11 @@ func (e *testEnv) run(f *fakePhone, stdin io.Reader, args ...string) (stdout, st
 	}, e.openStore, e.lockDir,
 		opts, stdin, &out, &errOut)
 	root.SetArgs(args)
-	err := fang.Execute(context.Background(), root, fang.WithErrorHandler(errorHandler(opts, &out, &errOut)))
+	ctx := e.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := fang.Execute(ctx, root, fang.WithErrorHandler(errorHandler(opts, &out, &errOut)))
 	return out.String(), errOut.String(), exitCode(err)
 }
 
@@ -343,31 +348,31 @@ func TestSendQueue(t *testing.T) {
 	e := newTestEnv(t)
 	f := &fakePhone{devicesErr: errors.New("pas de Bluetooth")}
 	start := time.Now()
-	out, errOut, code := e.run(f, nil, "send", "--queue", "+687 000 001", "Bonjour")
+	out, errOut, code := e.run(f, nil, "send", "--queue", "--no-poll", "+687 000 001", "Bonjour")
 	if elapsed := time.Since(start); code != 0 || f.opened != 0 || elapsed > time.Second {
 		t.Fatalf("code %d, ouvert %d, %v, stderr %q", code, f.opened, elapsed, errOut)
 	}
 	if !strings.HasPrefix(out, "en file #1 (file default, priorité low) pour +687000001, échéance ") || errOut != "" {
 		t.Errorf("stdout %q, stderr %q", out, errOut)
 	}
-	out, errOut, code = e.run(f, nil, "send", "--queue", "--json", "--priority", "urgent", "--ttl", "2h", "+687000002", "Alerte")
+	out, errOut, code = e.run(f, nil, "send", "--queue", "--no-poll", "--json", "--priority", "urgent", "--ttl", "2h", "+687000002", "Alerte")
 	m := decode(t, out)
 	sms, _ := m["sms"].(map[string]any)
 	if code != 0 || errOut != "" || m["queued"] != true || sms["id"] != 2.0 || sms["priority"] != "urgent" ||
 		sms["state"] != "pending" || sms["last_error"] != nil {
 		t.Errorf("code %d, JSON %v, stderr %q", code, m, errOut)
 	}
-	if _, errOut, _ = e.run(f, nil, "send", "--queue", "--priority", "urgent", "+687000003", "x"); !strings.Contains(errOut, "rappel : ce SMS urgent") {
+	if _, errOut, _ = e.run(f, nil, "send", "--queue", "--no-poll", "--priority", "urgent", "+687000003", "x"); !strings.Contains(errOut, "rappel : ce SMS urgent") {
 		t.Errorf("rappel urgent absent : %q", errOut)
 	}
 	for _, args := range [][]string{
-		{"send", "--queue", "12+34", "x"},
-		{"send", "--queue", "+687000001", strings.Repeat("a", 460)},
-		{"send", "--queue", "--dry-run", "+687000001", "x"},
+		{"send", "--queue", "--no-poll", "12+34", "x"},
+		{"send", "--queue", "--no-poll", "+687000001", strings.Repeat("a", 460)},
+		{"send", "--queue", "--no-poll", "--dry-run", "+687000001", "x"},
 		{"send", "--ttl", "1h", "+687000001", "x"},
 		{"send", "--priority", "high", "+687000001", "x"},
-		{"send", "--queue", "--priority", "max", "+687000001", "x"},
-		{"send", "--queue", "--ttl", "-1h", "+687000001", "x"},
+		{"send", "--queue", "--no-poll", "--priority", "max", "+687000001", "x"},
+		{"send", "--queue", "--no-poll", "--ttl", "-1h", "+687000001", "x"},
 	} {
 		if _, _, code := e.run(f, nil, args...); code != 2 {
 			t.Errorf("%q : code %d", args, code)
@@ -389,8 +394,8 @@ func TestQueuePoll(t *testing.T) {
 	if out, _, code := e.run(up, nil, "queue", "poll"); code != 0 || out != "file default : 0 envoyé, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente\n" {
 		t.Errorf("file vide : code %d, %q", code, out)
 	}
-	e.run(up, nil, "send", "--queue", "+687000001", "a")
-	e.run(up, nil, "send", "--queue", "+687000002", "b")
+	e.run(up, nil, "send", "--queue", "--no-poll", "+687000001", "a")
+	e.run(up, nil, "send", "--queue", "--no-poll", "+687000002", "b")
 	out, errOut, code := e.run(down, nil, "queue", "poll", "--json")
 	m := decode(t, out)
 	if code != 4 || errOut != "" || m["pending"] != 2.0 || m["code"] != 4.0 || m["device"] != nil {
@@ -401,14 +406,14 @@ func TestQueuePoll(t *testing.T) {
 		t.Errorf("joignable : code %d, %q", code, out)
 	}
 	for err, want := range map[error]int{errRefused: 1, errUnknown: 3} {
-		e.run(up, nil, "send", "--queue", "+687000003", "c")
+		e.run(up, nil, "send", "--queue", "--no-poll", "+687000003", "c")
 		out, _, code := e.run(&fakePhone{devices: onePhone, sendErr: err}, nil, "queue", "poll", "--json")
 		if m := decode(t, out); code != want || m["code"] != float64(want) || m["device"] != onePhone[0].Address {
 			t.Errorf("%v : code %d, %v", err, code, m)
 		}
 	}
 	// --verbose shows the id, never the number nor the text.
-	e.run(up, nil, "send", "--queue", "+687000004", "confidentiel")
+	e.run(up, nil, "send", "--queue", "--no-poll", "+687000004", "confidentiel")
 	_, errOut, _ = e.run(up, nil, "queue", "poll", "--verbose")
 	if !strings.Contains(errOut, "#5 : envoyé") || strings.Contains(errOut, "687000004") || strings.Contains(errOut, "confidentiel") {
 		t.Errorf("--verbose %q", errOut)
@@ -433,7 +438,7 @@ func TestTransferLockCLI(t *testing.T) {
 	other.lockDir = e.lockDir
 	for _, env := range []*testEnv{e, other} {
 		for range 20 {
-			env.run(f, nil, "send", "--queue", "+687000001", "x")
+			env.run(f, nil, "send", "--queue", "--no-poll", "+687000001", "x")
 		}
 	}
 	var wg sync.WaitGroup
@@ -453,9 +458,9 @@ func TestQueueManage(t *testing.T) {
 	if out, _, code := e.run(f, nil, "queue", "list"); code != 0 || out != "file default : vide\n" {
 		t.Errorf("list vide : %d %q", code, out)
 	}
-	e.run(f, nil, "send", "--queue", "+687000001", "premier SMS assez long pour être tronqué")
-	e.run(f, nil, "send", "--queue", "+687000002", "second")
-	e.run(f, nil, "send", "--queue", "+687000003", "troisième")
+	e.run(f, nil, "send", "--queue", "--no-poll", "+687000001", "premier SMS assez long pour être tronqué")
+	e.run(f, nil, "send", "--queue", "--no-poll", "+687000002", "second")
+	e.run(f, nil, "send", "--queue", "--no-poll", "+687000003", "troisième")
 
 	if out, _, code := e.run(f, nil, "queue", "priority", "#3", "urgent"); code != 0 || out != "#3 : priorité low → urgent\n" {
 		t.Errorf("priority : %d %q", code, out)
@@ -604,7 +609,7 @@ func TestSendGroup(t *testing.T) {
 	f := &fakePhone{devices: onePhone}
 	for _, args := range [][]string{
 		{"send", "famille", "Repas"}, // not a terminal
-		{"send", "--queue", "famille", "Repas"},
+		{"send", "--queue", "--no-poll", "famille", "Repas"},
 		{"send", "vide", "Repas", "--force"},
 	} {
 		if _, errOut, code := e.run(f, nil, args...); code != 2 {
@@ -637,7 +642,7 @@ func TestSendGroup(t *testing.T) {
 		t.Errorf("confirmé : %d %q %v", code, out, f.sent)
 	}
 
-	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas", "--json")
+	out = e.mustRun(f, nil, "send", "--queue", "--no-poll", "--force", "famille", "Repas", "--json")
 	list := decode(t, out)["sms"].([]any)
 	if len(list) != 4 || list[0].(map[string]any)["group"] != "famille" || list[0].(map[string]any)["alias"] != "lea" {
 		t.Errorf("--queue : %v", list)
@@ -690,7 +695,7 @@ func TestSendGroup(t *testing.T) {
 	}
 
 	// Queued without confirmation: the recipients are still listed.
-	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas")
+	out = e.mustRun(f, nil, "send", "--queue", "--no-poll", "--force", "famille", "Repas")
 	if !regexp.MustCompile(`(?m)^#\d+ +michele +Michèle +\+687000001$`).MatchString(out) {
 		t.Errorf("--queue --force : %q", out)
 	}

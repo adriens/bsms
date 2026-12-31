@@ -22,7 +22,7 @@ Attendu : aucun fichier listé, tests verts (téléphone simulé, bases `t.TempD
 
 ```bash
 bsms config set country +33
-bsms contact add lucie 06 39 98 00 01                # → +33639980001 (plage fictive ARCEP)
+bsms contact add lucie "06 39 98 00 01"            # → +33639980001 (plage fictive ARCEP)
 bsms config set country +687
 bsms contact add michele +687000001 --name "Michèle"
 bsms contact add Michele +687000009                  # code 2 : alias déjà utilisé
@@ -59,10 +59,10 @@ Entrée → `envoi annulé`, code 1.
 ## 5. Import vCard
 
 ```bash
-bsms contact import testdata/contacts.vcf --dry-run  # résumé, rien d'écrit
-bsms contact import testdata/contacts.vcf
-bsms contact import testdata/contacts.vcf            # tout « ignoré » (déjà présents)
-bsms contact import testdata/contacts.vcf --replace
+bsms contact import testdata/contacts-21.vcf --dry-run  # résumé, rien d'écrit
+bsms contact import testdata/contacts-21.vcf
+bsms contact import testdata/contacts-21.vcf            # tout « ignoré » (déjà présents)
+bsms contact import testdata/contacts-21.vcf --replace
 ```
 
 ## 6. Aide à la saisie

@@ -119,9 +119,9 @@ US2 est le préalable déclaré de US1.
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T033 [P] README.md : sections carnet, groupes (confirmation, `--force`), import vCard (export Android), indicatif `config set country`, complétion `bsms completion …`, assistant ; exemples fictifs
+- [X] T033 [P] README.md : sections carnet, groupes (confirmation, `--force`), import vCard (export Android), indicatif `config set country`, complétion `bsms completion …`, assistant ; exemples fictifs
 - [X] T034 [P] Test de performance léger dans contacts_test.go : 1 000 contacts → `listContacts("mi")`, `suggest` et complétion < 500 ms (SC-004, SC-009)
-- [ ] T035 Lancer `gofmt -l .`, `go vet ./...`, `go test ./...`, `CGO_ENABLED=0 go build` puis dérouler quickstart.md (§2 à §8) avec une `BSMS_DB` jetable
+- [X] T035 Lancer `gofmt -l .`, `go vet ./...`, `go test ./...`, `CGO_ENABLED=0 go build` puis dérouler quickstart.md (§2 à §8) avec une `BSMS_DB` jetable
 - [ ] T036 Revue de code (agent code-review) des changements de la branche, correction des problèmes trouvés, puis marquer les tâches `[X]`
 
 ---

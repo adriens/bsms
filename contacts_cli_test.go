@@ -1,0 +1,318 @@
+package main
+
+import (
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+// setInteractive simulates (or not) a terminal for the rest of the test.
+func setInteractive(t *testing.T, on bool) {
+	t.Helper()
+	old := interactive
+	interactive = func(io.Reader, io.Writer) bool { return on }
+	t.Cleanup(func() { interactive = old })
+}
+
+// mustRun runs bsms and fails the test on a non-zero exit code.
+func (e *testEnv) mustRun(f *fakePhone, stdin io.Reader, args ...string) string {
+	e.t.Helper()
+	out, errOut, code := e.run(f, stdin, args...)
+	if code != 0 {
+		e.t.Fatalf("%q : code %d, %s%s", args, code, out, errOut)
+	}
+	return out
+}
+
+func TestContactCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "config", "set", "country", "+33")
+	if out := e.mustRun(f, nil, "contact", "add", "lucie", "06 39 98 00 01"); !strings.Contains(out, "+33639980001") {
+		t.Errorf("conversion : %q", out)
+	}
+	e.mustRun(f, nil, "config", "set", "country", "+687")
+	out := e.mustRun(f, nil, "contact", "add", "michele", "+687000001", "--name", "Michèle")
+	if !strings.Contains(out, "contact michele ajouté : Michèle (+687000001)") {
+		t.Errorf("add : %q", out)
+	}
+	for _, args := range [][]string{
+		{"contact", "add", "Michele", "+687000009"},
+		{"contact", "add", "2pac", "+687000002"},
+		{"contact", "add", "paul", "abc"},
+		{"contact", "add", "paul"},
+		{"contact", "edit", "michele"},
+		{"contact", "show", "michel"},
+		{"config", "set", "pays", "+687"},
+		{"config", "set", "country", "687"},
+		{"config", "get", "pays"},
+	} {
+		if _, errOut, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%q : code %d %q", args, code, errOut)
+		}
+	}
+	if _, errOut, _ := e.run(f, nil, "contact", "add", "2pac", "+687000002"); !strings.Contains(errOut, "une lettre d'abord") {
+		t.Errorf("règle d'alias absente : %q", errOut)
+	}
+	_, errOut, _ := e.run(f, nil, "contact", "show", "michel")
+	if !strings.Contains(errOut, "contact introuvable : michel") || !strings.Contains(errOut, "vouliez-vous dire : michele ?") {
+		t.Errorf("suggestion : %q", errOut)
+	}
+	out, _, _ = e.run(f, nil, "contact", "show", "michel", "--json")
+	if m := decode(t, out); m["error"] != "contact introuvable : michel" || m["code"] != 2.0 ||
+		m["suggestions"].([]any)[0] != "michele" {
+		t.Errorf("suggestion JSON : %v", m)
+	}
+
+	e.mustRun(f, nil, "config", "unset", "country")
+	_, errOut, code := e.run(f, nil, "contact", "add", "paul", "0639980002")
+	if code != 0 || !strings.Contains(errOut, "bsms config set country") {
+		t.Errorf("sans indicatif : %d %q", code, errOut)
+	}
+	out = e.mustRun(f, nil, "contact", "add", "zoe", "0639980003", "--json")
+	if m := decode(t, out); m["warnings"] == nil || m["contact"].(map[string]any)["number"] != "0639980003" {
+		t.Errorf("avertissement JSON : %v", m)
+	}
+	if out := e.mustRun(f, nil, "config", "get"); !strings.Contains(out, "country : (non défini)") {
+		t.Errorf("config get : %q", out)
+	}
+
+	out = e.mustRun(f, nil, "contact", "list")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 5 || !strings.HasPrefix(lines[0], "ALIAS") || !strings.HasPrefix(lines[1], "lucie") ||
+		!strings.HasPrefix(lines[2], "michele") {
+		t.Errorf("list : %q", out)
+	}
+	for frag, want := range map[string]string{"MICH": "michele", "michèle": "michele", "980003": "zoe"} {
+		if out := e.mustRun(f, nil, "contact", "list", frag); !strings.Contains(out, want) || strings.Count(out, "\n") != 2 {
+			t.Errorf("list %s : %q", frag, out)
+		}
+	}
+	if out := e.mustRun(f, nil, "contact", "list", "xyz"); out != "aucun contact\n" {
+		t.Errorf("list vide : %q", out)
+	}
+
+	e.mustRun(f, nil, "send", "--queue", "michele", "Test")
+	e.mustRun(f, nil, "contact", "edit", "michele", "--alias", "mimi", "--name", "", "--number", "+687000003")
+	out = e.mustRun(f, nil, "contact", "show", "mimi", "--json")
+	c := decode(t, out)["contact"].(map[string]any)
+	if c["alias"] != "mimi" || c["name"] != nil || c["number"] != "+687000003" || c["groups"] == nil {
+		t.Errorf("edit : %v", c)
+	}
+	out = e.mustRun(f, nil, "contact", "rm", "MIMI", "--json")
+	if m := decode(t, out); m["removed"] != "mimi" {
+		t.Errorf("rm : %v", m)
+	}
+	out = e.mustRun(f, nil, "queue", "list", "--json")
+	sms := decode(t, out)["sms"].([]any)[0].(map[string]any)
+	if sms["number"] != "+687000001" || sms["alias"] != "michele" {
+		t.Errorf("SMS en file modifié : %v", sms)
+	}
+	if out := e.mustRun(f, nil, "queue", "list"); !strings.Contains(out, "michele (+687000001)") {
+		t.Errorf("queue list : %q", out)
+	}
+}
+
+func TestContactImportCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	out := e.mustRun(f, nil, "contact", "import", "testdata/contacts-21.vcf", "--dry-run")
+	if !strings.Contains(out, "+ michèle-dupont +687000102 (2 numéros : mobile retenu)") ||
+		!strings.Contains(out, "2 ajoutés, 0 remplacé, 0 ignoré") || !strings.Contains(out, "essai à blanc") {
+		t.Errorf("dry-run : %q", out)
+	}
+	if out := e.mustRun(f, nil, "contact", "list"); out != "aucun contact\n" {
+		t.Errorf("dry-run a écrit : %q", out)
+	}
+	e.mustRun(f, nil, "contact", "import", "testdata/contacts-21.vcf")
+	out = e.mustRun(f, nil, "contact", "import", "testdata/contacts-21.vcf")
+	if !strings.Contains(out, "0 ajouté, 0 remplacé, 2 ignorés") ||
+		!strings.Contains(out, "! paul ignorée : alias déjà utilisé (contact)") {
+		t.Errorf("réimport : %q", out)
+	}
+	stdin, _ := os.ReadFile("testdata/contacts-40.vcf")
+	out = e.mustRun(f, strings.NewReader(string(stdin)), "contact", "import", "-", "--replace", "--json")
+	m := decode(t, out)
+	if m["added"] != 1.0 || m["replaced"] != 1.0 || m["skipped"] != 0.0 {
+		t.Errorf("import JSON : %v", m)
+	}
+	if out := e.mustRun(f, nil, "contact", "show", "paul"); !strings.Contains(out, "+687000302") {
+		t.Errorf("--replace : %q", out)
+	}
+	for _, path := range []string{"testdata/not-vcard.txt", "testdata/absent.vcf"} {
+		if _, _, code := e.run(f, nil, "contact", "import", path); code != 2 {
+			t.Errorf("%s : code %d", path, code)
+		}
+	}
+}
+
+func TestGroupCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	for _, c := range [][2]string{{"michele", "+687000001"}, {"paul", "+687000002"}, {"zoe", "+687000003"}} {
+		e.mustRun(f, nil, "contact", "add", c[0], c[1])
+	}
+	out := e.mustRun(f, nil, "group", "create", "famille", "paul", "michele", "--description", "La famille")
+	if !strings.Contains(out, "groupe famille créé : 2 membres (michele, paul)") {
+		t.Errorf("create : %q", out)
+	}
+	for _, args := range [][]string{
+		{"group", "create", "michele"},
+		{"contact", "add", "famille", "+687000009"},
+		{"group", "add", "famille", "zoe", "inconnu"},
+		{"group", "show", "famile"},
+		{"contact", "add", "lea", "+687000004", "--group", "amis"},
+		{"group", "rename", "famille", "zoe"},
+	} {
+		if _, errOut, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%q : code %d %q", args, code, errOut)
+		}
+	}
+	if out := e.mustRun(f, nil, "group", "show", "famille", "--json"); strings.Contains(out, "zoe") {
+		t.Errorf("ajout partiel : %q", out)
+	}
+	if out := e.mustRun(f, nil, "contact", "list", "lea"); out != "aucun contact\n" {
+		t.Errorf("contact avec groupe inconnu enregistré : %q", out)
+	}
+	_, errOut, _ := e.run(f, nil, "group", "add", "famille", "zoe", "paul")
+	if !strings.Contains(errOut, "déjà membre : paul") {
+		t.Errorf("déjà membre : %q", errOut)
+	}
+	e.mustRun(f, nil, "contact", "add", "lea", "+687000004", "--group", "FAMILLE")
+	e.mustRun(f, nil, "group", "remove", "famille", "zoe")
+	e.mustRun(f, nil, "contact", "rm", "paul")
+	e.mustRun(f, nil, "group", "rename", "famille", "proches")
+	m := decode(t, e.mustRun(f, nil, "group", "show", "proches", "--json"))["group"].(map[string]any)
+	if strings.Join(toStrings(m["members"]), ",") != "lea,michele" || m["description"] != "La famille" {
+		t.Errorf("show : %v", m)
+	}
+	out = e.mustRun(f, nil, "group", "list", "--json")
+	g := decode(t, out)["groups"].([]any)[0].(map[string]any)
+	if g["size"] != 2.0 || g["members"] != nil {
+		t.Errorf("list JSON : %v", g)
+	}
+	if out := e.mustRun(f, nil, "group", "list"); !strings.Contains(out, "proches  2        La famille") {
+		t.Errorf("list : %q", out)
+	}
+	if m := decode(t, e.mustRun(f, nil, "group", "rm", "proches", "--json")); m["removed"] != "proches" || m["members"] != 2.0 {
+		t.Errorf("rm : %v", m)
+	}
+	if out := e.mustRun(f, nil, "contact", "list"); strings.Count(out, "\n") != 4 {
+		t.Errorf("contacts supprimés avec le groupe : %q", out)
+	}
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, s := range v.([]any) {
+		out = append(out, s.(string))
+	}
+	return out
+}
+
+func TestContactWizard(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	if _, errOut, code := e.run(f, nil, "contact", "add"); code != 2 || !strings.Contains(errOut, "bsms contact add <alias> <numéro>") {
+		t.Errorf("hors terminal : %d %q", code, errOut)
+	}
+	setInteractive(t, true)
+	e.mustRun(f, nil, "config", "set", "country", "+33")
+	e.mustRun(f, nil, "group", "create", "famille")
+	answers := "2pac\nmichele\nabc\n0639980001\nMichèle\n\namis\nfamille\no\n"
+	out, errOut, code := e.run(f, strings.NewReader(answers), "contact", "add")
+	if code != 0 || !strings.Contains(errOut, "une lettre d'abord") || !strings.Contains(errOut, "→ +33639980001 (indicatif +33)") ||
+		!strings.Contains(errOut, "groupe introuvable : amis") || !strings.Contains(out, "contact michele ajouté") {
+		t.Errorf("assistant : %d %q %q", code, out, errOut)
+	}
+	if out := e.mustRun(f, nil, "group", "show", "famille"); !strings.Contains(out, "michele") {
+		t.Errorf("groupe : %q", out)
+	}
+	for _, answers := range []string{"paul\n+687000002\n\n\n\nn\n", "paul\n+687000002\n"} {
+		_, errOut, code := e.run(f, strings.NewReader(answers), "contact", "add")
+		if code != 1 || !strings.Contains(errOut, "abandon, rien n'est enregistré") {
+			t.Errorf("%q : %d %q", answers, code, errOut)
+		}
+	}
+	if out := e.mustRun(f, nil, "contact", "list", "paul"); out != "aucun contact\n" {
+		t.Errorf("abandon enregistré : %q", out)
+	}
+}
+
+func TestGroupWizard(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	if _, _, code := e.run(f, nil, "group", "create"); code != 2 {
+		t.Errorf("hors terminal : %d", code)
+	}
+	setInteractive(t, true)
+	e.mustRun(f, nil, "contact", "add", "michele", "+687000001", "--name", "Michèle")
+	e.mustRun(f, nil, "contact", "add", "paul", "+687000002")
+	out, errOut, code := e.run(f, strings.NewReader("famille\nLa famille\n?mi\nmichele inconnu\nmichele paul\n\n"),
+		"group", "create")
+	if code != 0 || !strings.Contains(errOut, "michele  Michèle  +687000001") || !strings.Contains(errOut, "contact introuvable : inconnu") ||
+		!strings.Contains(out, "groupe famille créé : 2 membres (michele, paul)") {
+		t.Errorf("assistant : %d %q %q", code, out, errOut)
+	}
+
+	// A member removed while the wizard waits for the confirmation.
+	st := e.open()
+	lines := make(chan string, 4)
+	for _, l := range []string{"amis", "", "paul", "o"} {
+		lines <- l
+	}
+	out2 := &onWrite{trigger: "Enregistrer", fn: func() {
+		if _, err := st.removeContact("paul"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := groupWizard(t.Context(), &prompter{lines: lines, out: out2}, st); err == nil ||
+		!strings.Contains(err.Error(), "contact introuvable : paul") {
+		t.Errorf("membre disparu : %v", err)
+	}
+	if _, err := st.getGroup("amis"); err == nil {
+		t.Error("groupe enregistré malgré le membre disparu")
+	}
+}
+
+// onWrite calls fn the first time the output contains trigger.
+type onWrite struct {
+	trigger string
+	fn      func()
+	done    bool
+}
+
+func (w *onWrite) Write(b []byte) (int, error) {
+	if !w.done && strings.Contains(string(b), w.trigger) {
+		w.done = true
+		w.fn()
+	}
+	return len(b), nil
+}
+
+func TestCompletion(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "contact", "add", "michele", "+687000001", "--name", "Michèle")
+	e.mustRun(f, nil, "contact", "add", "paul", "+687000002")
+	e.mustRun(f, nil, "group", "create", "Mimi-club", "paul")
+	out := e.mustRun(f, nil, "__complete", "send", "Mi")
+	if !strings.HasPrefix(out, "michele\tMichèle\nMimi-club\tgroupe\n:4\n") {
+		t.Errorf("send : %q", out)
+	}
+	if out := e.mustRun(f, nil, "__complete", "send", "michele", ""); !strings.HasPrefix(out, ":4\n") {
+		t.Errorf("2e argument : %q", out)
+	}
+	if out := e.mustRun(f, nil, "__complete", "group", "add", "Mimi-club", "p"); !strings.HasPrefix(out, "paul\t+687000002\n:4") {
+		t.Errorf("group add : %q", out)
+	}
+	if out := e.mustRun(f, nil, "__complete", "config", "set", ""); !strings.HasPrefix(out, "country\t") {
+		t.Errorf("config : %q", out)
+	}
+	e.db = t.TempDir() // not a database
+	out, errOut, code := e.run(f, nil, "__complete", "send", "mi")
+	if code != 0 || out != ":4\n" || strings.Contains(errOut, "bsms") {
+		t.Errorf("base illisible : %d %q %q", code, out, errOut)
+	}
+}

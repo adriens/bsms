@@ -136,3 +136,79 @@ func TestStoreReplayAndPurge(t *testing.T) {
 		t.Errorf("%d SMS restants", n.Int64)
 	}
 }
+
+func TestMigrationFromV020(t *testing.T) {
+	e := newTestEnv(t)
+	all := migrations
+	migrations = all[:1]
+	st := e.open()
+	for _, state := range []string{"pending", "sent"} {
+		if _, err := st.db.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state,
+			enqueued_at, deadline) VALUES ('default', '+687000001', 'a', 'gsm7', 1, 1, ?, ?, ?)`,
+			state, ts(e.clock.now()), ts(e.clock.now().Add(time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	migrations = all
+	st = e.open()
+	st = e.open() // idempotent
+	var version int
+	st.db.QueryRow(`SELECT version FROM schema_version`).Scan(&version)
+	if version != len(migrations) {
+		t.Errorf("version %d", version)
+	}
+	for id := int64(1); id <= 2; id++ {
+		m, err := st.get(id)
+		if err != nil || m.Number != "+687000001" || m.Alias != nil || m.Group != nil {
+			t.Errorf("SMS %d : %+v %v", id, m, err)
+		}
+	}
+}
+
+func TestAddressBookSchema(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	now := ts(e.clock.now())
+	exec := func(q string, args ...any) error { _, err := st.db.Exec(q, args...); return err }
+	addContact := func(alias string) error {
+		return exec(`INSERT INTO contact (alias, key, number, created_at, updated_at) VALUES (?, ?, '+687000001', ?, ?)`,
+			alias, aliasKey(alias), now, now)
+	}
+	addGroup := func(name string) error {
+		return exec(`INSERT INTO contact_group (name, key, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+			name, aliasKey(name), now, now)
+	}
+	if err := addContact("michele"); err != nil {
+		t.Fatal(err)
+	}
+	if addContact("Michele") == nil {
+		t.Error("UNIQUE(key) non appliqué")
+	}
+	if addGroup("Michele") == nil {
+		t.Error("groupe avec la clé d'un contact accepté")
+	}
+	if err := addGroup("famille"); err != nil {
+		t.Fatal(err)
+	}
+	if addContact("Famille") == nil {
+		t.Error("contact avec la clé d'un groupe accepté")
+	}
+	if exec(`UPDATE contact SET key = 'famille' WHERE key = 'michele'`) == nil {
+		t.Error("UPDATE contact vers la clé d'un groupe accepté")
+	}
+	if exec(`UPDATE contact_group SET key = 'michele' WHERE key = 'famille'`) == nil {
+		t.Error("UPDATE groupe vers la clé d'un contact accepté")
+	}
+	if err := exec(`INSERT INTO group_member VALUES (1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`DELETE FROM contact WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	st.db.QueryRow(`SELECT count(*) FROM group_member`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d appartenance(s) restante(s)", n)
+	}
+}

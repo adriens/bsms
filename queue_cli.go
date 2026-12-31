@@ -403,8 +403,21 @@ func (r renderer) state(m queuedSMS) string {
 	return label
 }
 
+// smsRecipient shows the recipient of a queued SMS: "alias (number)", or
+// "group/alias (number)" for a group send.
+func smsRecipient(m queuedSMS) string {
+	if m.Alias == nil {
+		return m.Number
+	}
+	name := *m.Alias
+	if m.Group != nil {
+		name = *m.Group + "/" + name
+	}
+	return name + " (" + m.Number + ")"
+}
+
 func (r renderer) pendingLine(m queuedSMS) string {
-	parts := []string{fmt.Sprintf("#%d", m.ID), pad(m.Priority.String(), 6), m.Number, preview(m.Text)}
+	parts := []string{fmt.Sprintf("#%d", m.ID), pad(m.Priority.String(), 6), smsRecipient(m), preview(m.Text)}
 	if m.State == stateSending {
 		parts = append(parts, r.state(m))
 	} else {
@@ -427,12 +440,12 @@ func (r renderer) finishedAt(m queuedSMS) string {
 }
 
 func (r renderer) historyLine(m queuedSMS) string {
-	return strings.Join([]string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), m.Number, preview(m.Text)}, "  ")
+	return strings.Join([]string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), smsRecipient(m), preview(m.Text)}, "  ")
 }
 
 func (r renderer) dlqLine(m queuedSMS) string {
 	parts := []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), pad(m.Priority.String(), 6),
-		m.Number, preview(m.Text), fmt.Sprintf("tentatives %d", m.Attempts)}
+		smsRecipient(m), preview(m.Text), fmt.Sprintf("tentatives %d", m.Attempts)}
 	if m.LastError != nil {
 		parts = append(parts, *m.LastError)
 	}

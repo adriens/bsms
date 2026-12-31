@@ -98,6 +98,68 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
 - `--version`, `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
+## Carnet d'adresses
+
+Les contacts et groupes sont enregistrés dans la base (voir plus bas) ; `send`
+accepte un alias à la place du numéro.
+
+```bash
+bsms config set country +687                  # indicatif des numéros locaux
+bsms contact add michele +687000001 --name "Michèle"
+bsms contact add                              # assistant interactif (terminal)
+bsms contact list mich                        # filtre sur alias ou nom
+bsms contact show michele --json
+bsms contact edit michele --number +687000003
+bsms contact rm michele
+bsms send michele "À ce soir"                 # alias au lieu du numéro
+```
+
+- **Alias** : une lettre d'abord, puis lettres, chiffres, `-`, `_` ou `.`
+  (32 caractères au plus). Unique sans tenir compte de la casse, et partagé
+  avec les noms de groupe. Un alias inconnu propose les plus proches
+  (`vouliez-vous dire : michele ?`, code 2).
+- **Numéros** : `+` international, `00…` converti en `+…`, sinon l'indicatif
+  `country` est ajouté (un `0` initial est retiré).
+- Modifier un contact ne change pas les SMS déjà en file.
+
+### Groupes
+
+```bash
+bsms group create famille michele paul        # ou sans membre, puis :
+bsms group add famille zoe
+bsms group remove famille paul
+bsms group rename famille proches
+bsms group list && bsms group show proches
+bsms send proches "Dîner à 19h"               # liste, puis [o/N]
+bsms send --force proches "Dîner à 19h"       # sans confirmation (scripts)
+```
+
+- Hors terminal, un envoi à un groupe exige `--force` (ou `--dry-run`).
+- Un numéro présent plusieurs fois dans le groupe reçoit un seul SMS.
+- Envoi immédiat : une connexion pour tout le groupe, puis un rapport par
+  destinataire ; le code de sortie est le pire résultat. Avec `--queue`, un SMS
+  par destinataire.
+
+### Import vCard
+
+Exportez les contacts depuis le téléphone (Android : *Contacts › Exporter* en
+`.vcf`), puis :
+
+```bash
+bsms contact import contacts.vcf --dry-run    # résumé, rien d'écrit
+bsms contact import contacts.vcf              # ajoute, ignore les doublons
+bsms contact import contacts.vcf --replace    # remplace les alias existants
+```
+
+vCard 2.1, 3.0 et 4.0. L'alias vient du surnom, sinon du nom ; le mobile est
+préféré s'il y a plusieurs numéros. Tout l'import tient en une transaction.
+
+### Complétion
+
+`source <(bsms completion bash)` (ou zsh, fish…) complète les alias et les
+groupes après `send`, `contact` et `group`. Les journaux (`--verbose`,
+`queue poll --watch`) n'affichent jamais d'alias ni de numéro.
+
 ## File d'attente
 
 Un SMS mis en file est enregistré tout de suite, sans Bluetooth, puis envoyé
@@ -127,7 +189,8 @@ bsms queue priority 12 urgent
 - **Un seul transfert Bluetooth à la fois** sur la machine, quelle que soit la
   base : un `bsms send` immédiat lancé pendant une passe attend son tour, dans
   la limite de son `--timeout`. Avec `queue poll`, `--timeout` borne chaque
-  étape (connexion, envoi d'un SMS), pas la passe.
+  étape (connexion, envoi d'un SMS), pas la passe ; de même pour l'envoi immédiat
+  à un groupe.
 - Téléphone injoignable : seul le SMS en tête compte une tentative, la passe
   s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
   30 s, et immédiatement si un SMS arrive.

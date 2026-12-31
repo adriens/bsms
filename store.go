@@ -56,6 +56,50 @@ CREATE TABLE sms (
 );
 CREATE INDEX sms_order ON sms (queue, state, priority DESC, enqueued_at, id);
 CREATE INDEX sms_finished ON sms (state, finished_at);
+`, `
+CREATE TABLE contact (
+	id         INTEGER PRIMARY KEY,
+	alias      TEXT NOT NULL,
+	key        TEXT NOT NULL UNIQUE,
+	name       TEXT,
+	number     TEXT NOT NULL,
+	note       TEXT,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX contact_number ON contact (number);
+CREATE TABLE contact_group (
+	id          INTEGER PRIMARY KEY,
+	name        TEXT NOT NULL,
+	key         TEXT NOT NULL UNIQUE,
+	description TEXT,
+	created_at  TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+CREATE TABLE group_member (
+	group_id   INTEGER NOT NULL REFERENCES contact_group(id) ON DELETE CASCADE,
+	contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
+	PRIMARY KEY (group_id, contact_id)
+) WITHOUT ROWID;
+CREATE INDEX group_member_contact ON group_member (contact_id);
+CREATE TABLE setting (
+	name  TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TRIGGER contact_key_free BEFORE INSERT ON contact
+	WHEN EXISTS (SELECT 1 FROM contact_group WHERE key = NEW.key)
+	BEGIN SELECT RAISE(ABORT, 'alias déjà utilisé par un groupe'); END;
+CREATE TRIGGER contact_key_free_update BEFORE UPDATE OF key ON contact
+	WHEN EXISTS (SELECT 1 FROM contact_group WHERE key = NEW.key)
+	BEGIN SELECT RAISE(ABORT, 'alias déjà utilisé par un groupe'); END;
+CREATE TRIGGER group_key_free BEFORE INSERT ON contact_group
+	WHEN EXISTS (SELECT 1 FROM contact WHERE key = NEW.key)
+	BEGIN SELECT RAISE(ABORT, 'nom déjà utilisé par un contact'); END;
+CREATE TRIGGER group_key_free_update BEFORE UPDATE OF key ON contact_group
+	WHEN EXISTS (SELECT 1 FROM contact WHERE key = NEW.key)
+	BEGIN SELECT RAISE(ABORT, 'nom déjà utilisé par un contact'); END;
+ALTER TABLE sms ADD COLUMN alias TEXT;
+ALTER TABLE sms ADD COLUMN group_name TEXT;
 `}
 
 // openStore opens (creating it if needed) and migrates the database at path,
@@ -193,10 +237,13 @@ type queuedSMS struct {
 	FinishedAt *instant `json:"finished_at"`
 	ReplayOf   *int64   `json:"replay_of"`
 	ReplayedAs *int64   `json:"replayed_as"`
+	// Alias and Group are frozen when the SMS is enqueued, for display only.
+	Alias *string `json:"alias"`
+	Group *string `json:"group"`
 }
 
 const smsColumns = `id, queue, number, text, encoding, segments, priority, state, enqueued_at,
-	deadline, attempts, last_error, device, finished_at, replay_of, replayed_as`
+	deadline, attempts, last_error, device, finished_at, replay_of, replayed_as, alias, group_name`
 
 func ts(t time.Time) string { return t.UTC().Format(tsLayout) }
 
@@ -212,10 +259,11 @@ func scanSMS(row scanner) (queuedSMS, error) {
 		m                    queuedSMS
 		enq, dl              string
 		lastErr, dev, fin    sql.NullString
+		alias, group         sql.NullString
 		replayOf, replayedAs sql.NullInt64
 	)
 	err := row.Scan(&m.ID, &m.Queue, &m.Number, &m.Text, &m.Encoding, &m.Segments, &m.Priority,
-		&m.State, &enq, &dl, &m.Attempts, &lastErr, &dev, &fin, &replayOf, &replayedAs)
+		&m.State, &enq, &dl, &m.Attempts, &lastErr, &dev, &fin, &replayOf, &replayedAs, &alias, &group)
 	if err != nil {
 		return m, err
 	}
@@ -243,6 +291,12 @@ func scanSMS(row scanner) (queuedSMS, error) {
 	}
 	if replayedAs.Valid {
 		m.ReplayedAs = &replayedAs.Int64
+	}
+	if alias.Valid {
+		m.Alias = &alias.String
+	}
+	if group.Valid {
+		m.Group = &group.String
 	}
 	return m, nil
 }
@@ -275,17 +329,67 @@ func (st *store) get(id int64) (queuedSMS, error) {
 
 // enqueue records a validated SMS as pending.
 func (st *store) enqueue(number, text, encoding string, segments int, p priority, deadline time.Time) (queuedSMS, error) {
-	res, err := st.db.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline)
-		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-		st.queue, number, text, encoding, segments, p, ts(st.now()), ts(deadline))
+	list, err := st.enqueueAll([]recipient{{Number: number}}, "", text, encoding, segments, p, deadline)
 	if err != nil {
 		return queuedSMS{}, err
 	}
-	id, err := res.LastInsertId()
+	return list[0], nil
+}
+
+// enqueueAll records one pending SMS per recipient, in one transaction, with
+// the alias and group frozen for display.
+func (st *store) enqueueAll(recipients []recipient, group, text, encoding string, segments int, p priority,
+	deadline time.Time) ([]queuedSMS, error) {
+	var ids []int64
+	err := st.inTx(func(tx *sql.Tx) error {
+		for _, r := range recipients {
+			res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at,
+				deadline, alias, group_name) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+				st.queue, r.Number, text, encoding, segments, p, ts(st.now()), ts(deadline), nullable(r.Alias), nullable(group))
+			if err != nil {
+				return err
+			}
+			id, err := res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return nil
+	})
 	if err != nil {
-		return queuedSMS{}, err
+		return nil, err
 	}
-	return st.get(id)
+	list := make([]queuedSMS, 0, len(ids))
+	for _, id := range ids {
+		m, err := st.get(id)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, m)
+	}
+	return list, nil
+}
+
+// inTx runs fn in a transaction, committed if fn succeeds.
+func (st *store) inTx(fn func(*sql.Tx) error) error {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// nullable stores an empty string as NULL.
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // expireDue moves the pending SMS whose deadline has passed to expired.
@@ -466,9 +570,10 @@ func (st *store) replay(id int64, p *priority, deadline time.Time) (queuedSMS, e
 	if p != nil {
 		prio = *p
 	}
-	res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline, replay_of)
-		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-		st.queue, orig.Number, orig.Text, orig.Encoding, orig.Segments, prio, ts(st.now()), ts(deadline), id)
+	res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline,
+		replay_of, alias, group_name) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+		st.queue, orig.Number, orig.Text, orig.Encoding, orig.Segments, prio, ts(st.now()), ts(deadline), id,
+		orig.Alias, orig.Group)
 	if err != nil {
 		return orig, err
 	}

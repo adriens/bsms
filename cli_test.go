@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -529,6 +530,10 @@ func TestHelpExamples(t *testing.T) {
 	for _, args := range [][]string{
 		{"send"}, {"check"}, {"devices"}, {"queue"}, {"queue", "list"}, {"queue", "history"},
 		{"queue", "dlq"}, {"queue", "poll"}, {"queue", "cancel"}, {"queue", "priority"}, {"queue", "replay"},
+		{"contact"}, {"contact", "add"}, {"contact", "list"}, {"contact", "show"}, {"contact", "edit"},
+		{"contact", "rm"}, {"contact", "import"}, {"group"}, {"group", "create"}, {"group", "list"},
+		{"group", "show"}, {"group", "add"}, {"group", "remove"}, {"group", "rename"}, {"group", "rm"},
+		{"config"}, {"config", "get"}, {"config", "set"}, {"config", "unset"},
 	} {
 		out, _, code := runCLI(t, &fakePhone{}, nil, append(args, "--help")...)
 		if code != 0 || !strings.Contains(strings.ToLower(out), "example") || !strings.Contains(out, "bsms ") {
@@ -538,5 +543,153 @@ func TestHelpExamples(t *testing.T) {
 	out, _, _ := runCLI(t, &fakePhone{}, nil, "--help")
 	if !strings.Contains(out, "4 SMS encore en attente") || !strings.Contains(out, "BSMS_DB") {
 		t.Errorf("aide racine %q", out)
+	}
+}
+
+// addressBook adds michele (Michèle), paul, zoe, lea and the group famille
+// (all of them, paul twice by number).
+func addressBook(e *testEnv) {
+	f := &fakePhone{}
+	for _, c := range [][]string{{"michele", "+687000001", "--name", "Michèle"}, {"paul", "+687000002"},
+		{"zoe", "+687000003"}, {"lea", "+687000004"}, {"paulo", "+687000002"}} {
+		e.mustRun(f, nil, append([]string{"contact", "add"}, c...)...)
+	}
+	e.mustRun(f, nil, "group", "create", "famille", "zoe", "paul", "michele", "lea", "paulo")
+	e.mustRun(f, nil, "group", "create", "vide")
+}
+
+func TestSendAlias(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	f := &fakePhone{devices: onePhone}
+	out, errOut, code := e.run(f, nil, "send", "--verbose", "Michele", "Bonjour")
+	if code != 0 || !strings.Contains(out, "pour Michèle (+687000001)") || strings.Join(f.sent, ";") != "+687000001|Bonjour" {
+		t.Errorf("send : %d %q %v", code, out, f.sent)
+	}
+	if strings.Contains(errOut, "687000") || strings.Contains(errOut, "michele") || !strings.Contains(errOut, "envoi (gsm7, 1 SMS)") {
+		t.Errorf("--verbose : %q", errOut)
+	}
+	out, _, _ = e.run(&fakePhone{devices: onePhone}, nil, "send", "michele", "Bonjour", "--json")
+	if m := decode(t, out); m["alias"] != "michele" || m["name"] != "Michèle" || m["number"] != "+687000001" || m["result"] != "accepted" {
+		t.Errorf("JSON : %v", m)
+	}
+	f = &fakePhone{devices: onePhone}
+	_, errOut, code = e.run(f, nil, "send", "michel", "Bonjour")
+	if code != 2 || !strings.Contains(errOut, "contact ou groupe introuvable : michel") ||
+		!strings.Contains(errOut, "michele") || !strings.Contains(errOut, "bsms contact add michel <numéro>") || f.opened != 0 {
+		t.Errorf("inconnu : %d %q", code, errOut)
+	}
+	_, errOut, _ = e.run(f, nil, "send", "--dry-run", "paul", "Bonjour")
+	if !strings.Contains(errOut, "destinataire : paul (+687000002)") {
+		t.Errorf("dry-run : %q", errOut)
+	}
+
+	// A literal number does not open the database.
+	e2 := newTestEnv(t)
+	e2.db = t.TempDir() // not a database
+	f = &fakePhone{devices: onePhone}
+	if _, errOut, code := e2.run(f, nil, "send", "+687000001", "Bonjour"); code != 0 {
+		t.Errorf("numéro littéral : %d %q", code, errOut)
+	}
+	if _, errOut, code := e2.run(f, nil, "send", "michele", "Bonjour"); code != 1 || errOut == "" {
+		t.Errorf("base illisible : %d %q", code, errOut)
+	}
+}
+
+func TestSendGroup(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	f := &fakePhone{devices: onePhone}
+	for _, args := range [][]string{
+		{"send", "famille", "Repas"}, // not a terminal
+		{"send", "--queue", "famille", "Repas"},
+		{"send", "vide", "Repas", "--force"},
+	} {
+		if _, errOut, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%q : %d %q", args, code, errOut)
+		}
+	}
+	if _, errOut, _ := e.run(f, strings.NewReader("Repas"), "send", "famille"); !strings.Contains(errOut, "ajoute --force") {
+		t.Errorf("stdin sans --force : %q", errOut)
+	}
+	out, _, _ := e.run(f, nil, "send", "vide", "x", "--force", "--json")
+	if m := decode(t, out); m["error"] != "le groupe vide est vide" {
+		t.Errorf("vide JSON : %v", m)
+	}
+	out, _, code := e.run(f, nil, "send", "--dry-run", "famille", "Repas")
+	if code != 0 || !strings.Contains(out, "4 destinataires") || strings.Contains(out, "paulo") || len(f.sent) != 0 {
+		t.Errorf("dry-run : %d %q", code, out)
+	}
+
+	setInteractive(t, true)
+	for _, answer := range []string{"n\n", "\n", ""} {
+		_, errOut, code := e.run(f, strings.NewReader(answer), "send", "famille", "Repas")
+		if code != 1 || !strings.Contains(errOut, "envoi annulé") || !strings.Contains(errOut, "Envoyer à ces 4 destinataires ? [o/N]") ||
+			!strings.Contains(errOut, "michele  Michèle  +687000001") || f.opened != 0 {
+			t.Errorf("refus %q : %d %q", answer, code, errOut)
+		}
+	}
+	out, _, code = e.run(f, strings.NewReader("o\n"), "send", "famille", "Repas")
+	if code != 0 || f.opened != 1 || len(f.sent) != 4 || !strings.Contains(out, "✓ lea (+687000004) accepté") ||
+		!strings.Contains(out, "4 acceptés, 0 rejeté, 0 inconnu, 0 non envoyé") {
+		t.Errorf("confirmé : %d %q %v", code, out, f.sent)
+	}
+
+	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas", "--json")
+	list := decode(t, out)["sms"].([]any)
+	if len(list) != 4 || list[0].(map[string]any)["group"] != "famille" || list[0].(map[string]any)["alias"] != "lea" {
+		t.Errorf("--queue : %v", list)
+	}
+	if out := e.mustRun(f, nil, "queue", "list"); !strings.Contains(out, "famille/michele (+687000001)") {
+		t.Errorf("queue list : %q", out)
+	}
+
+	// Rejected for the 2nd: go on; unknown for the 3rd: stop.
+	f = &fakePhone{devices: onePhone, onSend: func(_ context.Context, number, _ string) error {
+		switch number {
+		case "+687000001":
+			return errRefused
+		case "+687000002":
+			return errUnknown
+		}
+		return nil
+	}}
+	out, _, code = e.run(f, nil, "send", "--force", "--verbose", "famille", "Repas")
+	if code != 3 || f.opened != 1 || len(f.sent) != 3 || !strings.Contains(out, "✗ michele (+687000001) rejeté") ||
+		!strings.Contains(out, "? paul (+687000002) résultat inconnu") || !strings.Contains(out, "- zoe (+687000003) non envoyé") {
+		t.Errorf("immédiat : %d %q %v", code, out, f.sent)
+	}
+	f.sent, f.opened = nil, 0
+	out, errOut, code := e.run(f, nil, "send", "--force", "--json", "--verbose", "famille", "Repas")
+	m := decode(t, out)
+	if code != 3 || m["code"] != 3.0 || m["sent"] != 1.0 || m["rejected"] != 1.0 || m["unknown"] != 1.0 || m["not_sent"] != 1.0 ||
+		len(m["results"].([]any)) != 4 {
+		t.Errorf("JSON : %d %v", code, m)
+	}
+	if !strings.Contains(errOut, "destinataire 2/4") || strings.Contains(errOut, "687000") || strings.Contains(errOut, "michele") {
+		t.Errorf("--verbose : %q", errOut)
+	}
+	f = &fakePhone{devices: onePhone, sendErr: errRefused}
+	if _, _, code := e.run(f, nil, "send", "--force", "famille", "Repas"); code != 1 || len(f.sent) != 4 {
+		t.Errorf("tous rejetés : %d %v", code, f.sent)
+	}
+
+	// --timeout bounds each SMS, not the whole group.
+	f = &fakePhone{devices: onePhone, onSend: func(ctx context.Context, _, _ string) error {
+		select {
+		case <-time.After(150 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return errUnknown
+		}
+	}}
+	if out, _, code := e.run(f, nil, "send", "--force", "--timeout", "400ms", "famille", "Repas"); code != 0 || len(f.sent) != 4 {
+		t.Errorf("délai par SMS : %d %q", code, out)
+	}
+
+	// Queued without confirmation: the recipients are still listed.
+	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas")
+	if !regexp.MustCompile(`(?m)^  #\d+  michele  Michèle  \+687000001$`).MatchString(out) {
+		t.Errorf("--queue --force : %q", out)
 	}
 }

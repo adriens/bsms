@@ -340,7 +340,7 @@ func TestWatchJSON(t *testing.T) {
 	}
 	enqueue(t, st, "+687000003", low)
 	_, errOut, _ := e.run(&fakePhone{devices: onePhone}, nil, "queue", "poll", "--watch", "--verbose")
-	if !strings.Contains(errOut, "envoyé  #3  low") {
+	if !strings.Contains(errOut, "level=INFO msg=envoyé event=sent queue=default id=3 priority=low") {
 		t.Errorf("journal humain %q", errOut)
 	}
 	for _, s := range []string{out, errOut} {
@@ -364,6 +364,15 @@ func TestWatchHidesAlias(t *testing.T) {
 			}
 		}
 	}
+}
+
+// squeeze collapses runs of spaces, to check a line without its alignment.
+func squeeze(s string) string {
+	var lines []string
+	for l := range strings.Lines(s) {
+		lines = append(lines, strings.Join(strings.Fields(l), " "))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // fakeTerminal makes stdout and stderr look like terminals, without redraws.
@@ -400,7 +409,7 @@ func TestPollLive(t *testing.T) {
 	enqueue(t, st, "+687000001", low)
 	st.enqueue("+687000002", "secret", "gsm7", 1, high, e.clock.now().Add(24*time.Hour))
 	out, errOut, code := e.run(&fakePhone{devices: onePhone}, nil, "queue", "poll", "--verbose")
-	if code != 0 || !strings.Contains(errOut, "✓ envoyé  #2 high") || !strings.Contains(errOut, "✓ envoyé  #1 low") ||
+	if code != 0 || !strings.Contains(squeeze(errOut), "INFO ✓ envoyé #2 high") || !strings.Contains(squeeze(errOut), "INFO ✓ envoyé #1 low") ||
 		!strings.Contains(errOut, "bsms: session MAP ouverte") || !strings.HasSuffix(errOut, cursorShow) {
 		t.Errorf("code %d, stderr %q", code, errOut)
 	}
@@ -506,8 +515,8 @@ func TestPollWatchLive(t *testing.T) {
 	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
 	f := &fakePhone{devices: onePhone, sendErr: errRefused}
 	out, errOut, code := e.run(f, nil, "queue", "poll", "--watch")
-	for _, s := range []string{"▶ démarré", "⌛ expiré  #2 low", "✗ rejeté  #3 urgent  refusé par le téléphone", "■ arrêté"} {
-		if !strings.Contains(errOut, s) {
+	for _, s := range []string{"INFO ▶ démarré", "WARN ⌛ expiré #2 low", "WARN ✗ rejeté #3 urgent refusé par le téléphone", "INFO ■ arrêté"} {
+		if !strings.Contains(squeeze(stripANSI(errOut)), s) {
 			t.Errorf("stderr sans %q : %q", s, errOut)
 		}
 	}

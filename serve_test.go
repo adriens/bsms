@@ -140,9 +140,10 @@ func TestServeSendsAPIMessage(t *testing.T) {
 		t.Fatalf("arrêt : %d %s%s", c, out, errOut)
 	}
 	for _, want := range []string{
-		fmt.Sprintf("API bsms : http://127.0.0.1:%d et http://[::1]:%d (documentation : /docs)", port, port),
-		"identifiants : utilisateur bsms, mot de passe : bsms config get api.password",
-		"traitement de la file : actif", "POST  /messages  202", "envoyé", "arrêté",
+		fmt.Sprintf(`level=INFO msg="API bsms" url="http://127.0.0.1:%d http://[::1]:%d" docs=http://127.0.0.1:%d/docs/ user=bsms password="bsms config get api.password"`, port, port, port),
+		`level=INFO msg="traitement de la file : actif" queue=default`,
+		"level=INFO msg=requête method=POST route=/messages status=202",
+		"level=INFO msg=envoyé event=sent", "level=INFO msg=arrêté event=stopped",
 	} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("journal sans %q :\n%s", want, errOut)

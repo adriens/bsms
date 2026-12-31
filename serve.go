@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -198,8 +197,9 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 	}
 	mu := &sync.Mutex{}
 	stdout, stderr := lockedWriter{mu, a.stdout}, lockedWriter{mu, a.stderr}
-	styles := humanStyles(a.stderr)
-	warn := func(s string) { printHuman(stderr, styles.warning.Render("attention : "+s)) }
+	logs := newLogSink(stderr, liveEnabled(a.stderr, a.opts.json, false))
+	logs.colorsFrom(a.stderr)
+	warn := func(s string) { logs.warn(s) }
 	listeners, port, err := listenLoopback(port, warn)
 	if err != nil {
 		return err
@@ -224,10 +224,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 			printJSONLine(stdout, requestLog{instant{time.Now()}, "request", method, route, status, d.Milliseconds()})
 		}
 	} else {
-		api.logRequest = func(method, route string, status int, d time.Duration) {
-			printHuman(stderr, strings.Join([]string{time.Now().Format(time.RFC3339), method, route,
-				strconv.Itoa(status), d.Round(time.Millisecond).String()}, "  "))
-		}
+		api.logRequest = logs.request
 	}
 	srv := &http.Server{Handler: api.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
@@ -237,13 +234,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 	if len(listeners) == 2 {
 		urls = append(urls, fmt.Sprintf("http://[::1]:%d", port))
 	}
-	printHuman(stderr, fmt.Sprintf("API bsms : %s (documentation : /docs)", strings.Join(urls, " et ")))
-	printHuman(stderr, fmt.Sprintf("identifiants : utilisateur %s, mot de passe : bsms config get api.password", user))
-	if poll {
-		printHuman(stderr, "traitement de la file : actif")
-	} else {
-		warn("traitement de la file : désactivé (les messages restent en file)")
-	}
+	logs.serveBanner(urls, user, st.queue, poll)
 
 	errs := make(chan error, len(listeners))
 	for _, l := range listeners {
@@ -267,7 +258,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}
 		ps := a.newPass(st, 0)
 		ps.wake, ps.every = wake, servePoll
-		ps.log = eventLogger(a.opts.json, stdout, stderr)
+		ps.log = eventLogger(a.opts.json, stdout, logs)
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
 

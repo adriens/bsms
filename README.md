@@ -33,6 +33,8 @@ part, voir [Appairer le téléphone](#appairer-le-téléphone)) :
 
 ```bash
 brew install adriens/tap/bsms
+brew update && brew upgrade --cask bsms   # mettre à jour
+brew uninstall --cask bsms                # désinstaller (la base ~/.config/bsms reste)
 ```
 
 Image conteneur multi-arch (`bsms serve` par défaut) :
@@ -236,18 +238,24 @@ bsms console                       # console plein écran (voir plus bas)
   s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
   30 s, et immédiatement si un SMS arrive.
 - **Journal** de `--watch` : une ligne par événement (envoyé, rejeté, résultat
-  inconnu, expiré, connexion impossible…), **sans numéro ni texte** ; sur
-  stderr, ou en JSON Lines sur stdout avec `--json`.
+  inconnu, expiré, connexion impossible…), **sans numéro ni texte**, avec un
+  niveau : `INFO`, `WARN` (rejeté, expiré, connexion impossible), `ERROR`
+  (résultat inconnu). Sur stderr en [logfmt](https://brandur.org/logfmt), ou en
+  JSON Lines sur stdout avec `--json` :
+
+  ```text
+  time=2026-12-31T09:30:00+11:00 level=WARN msg=rejeté event=rejected queue=default id=3 priority=urgent cause="refusé par le téléphone"
+  ```
 - **Affichage animé** : dans un terminal, `queue poll` (avec ou sans `--watch`)
   montre une ligne d'état mise à jour sur place — connexion, `envoi #12 (urgent)
   2/5`, temps écoulé, attente, compte à rebours avant nouvel essai — et une
-  ligne horodatée par événement (`✓ envoyé`, `✗ rejeté`, `⚠ connexion
-  impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
+  ligne horodatée par événement avec son niveau (`INFO ✓ envoyé`, `WARN ✗
+  rejeté`, `WARN ⚠ connexion impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
   expirés, en attente, durée). Toujours sans numéro, alias ni texte ; à l'arrêt
   (fin, Ctrl-C, SIGTERM) la ligne est effacée et le curseur rétabli.
 - **Journal brut** : hors terminal (service systemd, redirection), avec
-  `--json`, avec `--plain` ou avec `TERM=dumb`, la sortie reste celle décrite
-  ci-dessus, inchangée. `NO_COLOR` retire seulement les couleurs.
+  `--json`, avec `--plain` ou avec `TERM=dumb`, la sortie reste le journal
+  logfmt ou JSON décrit ci-dessus. `NO_COLOR` retire seulement les couleurs.
 
 ```bash
 bsms queue poll --watch --plain    # journal brut, même dans un terminal
@@ -402,8 +410,14 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
 - **Un seul `serve` par base** ; `bsms send --queue` le détecte et suit ses SMS
   envoyés par `serve` (`"via": "serve"` en JSON) au lieu de faire sa propre
   passe.
-- Le journal (une ligne par requête et par événement) ne contient ni numéro,
-  ni texte, ni identifiant de message.
+- **Journal** : une ligne par requête et par événement, avec un niveau (`INFO`,
+  `WARN` pour un 4xx ou un SMS rejeté, `ERROR` pour un 5xx ou un résultat
+  inconnu). Dans un terminal : carte d'accueil (adresses, documentation,
+  identifiants, état de l'envoi) puis lignes courtes et colorées
+  (`09:30:12  INFO   POST   /messages  202  3ms`), avec la date à chaque
+  changement de jour. Hors terminal (systemd, conteneur, redirection) : logfmt,
+  lisible par journald, Loki ou `grep level=WARN`. `--json` : JSON Lines sur
+  stdout. Jamais de numéro, de texte ni d'identifiant de message.
 
 ```bash
 P=$(bsms config get api.password | sed 's/^api.password : //')

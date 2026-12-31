@@ -199,7 +199,7 @@ func newQueuePollCmd(a *app) *cobra.Command {
 						return a.watchLive(cmd.Context(), st)
 					}
 					ps := a.newPass(st, 0)
-					ps.log = eventLogger(a.opts.json, a.stdout, a.stderr)
+					ps.log = eventLogger(a.opts.json, a.stdout, newLogSink(a.stderr, false))
 					return ps.watch(cmd.Context(), watchSleep)
 				}
 				sum, err := a.runPass(cmd.Context(), st, 0, plain)
@@ -320,34 +320,12 @@ var eventLabels = map[string]string{
 }
 
 // eventLogger writes one line per event: JSON Lines on stdout with --json,
-// a timestamped human line on stderr otherwise.
-func eventLogger(jsonMode bool, stdout, stderr io.Writer) func(event) {
+// a line with a level in the log otherwise.
+func eventLogger(jsonMode bool, stdout io.Writer, logs *logSink) func(event) {
 	if jsonMode {
 		return func(e event) { printJSONLine(stdout, e) }
 	}
-	st := humanStyles(stderr)
-	return func(e event) {
-		label := eventLabels[e.Event]
-		switch e.Event {
-		case "sent", "phone_back":
-			label = st.success.Render(label)
-		case "rejected", "unknown", "connect_failed":
-			label = st.warning.Render(label)
-		}
-		parts := []string{e.Time.Local().Format(time.RFC3339), label}
-		if e.ID != 0 {
-			parts = append(parts, fmt.Sprintf("#%d", e.ID), e.Priority)
-		} else {
-			parts = append(parts, "file "+e.Queue)
-		}
-		if e.Cause != "" {
-			parts = append(parts, e.Cause)
-		}
-		if e.RetryIn != "" {
-			parts = append(parts, "nouvel essai dans "+e.RetryIn)
-		}
-		printHuman(stderr, strings.Join(parts, "  "))
-	}
+	return logs.event
 }
 
 func newQueueCancelCmd(a *app) *cobra.Command {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -233,5 +234,46 @@ func TestWebSelfContained(t *testing.T) {
 		if m := inline.FindString(body); m != "" {
 			t.Errorf("%s : contenu en ligne %q", target, m)
 		}
+	}
+}
+
+// The dashboard counts the received SMS, never shows who sent them nor
+// what (FR-012b).
+func TestWebReceivedCard(t *testing.T) {
+	at := newWebTest(t)
+	card := regexp.MustCompile(`<div class="card received">.*?</div>`)
+	_, _, w := at.do("GET", "/dashboard", nil, htmlAccept)
+	if c := card.FindString(w.Body.String()); !strings.Contains(c, "SMS reçus") || !strings.Contains(c, "réception désactivée") {
+		t.Errorf("carte désactivée : %q", c)
+	}
+	if err := at.st.setInboxEnabled("true"); err != nil {
+		t.Fatal(err)
+	}
+	now := at.st.now()
+	for i, ago := range []time.Duration{time.Hour, 2 * time.Hour, 30 * time.Hour} {
+		if _, _, err := at.st.insertReceived(onePhone[0].Address, fmt.Sprint(i), "+687000001", now.Add(-ago), "texte-secret-reçu"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := at.st.insertReceived(onePhone[0].Address, "9", "BANQUE-SECRETE", now.Add(-time.Hour), "code 1234"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/dashboard", "/", "/dashboard/live"} {
+		_, _, w = at.do("GET", path, nil, htmlAccept)
+		for _, secret := range []string{"+687000001", "Michèle", "michele", "texte-secret", "BANQUE", "code 1234"} {
+			if strings.Contains(w.Body.String(), secret) {
+				t.Errorf("%s contient %q", path, secret)
+			}
+		}
+	}
+	_, _, w = at.do("GET", "/dashboard", nil, htmlAccept)
+	if c := card.FindString(w.Body.String()); !strings.Contains(c, "<strong>3</strong>") || !strings.Contains(c, "▲ &#43;2") {
+		t.Errorf("carte : %q", c)
+	}
+	_, _, w = at.do("GET", "/dashboard", nil, func(r *http.Request) { r.Header.Set("Accept", "application/json") })
+	var doc struct{ Received receivedJSONCount }
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || !doc.Received.Enabled || doc.Received.Count != 3 ||
+		doc.Received.Delta == nil || *doc.Received.Delta != 2 {
+		t.Errorf("JSON %s", w.Body.String())
 	}
 }

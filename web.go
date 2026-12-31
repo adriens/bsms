@@ -225,12 +225,13 @@ type feedItem struct {
 	Time, Level, Symbol, Label, SMS, Cause string
 }
 
-// card is one of the six figures of the dashboard.
+// card is one of the figures of the dashboard; Text replaces Value.
 type card struct {
 	Label, Class string
 	Value        int
 	Delta        int
 	HasDelta     bool
+	Text         string
 }
 
 // bar is one bar of the histogram, in SVG units.
@@ -257,6 +258,19 @@ type dashboardData struct {
 	Live      pollZone
 }
 
+// receivedCard counts the SMS received in the period, never who sent them
+// nor what (FR-012b).
+func receivedCard(a activity) card {
+	c := card{Label: "SMS reçus", Class: "received", Value: a.Received}
+	switch {
+	case !a.InboxEnabled:
+		c.Text = "réception désactivée"
+	case a.ReceivedDelta != nil:
+		c.Delta, c.HasDelta = *a.ReceivedDelta, true
+	}
+	return c
+}
+
 type periodLink struct {
 	Value, Label string
 	Current      bool
@@ -279,7 +293,7 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 		d.Periods = append(d.Periods, p)
 	}
 	finished := func(label, class, state string) card {
-		return card{label, class, a.Finished[state], a.Delta[state], a.Delta != nil}
+		return card{label, class, a.Finished[state], a.Delta[state], a.Delta != nil, ""}
 	}
 	d.Cards = []card{
 		finished("Envoyés", "sent", stateSent),
@@ -288,6 +302,7 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 		finished("Expirés", "expired", stateExpired),
 		{Label: "En file", Class: "queued", Value: a.Pending + a.Sending},
 		{Label: "En DLQ", Class: "dlq", Value: a.DLQ},
+		receivedCard(a),
 	}
 	if a.Delta == nil {
 		d.Retention = a.RetainedSince.In(loc).Format("02/01/2006 15:04")
@@ -395,17 +410,25 @@ func bars(a activity, loc *time.Location) ([]bar, bool) {
 
 // dashboardJSON is the summary of the dashboard for scripts (FR-017a).
 type dashboardJSON struct {
-	Version       string         `json:"version"`
-	Queue         string         `json:"queue"`
-	Period        string         `json:"period"`
-	From          instant        `json:"from"`
-	To            instant        `json:"to"`
-	Sender        senderJSON     `json:"sender"`
-	Queued        map[string]int `json:"queued"`
-	DLQ           int            `json:"dlq"`
-	Finished      map[string]int `json:"finished"`
-	Delta         map[string]int `json:"delta"`
-	RetainedSince instant        `json:"retained_since"`
+	Version       string            `json:"version"`
+	Queue         string            `json:"queue"`
+	Period        string            `json:"period"`
+	From          instant           `json:"from"`
+	To            instant           `json:"to"`
+	Sender        senderJSON        `json:"sender"`
+	Queued        map[string]int    `json:"queued"`
+	DLQ           int               `json:"dlq"`
+	Finished      map[string]int    `json:"finished"`
+	Delta         map[string]int    `json:"delta"`
+	RetainedSince instant           `json:"retained_since"`
+	Received      receivedJSONCount `json:"received"`
+}
+
+// receivedJSONCount is the received SMS of the period (013): a count only.
+type receivedJSONCount struct {
+	Enabled bool `json:"enabled"`
+	Count   int  `json:"count"`
+	Delta   *int `json:"delta"`
 }
 
 type senderJSON struct {
@@ -427,7 +450,8 @@ func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 			From: instant{a.From}, To: instant{a.To},
 			Sender: senderJSON{Phase: d.State.Phase, Poll: d.State.Poll},
 			Queued: map[string]int{statePending: a.Pending, stateSending: a.Sending},
-			DLQ:    a.DLQ, Finished: a.Finished, Delta: a.Delta, RetainedSince: instant{a.RetainedSince}}
+			DLQ:    a.DLQ, Finished: a.Finished, Delta: a.Delta, RetainedSince: instant{a.RetainedSince},
+			Received: receivedJSONCount{a.InboxEnabled, a.Received, a.ReceivedDelta}}
 		if d.State.RetryAt != nil {
 			doc.Sender.RetryAt = &instant{*d.State.RetryAt}
 		}

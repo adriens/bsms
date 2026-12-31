@@ -2,7 +2,7 @@
 <p class="state {{.State.Class}}"><span class="dot"></span>{{.Label}}</p>
 {{if .Retention}}<p class="note">Pas d'écart : la période précédente dépasse la conservation (données depuis le {{.Retention}}).</p>{{end}}
 <section class="cards">
-{{range .Cards}}<div class="card {{.Class}}"><span class="label">{{.Label}}</span><strong>{{.Value}}</strong>{{if .HasDelta}}<span class="delta{{if gt .Delta 0}} up{{else if lt .Delta 0}} down{{end}}">{{if gt .Delta 0}}▲{{else if lt .Delta 0}}▼{{else}}={{end}} {{signed .Delta}}</span>{{end}}</div>
+{{range .Cards}}<div class="card {{.Class}}"><span class="label">{{.Label}}</span>{{if .Text}}<strong class="off">{{.Text}}</strong>{{else}}<strong>{{.Value}}</strong>{{end}}{{if .HasDelta}}<span class="delta{{if gt .Delta 0}} up{{else if lt .Delta 0}} down{{end}}">{{if gt .Delta 0}}▲{{else if lt .Delta 0}}▼{{else}}={{end}} {{signed .Delta}}</span>{{end}}</div>
 {{end}}</section>
 <section>
 <h2>Activité</h2>

@@ -69,7 +69,7 @@ dépendent toutes les histoires.
 - [X] T016 [P] [US2] inbox_cli_test.go : `inbox list` (ordre, `●`, `⚑`, ambigu, « N non lus »), filtres `--from` alias/groupe/numéro, `--since`, `--until`, `--unread`, `--stop`, `--limit` ; `list` ne marque pas lu ; `inbox show` texte complet + identifiant client, marque lu (aussi en `--json`), `--keep-unread` ; id inconnu → code 1 ; JSON stable (contracts/cli.md) ; mode masqué : ni numéro complet ni texte complet
 - [X] T017 [P] [US2] api_test.go : `GET /inbox` (filtres, limit 1–100, offset, 400, 401), `GET /inbox/{id}` (200, 404 « SMS reçu introuvable ») ; l'API ne marque jamais lu (contracts/api.md)
 - [ ] T018 [P] [US2] tui_test.go : onglet 6 « Reçus » avec compteur de non-lus, `:inbox`/`:reçus`, `/` filtre, `entrée` ouvre le détail et marque lu, nouveau SMS visible au tic, mode masqué (contracts/console-web.md)
-- [ ] T019 [P] [US2] web_test.go et metrics_test.go : carte « SMS reçus 24 h » (nombre, écart, « réception désactivée ») ; aucune page web ne contient l'expéditeur ni le texte (FR-012b)
+- [X] T019 [P] [US2] web_test.go et metrics_test.go : carte « SMS reçus 24 h » (nombre, écart, « réception désactivée ») ; aucune page web ne contient l'expéditeur ni le texte (FR-012b)
 - [X] T020 [P] [US2] inbox_cli_test.go : `inbox stop` : contact unique → `sms_opt_out` posé à la date du SMS et `stop_applied_at` ; déjà refusant → code 0 rien de changé ; inconnu ou ambigu → code 1 ; SMS sans mot-clé → code 1 (data-model.md Transitions STOP)
 
 ### Implementation
@@ -78,7 +78,7 @@ dépendent toutes les histoires.
 - [X] T022 [US2] inbox_cli.go et inbox.go : `inbox stop <id>` (data-model.md Transitions STOP, `inbox.stop_applied_at`, `contact.sms_opt_out`) ; ligne « désinscription : demandée — bsms inbox stop N » ou « appliquée le … » dans `show`
 - [X] T023 [US2] api.go et openapi.json : routes `GET /inbox`, `GET /inbox/{id}` dans la table des routes, mêmes authentification et format d'erreur que `/messages` ; `"simulation": true` en démo ; schémas `ReceivedSMS`, `InboxList`, `health.inbox` dans openapi.json
 - [ ] T024 [US2] tui_inbox.go, tui.go, tui_view.go : vue « Reçus » ajoutée à `tuiViewOrder` (touche 6), titre `6 reçus (N)`, lignes, filtre, détail qui marque lu, lecture seule, rafraîchie par le tic existant, masquée via `display`
-- [ ] T025 [US2] web.go et metrics.go : carte « SMS reçus 24 h » + écart à la période précédente, ou « réception désactivée »
+- [X] T025 [US2] web.go et metrics.go : carte « SMS reçus 24 h » + écart à la période précédente, ou « réception désactivée »
 
 **Checkpoint**: US1 + US2 = réception utilisable de bout en bout avec `serve`.
 

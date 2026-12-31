@@ -334,6 +334,10 @@ curl -u "bsms:$P" -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/messages
 ```
 
+Hors terminal interactif (script, cron, service), httpie lit l'entrée standard
+et refuse de l'associer aux champs `clé=valeur` : ajoutez `--ignore-stdin`
+(`http --ignore-stdin -a "bsms:$P" POST …`).
+
 ### Service systemd (utilisateur)
 
 `~/.config/systemd/user/bsms-serve.service` (remplace `bsms-queue.service`,

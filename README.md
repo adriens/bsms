@@ -672,6 +672,33 @@ http -a demo:demo POST :8090/messages textMessage[text]=Bonjour phoneNumbers[]=c
   met en file, la démo l'enverra en simulation.
 - Port 8090 par défaut, pour tourner à côté d'un vrai `bsms serve` (8080).
 
+## Mode masqué (démos, captures)
+
+Pour filmer ou partager une capture sans montrer les noms de famille ni les
+numéros, ajouter `--mask` ou exporter `BSMS_MASK=1` (`--mask=false` l'emporte) :
+
+```console
+$ BSMS_MASK=1 bsms contact list
+ALIAS  NOM       NUMÉRO        GROUPES
+marie  Marie D.  +687 •••• 12  equipe
+```
+
+- **Masqué** : nom de famille réduit à l'initiale, numéro réduit à l'indicatif
+  et aux 2 derniers chiffres, e-mail (`m•••@•••.nc`), identifiant client,
+  organisation, fonction, anniversaire et note (`•••`), adresse Bluetooth
+  (`AA:BB:CC:••:••:••`), textes des SMS tronqués dans les listes. Les numéros
+  cités dans les erreurs sont masqués aussi.
+- **Console** : touche `m` pour masquer ou démasquer à tout moment ; indicateur
+  « ● masqué » dans l'en-tête. Créer, modifier, refuser ou supprimer un contact
+  est bloqué tant que l'affichage est masqué.
+- **Web** : badge « ● masqué » sur les pages, causes des événements masquées.
+- **Complet** : la sortie `--json` et l'API restent complètes (un avertissement
+  le rappelle sur stderr). Les envois utilisent toujours le vrai numéro.
+- `bsms version` et `bsms about` indiquent que l'affichage est masqué.
+
+Conseil : en démo, désigner les destinataires par leur alias plutôt que par leur
+numéro, pour ne rien taper de sensible à l'écran.
+
 ## Recettes
 
 ### Messages personnalisés avec gomplate

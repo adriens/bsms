@@ -57,7 +57,7 @@ func newQueueListCmd(a *app) *cobra.Command {
 				if len(list) == 0 {
 					printHuman(a.stdout, "file "+st.queue+" : vide")
 				}
-				r := newRenderer(a.stdout, st.now())
+				r := newRenderer(a.stdout, st.now(), a.show())
 				var rows [][]string
 				for _, m := range list {
 					rows = append(rows, r.pendingRow(m))
@@ -113,7 +113,7 @@ func newQueueHistoryCmd(a *app) *cobra.Command {
 			if len(list) == 0 {
 				printHuman(a.stdout, "file "+st.queue+" : historique vide")
 			}
-			r := newRenderer(a.stdout, st.now())
+			r := newRenderer(a.stdout, st.now(), a.show())
 			var rows [][]string
 			for _, m := range list {
 				rows = append(rows, r.historyRow(m))
@@ -156,7 +156,7 @@ func newQueueDLQCmd(a *app) *cobra.Command {
 			if a.opts.json {
 				return printJSON(a.stdout, map[string]any{"queue": st.queue, "sms": list, "totals": totals})
 			}
-			r := newRenderer(a.stdout, st.now())
+			r := newRenderer(a.stdout, st.now(), a.show())
 			var rows [][]string
 			for _, m := range list {
 				rows = append(rows, r.dlqRow(m))
@@ -451,10 +451,11 @@ func newQueueReplayCmd(a *app) *cobra.Command {
 type renderer struct {
 	st    styles
 	today string
+	d     display
 }
 
-func newRenderer(w io.Writer, now time.Time) renderer {
-	return renderer{humanStyles(w), now.Local().Format("2006-01-02")}
+func newRenderer(w io.Writer, now time.Time, d display) renderer {
+	return renderer{humanStyles(w), now.Local().Format("2006-01-02"), d}
 }
 
 // when shows only the time for today.
@@ -493,15 +494,16 @@ func (r renderer) state(m queuedSMS) string {
 
 // smsRecipient shows the recipient of a queued SMS: "alias (number)", or
 // "group/alias (number)" for a group send.
-func smsRecipient(m queuedSMS) string {
+func (r renderer) recipient(m queuedSMS) string {
+	number := r.d.number(m.Number)
 	if m.Alias == nil {
-		return m.Number
+		return number
 	}
 	name := *m.Alias
 	if m.Group != nil {
 		name = *m.Group + "/" + name
 	}
-	return name + " (" + m.Number + ")"
+	return name + " (" + number + ")"
 }
 
 var (
@@ -515,7 +517,7 @@ func (r renderer) pendingRow(m queuedSMS) []string {
 	if m.State == stateSending {
 		state = r.state(m)
 	}
-	return []string{fmt.Sprintf("#%d", m.ID), m.Priority.String(), smsRecipient(m), preview(m.Text), state,
+	return []string{fmt.Sprintf("#%d", m.ID), m.Priority.String(), r.recipient(m), preview(m.Text), state,
 		r.when(m.EnqueuedAt), r.when(m.Deadline), attempts(m), deref(m.LastError)}
 }
 
@@ -535,7 +537,7 @@ func (r renderer) finishedAt(m queuedSMS) string {
 }
 
 func (r renderer) historyRow(m queuedSMS) []string {
-	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.when(m.EnqueuedAt), r.finishedAt(m), smsRecipient(m), preview(m.Text)}
+	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.when(m.EnqueuedAt), r.finishedAt(m), r.recipient(m), preview(m.Text)}
 }
 
 func (r renderer) dlqRow(m queuedSMS) []string {
@@ -544,5 +546,5 @@ func (r renderer) dlqRow(m queuedSMS) []string {
 		replayed = fmt.Sprintf("#%d", *m.ReplayedAs)
 	}
 	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.when(m.EnqueuedAt), r.finishedAt(m), m.Priority.String(),
-		smsRecipient(m), preview(m.Text), fmt.Sprint(m.Attempts), deref(m.LastError), replayed}
+		r.recipient(m), preview(m.Text), fmt.Sprint(m.Attempts), r.d.scrub(deref(m.LastError)), replayed}
 }

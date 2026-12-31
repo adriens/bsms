@@ -33,6 +33,7 @@ h1 { margin: 0 0 1rem; }
 h2 { font-size: 1.1rem; margin: 1.6rem 0 .6rem; }
 .banner { background: var(--pink); color: #fff; padding: .6rem 1.5rem; font-weight: 600; }
 .banner code { color: #fff; }
+.masked { margin-left: auto; padding: .2rem .7rem; border-radius: 1rem; background: #FFAF00; color: #1d1b26; font-weight: 600; font-size: .85rem; }
 .banner.simulation { background: #FFAF00; color: #1d1b26; text-align: center; letter-spacing: .02em; }
 .hero { text-align: center; padding: 2rem 0 1rem; }
 .tagline { font-size: 1.15rem; }

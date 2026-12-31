@@ -30,12 +30,15 @@ type app struct {
 	demoNote string // first status line of the console under bsms demo --console
 }
 
+// show is the display of the human output: masked with --mask (014).
+func (a *app) show() display { return display{a.opts.mask} }
+
 // pick chooses the phone: --device (or BSMS_DEVICE), otherwise the only
 // compatible paired phone.
 func (a *app) pick(ctx context.Context) (string, error) {
 	addr, err := pickDevice(ctx, a.phone, a.opts.device)
 	if err == nil {
-		stepf(a.verbose, "téléphone choisi : %s", addr)
+		stepf(a.verbose, "téléphone choisi : %s", a.show().mac(addr))
 	}
 	return addr, err
 }
@@ -79,6 +82,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir, newPhone: newPhone,
 		demoDir: filepath.Join(lockDir, "demo")}
 	cancel := context.CancelFunc(func() {})
+	envMask, envMaskErr := parseMask(os.Getenv("BSMS_MASK"))
 	root := &cobra.Command{
 		Use:   "bsms",
 		Short: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth",
@@ -88,7 +92,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 			"ni aucun SMS réel.\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
-			"BSMS_RETENTION (conservation de l'historique, remplace le réglage retention).\n" +
+			"BSMS_RETENTION (conservation de l'historique, remplace le réglage retention),\n" +
+			"BSMS_MASK=1 (affichage masqué pour les démos, comme --mask).\n" +
 			"Codes de sortie : 0 succès, 1 échec, 2 usage, 3 résultat inconnu, 4 SMS encore en attente.",
 		Example: `  bsms devices
   bsms check
@@ -103,6 +108,15 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(opts, stderr),
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if envMaskErr != nil && !cmd.Flags().Changed("mask") {
+				return envMaskErr
+			}
+			if opts.mask && opts.json {
+				fmt.Fprintln(stderr, "bsms: affichage masqué : la sortie JSON reste complète")
+			}
+			if opts.mask && opts.verbose {
+				fmt.Fprintln(stderr, "bsms: affichage masqué : la trace --verbose reste complète")
+			}
 			if opts.verbose {
 				a.verbose = stderr
 			}
@@ -126,6 +140,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	pf.DurationVar(&opts.timeout, "timeout", 30*time.Second, "délai maximal de la commande (de chaque étape pour queue poll et l'envoi à un groupe)")
 	pf.BoolVar(&opts.json, "json", opts.json, "sortie JSON sur stdout, erreurs comprises")
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
+	pf.BoolVar(&opts.mask, "mask", envMask, "masque noms de famille, numéros et champs personnels à l'affichage (défaut : $BSMS_MASK) ; le JSON reste complet")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
 		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newVersionCmd(a))
@@ -286,7 +301,7 @@ func newSendCmd(a *app) *cobra.Command {
 				case !interactive(a.stdin, stderr):
 					return usagef("envoi à un groupe hors terminal : ajoute --force")
 				}
-				if err := confirmGroupSend(cmd.Context(), newPrompter(a.stdin, stderr), groupName, recipients, excluded); err != nil {
+				if err := confirmGroupSend(cmd.Context(), newPrompter(a.stdin, stderr), a.show(), groupName, recipients, excluded); err != nil {
 					return err
 				}
 			}
@@ -331,8 +346,8 @@ func newSendCmd(a *app) *cobra.Command {
 				}
 				fmt.Fprintf(stdout, "essai à blanc : groupe %s, %s (%s, %s chacun)\n", groupName,
 					plural(len(recipients), "destinataire"), enc, fmt.Sprintf("%d SMS", n))
-				writeRecipients(stdout, recipients)
-				writeExcluded(stdout, excluded)
+				writeRecipients(stdout, a.show(), recipients)
+				writeExcluded(stdout, a.show(), excluded)
 				return nil
 			case dryRun:
 				r := recipients[0]
@@ -349,9 +364,9 @@ func newSendCmd(a *app) *cobra.Command {
 					}{true, r.Alias, r.Name, r.Number, enc, n, msg})
 				}
 				if r.Alias != "" {
-					fmt.Fprintln(stderr, "destinataire : "+r.label())
+					fmt.Fprintln(stderr, "destinataire : "+a.show().recipient(r))
 				}
-				_, err := io.WriteString(stdout, msg)
+				_, err := io.WriteString(stdout, a.show().scrub(msg))
 				return err
 			}
 
@@ -387,7 +402,7 @@ func newSendCmd(a *app) *cobra.Command {
 				}{"accepted", details})
 			}
 			printHuman(stdout, humanStyles(stdout).success.Render(
-				fmt.Sprintf("accepté par le téléphone pour %s (livraison non garantie)", r.label())))
+				fmt.Sprintf("accepté par le téléphone pour %s (livraison non garantie)", a.show().recipient(r))))
 			return nil
 		},
 	}
@@ -461,13 +476,13 @@ func (a *app) printQueued(groupName string, recipients, excluded []recipient, li
 		for i, m := range list {
 			ids[i] = m.ID
 		}
-		writeRecipients(a.stdout, recipients, ids...)
-		writeExcluded(a.stdout, excluded)
+		writeRecipients(a.stdout, a.show(), recipients, ids...)
+		writeExcluded(a.stdout, a.show(), excluded)
 		return
 	}
 	m := list[0]
 	printHuman(a.stdout, ok.Render(fmt.Sprintf("en file #%d (file %s, priorité %s) pour %s, échéance %s",
-		m.ID, m.Queue, m.Priority, recipients[0].label(), m.Deadline.Local().Format("2006-01-02 15:04"))))
+		m.ID, m.Queue, m.Priority, a.show().recipient(recipients[0]), m.Deadline.Local().Format("2006-01-02 15:04"))))
 }
 
 const stillQueuedHint = "le SMS reste en file : il partira à la prochaine passe (bsms queue poll, ou le service)"
@@ -659,7 +674,7 @@ func (a *app) sendGroup(ctx context.Context, groupName string, recipients, exclu
 			stepf(a.verbose, "destinataire %d/%d : %s", i+1, len(recipients), res.Result)
 		}
 		var line string
-		who := r.Alias + " (" + r.Number + ")"
+		who := r.Alias + " (" + a.show().number(r.Number) + ")"
 		switch res.Result {
 		case "accepted":
 			report.Sent++
@@ -686,7 +701,7 @@ func (a *app) sendGroup(ctx context.Context, groupName string, recipients, exclu
 		return printJSON(a.stdout, report)
 	}
 	printHuman(a.stdout, report.summary())
-	writeExcluded(a.stdout, excluded)
+	writeExcluded(a.stdout, a.show(), excluded)
 	return nil
 }
 
@@ -736,7 +751,7 @@ func newCheckCmd(a *app) *cobra.Command {
 				return printJSON(a.stdout, map[string]any{"device": addr, "folders": folders})
 			}
 			printHuman(a.stdout, humanStyles(a.stdout).success.Render(
-				fmt.Sprintf("%s : accès aux messages OK (dossiers : %s)", addr, strings.Join(folders, ", "))))
+				fmt.Sprintf("%s : accès aux messages OK (dossiers : %s)", a.show().mac(addr), strings.Join(folders, ", "))))
 			return nil
 		},
 	}
@@ -765,7 +780,7 @@ func newDevicesCmd(a *app) *cobra.Command {
 				if d.Connected {
 					state = st.connected.Render("connecté")
 				}
-				printHuman(a.stdout, d.Address+"\t"+d.Name+"\t"+state)
+				printHuman(a.stdout, a.show().mac(d.Address)+"\t"+d.Name+"\t"+state)
 			}
 			return nil
 		},

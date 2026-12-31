@@ -31,7 +31,10 @@ type apiServer struct {
 	events     *eventRing     // last events for the dashboard, may be nil
 	loc        *time.Location // time zone of the dashboard, time.Local if nil
 	simulation bool           // bsms demo: nothing is really sent (011)
+	masked     bool           // masked pages (014); the API is never masked
 }
+
+func (s *apiServer) mode() pageMode { return pageMode{s.simulation, s.masked} }
 
 const maxAPIBody = 64 << 10
 
@@ -74,7 +77,7 @@ func (s *apiServer) handler() http.Handler {
 		}
 		mux.HandleFunc(rt.method+" "+rt.path, h)
 	}
-	return s.logged(s.localHostOnly(htmlNotFound(mux, s.simulation)))
+	return s.logged(s.localHostOnly(htmlNotFound(mux, s.mode())))
 }
 
 // statusWriter records the status of a response for the request log.

@@ -75,10 +75,10 @@ func (p *prompter) confirm(ctx context.Context, question string, def bool) (bool
 
 // confirmGroupSend lists the recipients of a group send on the prompter
 // output and asks for confirmation; only "o" or "oui" accept (FR-020).
-func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients, excluded []recipient) error {
+func confirmGroupSend(ctx context.Context, p *prompter, d display, group string, recipients, excluded []recipient) error {
 	fmt.Fprintf(p.out, "Groupe %s : %s\n", group, plural(len(recipients), "destinataire"))
-	writeRecipients(p.out, recipients)
-	writeExcluded(p.out, excluded)
+	writeRecipients(p.out, d, recipients)
+	writeExcluded(p.out, d, excluded)
 	answer, err := p.ask(ctx, fmt.Sprintf("Envoyer à ces %d destinataires ? [o/N] ", len(recipients)))
 	if err != nil {
 		return errCancelled
@@ -91,14 +91,14 @@ func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients
 
 // writeRecipients writes the recipients as a table, with the SMS ids when
 // given (one per recipient, same order).
-func writeRecipients(w io.Writer, recipients []recipient, ids ...int64) {
+func writeRecipients(w io.Writer, d display, recipients []recipient, ids ...int64) {
 	headers := []string{"ALIAS", "NOM", "NUMÉRO"}
 	if ids != nil {
 		headers = append([]string{"SMS"}, headers...)
 	}
 	var rows [][]string
 	for i, r := range recipients {
-		row := []string{r.Alias, deref(r.Name), r.Number}
+		row := []string{r.Alias, d.label(deref(r.Name), r.Alias), d.number(r.Number)}
 		if ids != nil {
 			row = append([]string{fmt.Sprintf("#%d", ids[i])}, row...)
 		}
@@ -108,13 +108,13 @@ func writeRecipients(w io.Writer, recipients []recipient, ids ...int64) {
 }
 
 // writeExcluded lists the members of a group left out because they refuse SMS.
-func writeExcluded(w io.Writer, excluded []recipient) {
+func writeExcluded(w io.Writer, d display, excluded []recipient) {
 	if len(excluded) == 0 {
 		return
 	}
 	labels := make([]string, len(excluded))
 	for i, r := range excluded {
-		labels[i] = r.label()
+		labels[i] = d.recipient(r)
 	}
 	fmt.Fprintln(w, "exclus (refus des SMS) : "+strings.Join(labels, ", "))
 }
@@ -250,7 +250,7 @@ func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error)
 	for i, f := range in.texts() {
 		*prevTexts[i] = *f
 	}
-	writeFields(p.out, contactFields(preview)...)
+	writeFields(p.out, contactFields(preview, display{})...)
 	if ok, err := p.confirm(ctx, "Enregistrer ? [O/n] ", true); err != nil || !ok {
 		return contact{}, errAborted
 	}
@@ -260,7 +260,7 @@ func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error)
 
 // groupWizard asks the name, description and members of a new group;
 // "?text" lists the matching contacts (FR-018).
-func groupWizard(ctx context.Context, p *prompter, st *store) (group, error) {
+func groupWizard(ctx context.Context, p *prompter, d display, st *store) (group, error) {
 	name, err := p.askValid(ctx, "Nom du groupe (ex. famille) : ", func(s string) (string, error) {
 		if err := validAlias(s, "nom de groupe"); err != nil {
 			return "", err
@@ -292,7 +292,7 @@ func groupWizard(ctx context.Context, p *prompter, st *store) (group, error) {
 			for _, c := range list {
 				rs = append(rs, contactRecipient(c))
 			}
-			writeRecipients(p.out, rs)
+			writeRecipients(p.out, d, rs)
 			continue
 		}
 		aliases = strings.Fields(answer)

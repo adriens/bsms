@@ -47,7 +47,8 @@ func newTUICmd(a *app) *cobra.Command {
 			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq, 4 ou :contacts, 5 ou :groups.\n" +
 			"Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G, Entrée (détail), Échap (retour), / (filtre), ? (aide).\n" +
 			"File, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
-			"effacer définitivement, p lancer une passe. q ou Ctrl-C quittent.\n" +
+			"effacer définitivement, p lancer une passe, m masquer ou démasquer les contacts\n" +
+			"(comme --mask). q ou Ctrl-C quittent.\n" +
 			"Carnet (4) : a ajouter, e modifier (formulaire, Ctrl-S enregistre), x refus des SMS,\n" +
 			"Suppr supprimer. Groupes (5) : a créer, e renommer, Suppr supprimer, Entrée membres\n" +
 			"(Espace coche ou décoche). Voir aussi bsms contact console.\n\n" +
@@ -173,6 +174,7 @@ type tuiModel struct {
 	ctx    context.Context
 	send   func(tea.Msg) // delivers the pass messages to the program
 	styles styles
+	show   display // masked display, toggled with m (014)
 
 	views map[string]*tuiView
 	cur   string
@@ -200,7 +202,8 @@ type tuiModel struct {
 }
 
 func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string) (*tuiModel, error) {
-	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, send: func(tea.Msg) {}, cur: start, views: map[string]*tuiView{}}
+	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, show: a.show(), send: func(tea.Msg) {}, cur: start,
+		views: map[string]*tuiView{}}
 	for kind := range tuiViewTitles {
 		m.views[kind] = &tuiView{kind: kind}
 	}
@@ -431,6 +434,9 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "p":
 		m.startPass(false)
+		return nil
+	case "m":
+		m.toggleMask()
 		return nil
 	}
 	if m.isBook() {
@@ -858,3 +864,26 @@ func displaySMS(s queuedSMS, keepNewlines bool) queuedSMS {
 	s.Alias, s.Group, s.LastError, s.Device = clean(s.Alias), clean(s.Group), clean(s.LastError), clean(s.Device)
 	return s
 }
+
+// toggleMask switches the masked display and redraws every view (014).
+func (m *tuiModel) toggleMask() {
+	m.show.masked = !m.show.masked
+	for _, v := range m.views {
+		m.renderCells(v)
+	}
+	m.status = "affichage démasqué"
+	if m.show.masked {
+		m.status = "affichage masqué"
+	}
+}
+
+// maskBlocked refuses a contact form or change while the display is masked
+// (FR-012).
+func (m *tuiModel) maskBlocked() bool {
+	if m.show.masked {
+		m.status = maskBlockedHint
+	}
+	return m.show.masked
+}
+
+const maskBlockedHint = "Affichage masqué : appuie sur m pour l'enlever avant de modifier un contact."

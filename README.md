@@ -125,7 +125,9 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   Indenté dans un terminal, sur une ligne quand la sortie est redirigée ; les
   flux (`queue poll --watch`, `serve`) restent en JSON Lines (un objet par ligne).
 - `--verbose` : étapes et trace D-Bus sur stderr.
-- `bsms` seul affiche l'aide. `bsms version` (ou `--version`) donne le numéro ;
+- `bsms` seul affiche l'aide. `bsms --version` donne le numéro ; `bsms version`
+  détaille le build à la manière des outils Go (commit, arbre propre ou modifié,
+  date du commit, outil de build, version de Go, plateforme ; tout en `--json`) ;
   `bsms about` présente version, build et liens, après une courte animation dans
   un terminal (une touche la passe).
 - `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.

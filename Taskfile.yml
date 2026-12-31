@@ -3,7 +3,7 @@ version: "3"
 vars:
   VERSION:
     sh: git describe --tags --always --dirty 2>/dev/null || echo dev
-  LDFLAGS: -s -w -X main.version={{.VERSION}}
+  LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.builtBy=task
   GORELEASER:
     sh: command -v goreleaser || echo 'go run github.com/goreleaser/goreleaser/v2@latest'
 

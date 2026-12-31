@@ -12,8 +12,9 @@ import (
 	"charm.land/fang/v2"
 )
 
-// version is set at build time (-ldflags "-X main.version=…").
-var version string
+// version and builtBy are set at build time
+// (-ldflags "-X main.version=… -X main.builtBy=goreleaser").
+var version, builtBy string
 
 func main() {
 	opts := &options{json: wantsJSON(os.Args[1:])}

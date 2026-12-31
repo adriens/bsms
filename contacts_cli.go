@@ -539,7 +539,7 @@ func newGroupRmCmd(a *app) *cobra.Command {
 func newConfigCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Lit ou modifie les réglages (country, api.user, api.password, send.interval)",
+		Short: "Lit ou modifie les réglages (country, api.user, api.password, retention, send.interval)",
 		Long: "Lit ou modifie les réglages enregistrés dans la base.\n\n" +
 			"country : indicatif ajouté aux numéros locaux des contacts (ex. +687, +33) ; le premier 0\n" +
 			"d'un numéro local est retiré. Changer l'indicatif ne modifie pas les contacts existants.\n\n" +
@@ -548,10 +548,14 @@ func newConfigCmd(a *app) *cobra.Command {
 			"bsms config get masque le mot de passe ; bsms config get api.password l'affiche.\n" +
 			"Relance bsms serve après un changement.\n\n" +
 			"send.interval : pause entre deux SMS d'une passe, de 0 (défaut) à 10m (ex. 500ms, 2s) ;\n" +
-			"prise en compte à la passe suivante.",
+			"prise en compte à la passe suivante.\n\n" +
+			"retention : durée de conservation des SMS terminés (envoyés, rejetés, expirés…), 30d par\n" +
+			"défaut (ex. 7d, 72h) ; au-delà, ils sont supprimés. BSMS_RETENTION, si elle est définie,\n" +
+			"prend le dessus.",
 		Example: "  bsms config set country +687\n" +
 			"  bsms config set country +33   # bsms contact add paul 0639980001 → +33639980001\n" +
 			"  bsms config set send.interval 2s\n" +
+			"  bsms config set retention 90d\n" +
 			"  bsms config get\n  bsms config get api.password",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
@@ -561,7 +565,8 @@ func newConfigCmd(a *app) *cobra.Command {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		return []cobra.Completion{"country\tindicatif des numéros locaux", "api.user\tutilisateur de l'API locale",
-			"api.password\tmot de passe de l'API locale"}, cobra.ShellCompDirectiveNoFileComp
+			"api.password\tmot de passe de l'API locale", "retention\tconservation des SMS terminés",
+			"send.interval\tpause entre deux envois"}, cobra.ShellCompDirectiveNoFileComp
 	}
 	show := func(st *store, only string) error {
 		all, err := st.settings()
@@ -585,6 +590,9 @@ func newConfigCmd(a *app) *cobra.Command {
 			value := "(non défini)"
 			if v := all[name]; v != nil {
 				value = *v
+			}
+			if env := os.Getenv("BSMS_RETENTION"); name == "retention" && env != "" {
+				value += " (remplacé par BSMS_RETENTION=" + env + ")"
 			}
 			printHuman(a.stdout, name+" : "+value)
 		}

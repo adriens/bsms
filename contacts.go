@@ -94,6 +94,10 @@ var knownSettings = map[string]func(string) error{
 	"country":      validCountry,
 	"api.user":     validAPIUser,
 	"api.password": validAPIPassword,
+	"retention": func(s string) error {
+		_, err := parseRetention("durée de conservation", s)
+		return err
+	},
 	"send.interval": func(s string) error {
 		_, err := parseSendInterval(s)
 		return err

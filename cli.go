@@ -63,7 +63,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 			"HTTP locale compatible SMS Gateway (bsms serve).\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
-			"BSMS_RETENTION (conservation de l'historique, défaut 30d).\n" +
+			"BSMS_RETENTION (conservation de l'historique, remplace le réglage retention).\n" +
 			"Codes de sortie : 0 succès, 1 échec, 2 usage, 3 résultat inconnu, 4 SMS encore en attente.",
 		Example: `  bsms devices
   bsms check

@@ -1,0 +1,8 @@
+# Image publiée par GoReleaser (dockers_v2) : reprend les binaires déjà
+# compilés, rangés par plateforme dans le contexte ($TARGETPLATFORM/bsms).
+# Pour construire depuis les sources : Containerfile.
+FROM gcr.io/distroless/static-debian13:nonroot
+ARG TARGETPLATFORM
+COPY $TARGETPLATFORM/bsms /usr/local/bin/bsms
+ENTRYPOINT ["/usr/local/bin/bsms"]
+CMD ["serve", "--json"]

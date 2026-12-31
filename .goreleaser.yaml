@@ -22,6 +22,48 @@ archives:
     files:
       - README.md
 
+nfpms:
+  - package_name: bsms
+    vendor: adriens
+    homepage: https://github.com/adriens/bsms
+    maintainer: adriens <adriens@users.noreply.github.com>
+    description: |-
+      Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP).
+      CLI, file d'attente et API HTTP locale (bsms serve).
+    formats: [deb, rpm]
+    section: utils
+    dependencies:
+      - bluez
+      - bluez-obexd
+    contents:
+      - src: packaging/bsms-serve.service
+        dst: /usr/lib/systemd/user/bsms-serve.service
+        file_info:
+          mode: 0644
+      - src: README.md
+        dst: /usr/share/doc/bsms/README.md
+        file_info:
+          mode: 0644
+
+dockers_v2:
+  - dockerfile: Containerfile.goreleaser
+    images:
+      - docker.io/rastadidi/bsms
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+      - linux/arm/v7
+    annotations:
+      "index,manifest:org.opencontainers.image.title": bsms
+      "index,manifest:org.opencontainers.image.description": "Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP)"
+      "index,manifest:org.opencontainers.image.source": https://github.com/adriens/bsms
+      "index,manifest:org.opencontainers.image.version": "{{ .Version }}"
+      "index,manifest:org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "index,manifest:org.opencontainers.image.created": "{{ .Date }}"
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

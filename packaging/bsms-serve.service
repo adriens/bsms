@@ -1,0 +1,12 @@
+[Unit]
+Description=bsms : API HTTP locale et envoi continu de la file
+Documentation=https://github.com/adriens/bsms
+
+[Service]
+# BSMS_DEVICE=AA:BB:CC:DD:EE:FF (adresse du téléphone) dans ce fichier.
+EnvironmentFile=-%h/.config/bsms/serve.env
+ExecStart=/usr/bin/bsms serve --json
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+.git
+.claude
+.specify
+.task
+bin
+dist
+specs
+bsms
+*.db
+*.db-wal
+*.db-shm

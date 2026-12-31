@@ -20,6 +20,7 @@ type app struct {
 	openStore      func() (*store, error)
 	lockDir        string // transfer lock, independent of the database
 	phone          phone
+	newPhone       func(verbose io.Writer) phone
 	verbose        io.Writer // stderr with --verbose, nil otherwise
 }
 
@@ -52,7 +53,7 @@ const stepTimeout = "stepTimeout"
 // the queue database; lockDir holds the Bluetooth transfer lock.
 func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store, error), lockDir string,
 	opts *options, stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
-	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir}
+	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir, newPhone: newPhone}
 	cancel := context.CancelFunc(func() {})
 	root := &cobra.Command{
 		Use:   "bsms",

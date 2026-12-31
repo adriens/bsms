@@ -197,6 +197,20 @@ bsms queue priority 12 urgent
 - **Journal** de `--watch` : une ligne par événement (envoyé, rejeté, résultat
   inconnu, expiré, connexion impossible…), **sans numéro ni texte** ; sur
   stderr, ou en JSON Lines sur stdout avec `--json`.
+- **Affichage animé** : dans un terminal, `queue poll` (avec ou sans `--watch`)
+  montre une ligne d'état mise à jour sur place — connexion, `envoi #12 (urgent)
+  2/5`, temps écoulé, attente, compte à rebours avant nouvel essai — et une
+  ligne horodatée par événement (`✓ envoyé`, `✗ rejeté`, `⚠ connexion
+  impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
+  expirés, en attente, durée). Toujours sans numéro, alias ni texte ; à l'arrêt
+  (fin, Ctrl-C, SIGTERM) la ligne est effacée et le curseur rétabli.
+- **Journal brut** : hors terminal (service systemd, redirection), avec
+  `--json`, avec `--plain` ou avec `TERM=dumb`, la sortie reste celle décrite
+  ci-dessus, inchangée. `NO_COLOR` retire seulement les couleurs.
+
+```bash
+bsms queue poll --watch --plain    # journal brut, même dans un terminal
+```
 
 ### DLQ et rejeu
 

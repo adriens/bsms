@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -362,3 +364,190 @@ func TestWatchHidesAlias(t *testing.T) {
 		}
 	}
 }
+
+// fakeTerminal makes stdout and stderr look like terminals, without redraws.
+func fakeTerminal(t *testing.T) {
+	t.Helper()
+	tty, refresh := isTTY, liveRefresh
+	isTTY, liveRefresh = func(io.Writer) bool { return true }, 0
+	t.Setenv("TERM", "xterm-256color")
+	t.Cleanup(func() { isTTY, liveRefresh = tty, refresh })
+}
+
+func TestPassPublishesStatus(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	enqueue(t, st, "+687000001", low)
+	enqueue(t, st, "+687000002", urgent)
+	var got []liveStatus
+	ps := e.pass(st, &fakePhone{devices: onePhone})
+	ps.status = func(s liveStatus) { got = append(got, s) }
+	if _, err := ps.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Phase != phaseConnecting ||
+		got[1] != (liveStatus{Phase: phaseSending, ID: 2, Priority: "urgent", Done: 0, Total: 2, Since: got[0].Since}) ||
+		got[2] != (liveStatus{Phase: phaseSending, ID: 1, Priority: "low", Done: 1, Total: 2, Since: got[0].Since}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestPollLive(t *testing.T) {
+	fakeTerminal(t)
+	e := newTestEnv(t)
+	st := e.open()
+	enqueue(t, st, "+687000001", low)
+	st.enqueue("+687000002", "secret", "gsm7", 1, high, e.clock.now().Add(24*time.Hour))
+	out, errOut, code := e.run(&fakePhone{devices: onePhone}, nil, "queue", "poll", "--verbose")
+	if code != 0 || !strings.Contains(errOut, "✓ envoyé  #2 high") || !strings.Contains(errOut, "✓ envoyé  #1 low") ||
+		!strings.Contains(errOut, "bsms: session MAP ouverte") || !strings.HasSuffix(errOut, cursorShow) {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+	for _, s := range []string{"envoyés           2", "en attente", "file default traitée en"} {
+		if !strings.Contains(stripANSI(out), s) {
+			t.Errorf("récapitulatif sans %q : %q", s, out)
+		}
+	}
+	// SC-006
+	if strings.Contains(out+errOut, "687000") || strings.Contains(out+errOut, "secret") || strings.Contains(out+errOut, "texte") {
+		t.Errorf("numéro ou texte affiché : %q %q", out, errOut)
+	}
+}
+
+// Off a terminal, with --plain, --json or TERM=dumb, the output stays the
+// plain log of v0.3.2 (SC-003).
+func TestPollPlainUnchanged(t *testing.T) {
+	defer func(s func(context.Context, time.Duration) error) { watchSleep = s }(watchSleep)
+	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
+	run := func(tty bool, term string, args ...string) string {
+		t.Helper()
+		e := newTestEnv(t)
+		st := e.open()
+		enqueue(t, st, "+687000001", low)
+		enqueue(t, st, "+687000002", urgent)
+		saved := isTTY
+		isTTY = func(io.Writer) bool { return tty }
+		defer func() { isTTY = saved }()
+		t.Setenv("TERM", term)
+		out, errOut, code := e.run(&fakePhone{devices: onePhone}, nil, append([]string{"queue", "poll"}, args...)...)
+		return fmt.Sprintf("%d|%s|%s", code, out, errOut)
+	}
+	for _, args := range [][]string{{}, {"--watch"}, {"--json"}, {"--watch", "--json"}, {"--verbose"}} {
+		want := run(false, "xterm", args...)
+		if strings.Contains(want, "\x1b") {
+			t.Errorf("%q : séquence ANSI hors terminal : %q", args, want)
+		}
+		for _, got := range []string{
+			run(false, "xterm", append(args, "--plain")...),
+			run(true, "xterm", append(args, "--plain")...),
+			run(true, "dumb", args...),
+		} {
+			if got != want {
+				t.Errorf("%q : sortie modifiée\n%q\nattendu\n%q", args, got, want)
+			}
+		}
+	}
+	if got := run(true, "xterm", "--json"); got != run(false, "xterm", "--json") {
+		t.Errorf("--json modifié dans un terminal : %q", got)
+	}
+}
+
+func TestWatchPublishesStatus(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	enqueue(t, st, "+687000001", low)
+	f := &fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")}
+	ps := e.pass(st, f)
+	var got []liveStatus
+	ps.status = func(s liveStatus) { got = append(got, s) }
+	sleeps := 0
+	before := time.Now()
+	err := ps.watch(context.Background(), func(ctx context.Context, d time.Duration) error {
+		sleeps++
+		switch sleeps {
+		case 1: // after the connection failure: the phone is back
+			f.mu.Lock()
+			f.openErr = nil
+			f.mu.Unlock()
+		case 3:
+			return context.Canceled
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phases []string
+	for _, s := range got {
+		phases = append(phases, string(s.Phase))
+	}
+	if strings.Join(phases, " ") != "connecting retrying connecting sending waiting waiting stopping" {
+		t.Fatalf("%v", phases)
+	}
+	if d := got[1].RetryAt.Sub(before); d < backoffMin || d > backoffMin+time.Second {
+		t.Errorf("nouvel essai dans %v", d)
+	}
+	// "waiting since" is kept across the empty passes.
+	if got[4].Since.IsZero() || got[5].Since != got[4].Since {
+		t.Errorf("attente : %+v %+v", got[4], got[5])
+	}
+}
+
+func TestPollWatchLive(t *testing.T) {
+	fakeTerminal(t)
+	e := newTestEnv(t)
+	st := e.open()
+	enqueue(t, st, "+687000001", low)
+	st.enqueue("+687000002", "secret", "gsm7", 1, low, e.clock.now().Add(time.Minute))
+	e.clock.add(time.Hour)
+	enqueue(t, st, "+687000003", urgent)
+	defer func(s func(context.Context, time.Duration) error) { watchSleep = s }(watchSleep)
+	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
+	f := &fakePhone{devices: onePhone, sendErr: errRefused}
+	out, errOut, code := e.run(f, nil, "queue", "poll", "--watch")
+	for _, s := range []string{"▶ démarré", "⌛ expiré  #2 low", "✗ rejeté  #3 urgent  refusé par le téléphone", "■ arrêté"} {
+		if !strings.Contains(errOut, s) {
+			t.Errorf("stderr sans %q : %q", s, errOut)
+		}
+	}
+	plain := stripANSI(out)
+	for _, row := range [][]string{{"rejetés", "2"}, {"expirés", "1"}, {"en attente", "0"}} {
+		if !regexp.MustCompile(row[0] + `\s+` + row[1] + `\b`).MatchString(plain) {
+			t.Errorf("récapitulatif sans %v : %q", row, plain)
+		}
+	}
+	if code != 0 || !strings.HasSuffix(errOut, cursorShow) || strings.Contains(out+errOut, "687000") || strings.Contains(out+errOut, "secret") {
+		t.Errorf("code %d : %q %q", code, out, errOut)
+	}
+}
+
+// SC-004: compare with -bench 'Pass(Plain|Live)'; the live status only adds
+// one count per SMS and a mutex-protected store.
+func benchmarkPass(b *testing.B, live bool) {
+	for range b.N {
+		b.StopTimer()
+		e := newTestEnv(b)
+		st, _ := e.openStore()
+		for range 10 {
+			st.enqueue("+687000001", "texte", "gsm7", 1, low, st.now().Add(time.Hour))
+		}
+		ps := e.pass(st, &fakePhone{devices: onePhone})
+		var d *liveDisplay
+		if live {
+			d = newLiveDisplay(io.Discard, liveInterval)
+			ps.status = d.Set
+		}
+		b.StartTimer()
+		if _, err := ps.run(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		if d != nil {
+			d.Stop()
+		}
+		st.Close()
+	}
+}
+
+func BenchmarkPassPlain(b *testing.B) { benchmarkPass(b, false) }
+func BenchmarkPassLive(b *testing.B)  { benchmarkPass(b, true) }

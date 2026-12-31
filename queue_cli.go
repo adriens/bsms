@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -171,7 +172,7 @@ func newQueueDLQCmd(a *app) *cobra.Command {
 var watchSleep = sleepCtx
 
 func newQueuePollCmd(a *app) *cobra.Command {
-	var watchMode bool
+	var watchMode, plain bool
 	cmd := &cobra.Command{
 		Use:   "poll",
 		Short: "Envoie les SMS en file : une passe, ou en continu avec --watch",
@@ -180,12 +181,18 @@ func newQueuePollCmd(a *app) *cobra.Command {
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
 			"Codes : 0 file traitée, 1 SMS rejeté ou erreur, 3 résultat inconnu, 4 SMS encore en attente.\n\n" +
 			"Avec --watch, traite la file en continu jusqu'à Ctrl-C/SIGTERM : une ligne de journal\n" +
-			"par événement, sans numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).",
-		Example:     "  bsms queue poll\n  bsms queue poll --watch\n  bsms queue poll --watch --json",
+			"par événement, sans numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n\n" +
+			"Dans un terminal, une ligne animée montre l'étape en cours (connexion, envoi #n n/N,\n" +
+			"attente, nouvel essai) et un récapitulatif termine l'affichage. Hors terminal, avec\n" +
+			"--json, --plain ou TERM=dumb, la sortie reste le journal brut.",
+		Example:     "  bsms queue poll\n  bsms queue poll --watch\n  bsms queue poll --watch --plain\n  bsms queue poll --watch --json",
 		Args:        usageArgs(cobra.NoArgs),
 		Annotations: map[string]string{stepTimeout: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.withStore(func(st *store) error {
+				if liveEnabled(a.stderr, a.opts.json, plain) {
+					return a.pollLive(cmd.Context(), st, watchMode)
+				}
 				ps := pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, step: a.opts.timeout, verbose: a.verbose}
 				if watchMode {
 					ps.log = eventLogger(a.opts.json, a.stdout, a.stderr)
@@ -201,15 +208,70 @@ func newQueuePollCmd(a *app) *cobra.Command {
 					}
 					return printJSON(a.stdout, sum)
 				}
-				printHuman(a.stdout, fmt.Sprintf("file %s : %s, %s, %s, %s, %d en attente", sum.Queue,
-					plural(sum.Sent, "envoyé"), plural(sum.Rejected, "rejeté"), plural(sum.Unknown, "inconnu"),
-					plural(sum.Expired, "expiré"), sum.Pending))
+				printSummaryLine(a.stdout, sum)
 				return sum.err()
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&watchMode, "watch", false, "traite la file en continu jusqu'à Ctrl-C ou SIGTERM")
+	cmd.Flags().BoolVar(&plain, "plain", false, "journal brut, sans affichage animé, même dans un terminal")
 	return cmd
+}
+
+func printSummaryLine(w io.Writer, sum passSummary) {
+	printHuman(w, fmt.Sprintf("file %s : %s, %s, %s, %s, %d en attente", sum.Queue,
+		plural(sum.Sent, "envoyé"), plural(sum.Rejected, "rejeté"), plural(sum.Unknown, "inconnu"),
+		plural(sum.Expired, "expiré"), sum.Pending))
+}
+
+// liveRefresh is replaced by the tests (0: no redraw goroutine).
+var liveRefresh = liveInterval
+
+// pollLive runs queue poll with the animated display on stderr. The recap
+// goes to stdout: a table on a terminal, the summary line otherwise (a
+// single pass only, as with the plain log).
+func (a *app) pollLive(ctx context.Context, st *store, watchMode bool) error {
+	start := time.Now()
+	live := newLiveDisplay(a.stderr, liveRefresh)
+	defer live.Stop()
+	if a.verbose != nil {
+		a.verbose = live
+		a.phone = a.newPhone(live)
+	}
+	recap := liveSummary{Queue: st.queue}
+	ps := pass{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir, step: a.opts.timeout, verbose: a.verbose,
+		status: live.Set,
+		log: func(e event) {
+			recap.count(e)
+			live.Println(liveEventLine(e, live.st))
+		}}
+	if watchMode {
+		if err := ps.watch(ctx, watchSleep); err != nil {
+			return err
+		}
+		live.Stop()
+		if isTTY(a.stdout) {
+			var err error
+			if recap.Pending, _, err = st.countActive(); err != nil {
+				return err
+			}
+			recap.Duration = time.Since(start)
+			writeLiveSummary(a.stdout, recap)
+		}
+		return nil
+	}
+	sum, err := ps.run(ctx)
+	live.Stop()
+	if err != nil {
+		return err
+	}
+	if isTTY(a.stdout) {
+		writeLiveSummary(a.stdout, liveSummary{Queue: sum.Queue, Sent: sum.Sent, Rejected: sum.Rejected,
+			Unknown: sum.Unknown, Expired: sum.Expired, Pending: sum.Pending, Duration: time.Since(start)})
+	} else {
+		printSummaryLine(a.stdout, sum)
+	}
+	return sum.err()
 }
 
 func plural(n int, word string) string {

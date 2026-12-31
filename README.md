@@ -118,8 +118,13 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   il est refusé (code 2).
 - `--json` : un objet JSON sur stdout, erreurs comprises (ex.
   `{"result":"accepted","device":"…","number":"+687XXXXXX","encoding":"gsm7","segments":1}`).
+  Indenté dans un terminal, sur une ligne quand la sortie est redirigée ; les
+  flux (`queue poll --watch`, `serve`) restent en JSON Lines (un objet par ligne).
 - `--verbose` : étapes et trace D-Bus sur stderr.
-- `--version`, `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
+- `bsms` seul affiche l'aide. `bsms version` (ou `--version`) donne le numéro ;
+  `bsms about` présente version, build et liens, après une courte animation dans
+  un terminal (une touche la passe).
+- `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
 ## Carnet d'adresses
@@ -129,19 +134,19 @@ accepte un alias à la place du numéro.
 
 ```bash
 bsms config set country +687                  # indicatif des numéros locaux
-bsms contact add michele +687000001 --name "Michèle"
+bsms contact add rastadidi +687000001 --name "Rastadidi"
 bsms contact add                              # assistant interactif (terminal)
-bsms contact list mich                        # filtre sur alias ou nom
-bsms contact show michele --json
-bsms contact edit michele --number +687000003
-bsms contact rm michele
-bsms send michele "À ce soir"                 # alias au lieu du numéro
+bsms contact list rasta                        # filtre sur alias ou nom
+bsms contact show rastadidi --json
+bsms contact edit rastadidi --number +687000003
+bsms contact rm rastadidi
+bsms send rastadidi "À ce soir"                 # alias au lieu du numéro
 ```
 
 - **Alias** : une lettre d'abord, puis lettres, chiffres, `-`, `_` ou `.`
   (32 caractères au plus). Unique sans tenir compte de la casse, et partagé
   avec les noms de groupe. Un alias inconnu propose les plus proches
-  (`vouliez-vous dire : michele ?`, code 2).
+  (`vouliez-vous dire : rastadidi ?`, code 2).
 - **Numéros** : `+` international, `00…` converti en `+…`, sinon l'indicatif
   `country` est ajouté (un `0` initial est retiré).
 - Modifier un contact ne change pas les SMS déjà en file.
@@ -149,7 +154,7 @@ bsms send michele "À ce soir"                 # alias au lieu du numéro
 ### Groupes
 
 ```bash
-bsms group create famille michele paul        # ou sans membre, puis :
+bsms group create famille rastadidi paul        # ou sans membre, puis :
 bsms group add famille zoe
 bsms group remove famille paul
 bsms group rename famille proches
@@ -395,7 +400,7 @@ P=$(bsms config get api.password | sed 's/^api.password : //')
 http -a "bsms:$P" POST :8080/messages textMessage[text]='Bonjour' phoneNumbers[]=+687000001
 http -a "bsms:$P" :8080/messages/ID
 curl -u "bsms:$P" -H 'Content-Type: application/json' \
-  -d '{"textMessage":{"text":"Bonjour"},"phoneNumbers":["michele"],"priority":"urgent"}' \
+  -d '{"textMessage":{"text":"Bonjour"},"phoneNumbers":["rastadidi"],"priority":"urgent"}' \
   http://127.0.0.1:8080/messages
 ```
 

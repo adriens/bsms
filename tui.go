@@ -38,6 +38,7 @@ func newTUICmd(a *app) *cobra.Command {
 			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
 			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
 			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.",
+		Example:     "  bsms tui\n  BSMS_DB=/srv/bsms/bsms.db bsms tui --timeout 1m",
 		Args:        usageArgs(cobra.NoArgs),
 		Annotations: map[string]string{stepTimeout: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {

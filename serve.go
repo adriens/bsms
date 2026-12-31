@@ -221,7 +221,7 @@ func (a *app) serve(ctx context.Context, st *store, port int, poll bool) error {
 		}}
 	if a.opts.json {
 		api.logRequest = func(method, route string, status int, d time.Duration) {
-			printJSON(stdout, requestLog{instant{time.Now()}, "request", method, route, status, d.Milliseconds()})
+			printJSONLine(stdout, requestLog{instant{time.Now()}, "request", method, route, status, d.Milliseconds()})
 		}
 	} else {
 		api.logRequest = func(method, route string, status int, d time.Duration) {

@@ -18,7 +18,7 @@ bsms man                           (caché)
 
 | Flux | Contenu |
 |---|---|
-| stdout | résultat (humain coloré si TTY, ou JSON, ou bMessage brut en `--dry-run`) |
+| stdout | résultat (humain coloré si TTY, ou JSON — indenté si TTY, compact sinon ; flux en JSON Lines —, ou bMessage brut en `--dry-run`) |
 | stderr | erreurs (style Fang, hors `--json`), avertissement multi-SMS, trace `--verbose` |
 
 ## Codes de sortie
@@ -29,6 +29,9 @@ bsms man                           (caché)
 | 1 | échec (téléphone absent/refus/BlueZ…) |
 | 2 | usage : commande/option inconnue, mauvais nombre d'arguments, texte omis sans pipe, numéro ou texte invalide, texte de plus de 3 SMS |
 | 3 | résultat inconnu (délai ou interruption pendant l'envoi) |
+
+`bsms` seul (ou un groupe seul : `bsms queue`, `contact`, `group`, `config`) affiche l'aide
+sur stdout, code 0 ; avec `--json`, c'est une erreur d'usage (code 2).
 
 ## Sortie humaine (exemples, couleurs omises)
 

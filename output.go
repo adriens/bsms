@@ -148,7 +148,19 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 	}
 }
 
+// printJSON writes one JSON document, indented when w is a terminal and
+// compact otherwise (pipes, files, HTTP).
 func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if isTerminal(w) {
+		enc.SetIndent("", "  ")
+	}
+	return enc.Encode(v)
+}
+
+// printJSONLine writes one compact JSON line, for event streams (JSON Lines).
+func printJSONLine(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(v)

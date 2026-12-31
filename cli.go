@@ -65,6 +65,15 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
 			"BSMS_RETENTION (conservation de l'historique, défaut 30d).\n" +
 			"Codes de sortie : 0 succès, 1 échec, 2 usage, 3 résultat inconnu, 4 SMS encore en attente.",
+		Example: `  bsms devices
+  bsms check
+  bsms send +687000001 "Bonjour"
+  echo "Réunion à 14h" | bsms send famille -
+  bsms send --queue --priority urgent +687000001 "Alerte"
+  bsms queue list
+  bsms contact add rastadidi +687000001 --name "Rastadidi"
+  bsms serve
+  bsms tui`,
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(opts, stderr),
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -93,14 +102,18 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
-		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newTUICmd(a))
+		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newTUICmd(a), newAboutCmd(a), newVersionCmd(a))
 	return root
 }
 
-// helpOrUsage shows the help of a command run without a valid subcommand,
-// and fails with a usage error.
+// helpOrUsage shows the help of a command run without a subcommand
+// (stdout, success), or fails with a usage error for an unknown one (help on
+// stderr). With --json, a missing subcommand stays a usage error.
 func helpOrUsage(opts *options, stderr io.Writer) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 && !opts.json {
+			return cmd.Help()
+		}
 		if !opts.json {
 			cmd.SetOut(stderr)
 			_ = cmd.Help()
@@ -179,12 +192,12 @@ func newSendCmd(a *app) *cobra.Command {
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
 			"Le texte est lu sur l'entrée standard s'il est omis ou vaut -.",
 		Example: `  bsms send +687000001 "Bonjour"
-  bsms send michele "Bonjour"
+  bsms send rastadidi "Bonjour"
   bsms send famille "Repas dimanche à midi"
   uptime | bsms send +687000001
   bsms send --dry-run 06.00.00.00.01 -- "-1 °C ce matin"
-  bsms send --queue --priority urgent --ttl 2h michele "Alerte"
-  bsms send --queue --no-poll michele "Plus tard"
+  bsms send --queue --priority urgent --ttl 2h rastadidi "Alerte"
+  bsms send --queue --no-poll rastadidi "Plus tard"
   echo ok | bsms send --queue --force famille`,
 		Args:              usageArgs(cobra.RangeArgs(1, 2)),
 		Annotations:       map[string]string{stepTimeout: "true"},

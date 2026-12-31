@@ -156,7 +156,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	printJSON(w, v)
+	printJSONLine(w, v)
 }
 
 // apiErrorDoc is the ErrorResponse of SMS Gateway.
@@ -574,7 +574,7 @@ func (s *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/health+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	printJSON(w, doc)
+	printJSONLine(w, doc)
 }
 
 func (s *apiServer) openAPI(w http.ResponseWriter, _ *http.Request) {

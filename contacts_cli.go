@@ -16,13 +16,13 @@ func newContactCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "contact",
 		Short: "Gère le carnet d'adresses (add, list, show, edit, rm, import)",
-		Long: "Gère le carnet d'adresses : un alias (ex. michele) désigne un numéro, utilisable\n" +
+		Long: "Gère le carnet d'adresses : un alias (ex. rastadidi) désigne un numéro, utilisable\n" +
 			"comme destinataire de bsms send. Les alias ne tiennent pas compte de la casse et\n" +
 			"partagent leur espace de noms avec les groupes (voir bsms group).\n" +
 			"Les numéros locaux sont convertis avec l'indicatif réglé par bsms config set country.",
-		Example: `  bsms contact add michele +687000001 --name "Michèle"
+		Example: `  bsms contact add rastadidi +687000001 --name "Rastadidi"
   bsms contact list
-  bsms send michele "Bonjour"`,
+  bsms send rastadidi "Bonjour"`,
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
@@ -74,7 +74,7 @@ func newContactAddCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add [<alias> <numéro>]",
 		Short: "Ajoute un contact (assistant interactif sans argument)",
-		Example: `  bsms contact add michele +687000001 --name "Michèle"
+		Example: `  bsms contact add rastadidi +687000001 --name "Rastadidi"
   bsms contact add paul +687000002 --group famille --group amis
   bsms contact add`,
 		Args: usageArgs(func(_ *cobra.Command, args []string) error {
@@ -118,7 +118,7 @@ func newContactListCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:     "list [fragment]",
 		Short:   "Liste les contacts par alias, filtrés sur un fragment d'alias, de nom ou de numéro",
-		Example: "  bsms contact list\n  bsms contact list mich\n  bsms contact list --json",
+		Example: "  bsms contact list\n  bsms contact list rasta\n  bsms contact list --json",
 		Args:    usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			fragment := ""
@@ -164,7 +164,7 @@ func newContactShowCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:               "show <alias>",
 		Short:             "Affiche un contact",
-		Example:           "  bsms contact show michele\n  bsms contact show michele --json",
+		Example:           "  bsms contact show rastadidi\n  bsms contact show rastadidi --json",
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: a.completeNames(true, false, 1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -188,8 +188,8 @@ func newContactEditCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit <alias>",
 		Short: "Modifie un contact (--name \"\" ou --note \"\" efface le champ)",
-		Example: `  bsms contact edit michele --number +687000003
-  bsms contact edit michele --alias mimi --name ""`,
+		Example: `  bsms contact edit rastadidi --number +687000003
+  bsms contact edit rastadidi --alias didi --name ""`,
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: a.completeNames(true, false, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -225,7 +225,7 @@ func newContactRmCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:               "rm <alias>",
 		Short:             "Supprime un contact (les SMS déjà en file partent quand même)",
-		Example:           "  bsms contact rm michele",
+		Example:           "  bsms contact rm rastadidi",
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: a.completeNames(true, false, 1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -332,7 +332,7 @@ func newGroupCmd(a *app) *cobra.Command {
 		Long: "Gère les groupes : un nom (ex. famille) désigne une liste de contacts, utilisable comme\n" +
 			"destinataire de bsms send (un SMS par membre, après confirmation ou avec --force).\n" +
 			"Un nom de groupe ne peut pas être l'alias d'un contact.",
-		Example: `  bsms group create famille michele paul
+		Example: `  bsms group create famille rastadidi paul
   bsms group add famille zoe
   bsms send famille "Repas dimanche à midi"`,
 		Args: cobra.ArbitraryArgs,
@@ -362,7 +362,7 @@ func newGroupCreateCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create [<nom> [alias…]]",
 		Short: "Crée un groupe, avec ses premiers membres (assistant interactif sans argument)",
-		Example: `  bsms group create famille michele paul --description "La famille"
+		Example: `  bsms group create famille rastadidi paul --description "La famille"
   bsms group create`,
 		Args:              usageArgs(cobra.ArbitraryArgs),
 		Annotations:       map[string]string{stepTimeout: "true"},

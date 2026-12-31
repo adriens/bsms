@@ -25,6 +25,16 @@ var logo = []string{
 	"█▄█ ▄█ █ ▀ █ ▄█",
 }
 
+// aboutLogo draws the b as the Bluetooth rune (ᛒ), in its first three
+// cells, for bsms about where there is room for four lines; it has the
+// width of logo.
+var aboutLogo = []string{
+	" ┃╲            ",
+	"╲┃╱ █▀ █▀▄▀█ █▀",
+	"╱┃╲ ▄█ █ ▀ █ ▄█",
+	" ┃╱            ",
+}
+
 // buildInfo describes the running binary.
 type buildInfo struct {
 	Name       string `json:"name"`
@@ -218,8 +228,11 @@ func (m aboutAnim) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 var (
 	animPurple = lipgloss.Color("#6B50FF")
 	animPink   = lipgloss.Color("#FF4FD8")
-	animGreen  = lipgloss.Color("#02BF87")
-	animGrey   = lipgloss.Color("#6C6C6C")
+
+	// bluetoothBlue is the blue of the Bluetooth logo.
+	bluetoothBlue = lipgloss.Color("#0082FC")
+	animGreen     = lipgloss.Color("#02BF87")
+	animGrey      = lipgloss.Color("#6C6C6C")
 )
 
 func (m aboutAnim) View() tea.View {
@@ -266,13 +279,22 @@ func (m aboutAnim) scene() string {
 var logoWidth = len([]rune(logo[0]))
 
 // gradientLogo colors the logo from purple to pink, column by column.
-func gradientLogo() []string {
-	ramp := lipgloss.Blend1D(logoWidth, animPurple, animPink)
-	lines := make([]string, len(logo))
-	for i, l := range logo {
+func gradientLogo() []string { return gradient(logo, 0) }
+
+// gradient colors art from purple to pink, column by column, after its first
+// blue cells, drawn in Bluetooth blue.
+func gradient(art []string, blue int) []string {
+	ramp := lipgloss.Blend1D(logoWidth-blue, animPurple, animPink)
+	bt := lipgloss.NewStyle().Foreground(bluetoothBlue)
+	lines := make([]string, len(art))
+	for i, l := range art {
 		var sb strings.Builder
 		for j, r := range []rune(l) {
-			sb.WriteString(lipgloss.NewStyle().Foreground(ramp[j]).Render(string(r)))
+			if j < blue {
+				sb.WriteString(bt.Render(string(r)))
+				continue
+			}
+			sb.WriteString(lipgloss.NewStyle().Foreground(ramp[j-blue]).Render(string(r)))
 		}
 		lines[i] = sb.String()
 	}
@@ -282,8 +304,8 @@ func gradientLogo() []string {
 // aboutCard renders the logo in a gradient next to the version, then the
 // build details and links, in a rounded frame.
 func aboutCard(b buildInfo, st styles) string {
-	lines := gradientLogo()
-	lines[len(lines)-1] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
+	lines := gradient(aboutLogo, 3)
+	lines[2] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
 	lines = append(lines, st.header.Render(tagline), "")
 
 	build := b.Go + " · " + b.OS + "/" + b.Arch

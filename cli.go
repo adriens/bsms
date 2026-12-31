@@ -334,11 +334,11 @@ func (a *app) printQueued(groupName string, recipients []recipient, list []queue
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("%s pour le groupe %s (#%d à #%d), priorité %s, échéance %s",
 			fmt.Sprintf("%d SMS mis en file", len(list)), groupName, list[0].ID, list[len(list)-1].ID,
 			p, list[0].Deadline.Local().Format("2006-01-02 15:04"))))
-		var b strings.Builder
-		writeRecipients(&b, recipients)
-		for i, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
-			fmt.Fprintf(a.stdout, "  #%d%s\n", list[i].ID, line)
+		ids := make([]int64, len(list))
+		for i, m := range list {
+			ids[i] = m.ID
 		}
+		writeRecipients(a.stdout, recipients, ids...)
 	} else {
 		m := list[0]
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("en file #%d (file %s, priorité %s) pour %s, échéance %s",

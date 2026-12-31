@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -136,12 +135,12 @@ func newContactListCmd(a *app) *cobra.Command {
 					printHuman(a.stdout, "aucun contact")
 					return nil
 				}
-				tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "ALIAS\tNOM\tNUMÉRO\tGROUPES")
+				var rows [][]string
 				for _, c := range list {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.Alias, deref(c.Name), c.Number, strings.Join(c.Groups, ", "))
+					rows = append(rows, []string{c.Alias, deref(c.Name), c.Number, strings.Join(c.Groups, ", ")})
 				}
-				return tw.Flush()
+				writeTable(a.stdout, []string{"ALIAS", "NOM", "NUMÉRO", "GROUPES"}, rows)
+				return nil
 			})
 		},
 	}
@@ -152,17 +151,6 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// writeFields writes "name  value" lines, aligned, skipping empty values.
-func writeFields(w io.Writer, fields ...[2]string) {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	for _, f := range fields {
-		if f[1] != "" {
-			fmt.Fprintf(tw, "%s\t%s\n", f[0], strings.ReplaceAll(f[1], "\n", "\n\t"))
-		}
-	}
-	tw.Flush()
 }
 
 func contactFields(c contact) [][2]string {
@@ -433,12 +421,12 @@ func newGroupListCmd(a *app) *cobra.Command {
 					printHuman(a.stdout, "aucun groupe")
 					return nil
 				}
-				tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "NOM\tMEMBRES\tDESCRIPTION")
+				var rows [][]string
 				for _, g := range list {
-					fmt.Fprintf(tw, "%s\t%d\t%s\n", g.Name, g.Size, deref(g.Description))
+					rows = append(rows, []string{g.Name, fmt.Sprint(g.Size), deref(g.Description)})
 				}
-				return tw.Flush()
+				writeTable(a.stdout, []string{"NOM", "MEMBRES", "DESCRIPTION"}, rows)
+				return nil
 			})
 		},
 	}

@@ -689,7 +689,7 @@ func TestSendGroup(t *testing.T) {
 
 	// Queued without confirmation: the recipients are still listed.
 	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas")
-	if !regexp.MustCompile(`(?m)^  #\d+  michele  Michèle  \+687000001$`).MatchString(out) {
+	if !regexp.MustCompile(`(?m)^#\d+ +michele +Michèle +\+687000001$`).MatchString(out) {
 		t.Errorf("--queue --force : %q", out)
 	}
 }

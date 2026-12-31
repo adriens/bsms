@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/x/term"
 )
 
@@ -146,6 +148,7 @@ func stepf(w io.Writer, format string, a ...any) {
 // writer is not a terminal or when NO_COLOR is set.
 type styles struct {
 	success, warning, connected, disconnected lipgloss.Style
+	header, border, key                       lipgloss.Style
 }
 
 func newStyles(dark bool) styles {
@@ -155,6 +158,9 @@ func newStyles(dark bool) styles {
 		warning:      lipgloss.NewStyle().Foreground(cs.QuotedString),
 		connected:    lipgloss.NewStyle().Foreground(cs.Flag),
 		disconnected: lipgloss.NewStyle().Foreground(cs.Comment),
+		header:       lipgloss.NewStyle().Bold(true).Foreground(cs.Title),
+		border:       lipgloss.NewStyle().Foreground(cs.Comment),
+		key:          lipgloss.NewStyle().Foreground(cs.Flag),
 	}
 }
 
@@ -173,4 +179,58 @@ func isTerminal(w any) bool {
 
 func printHuman(w io.Writer, a ...any) {
 	lipgloss.Fprintln(w, a...)
+}
+
+// writeTable writes rows under headers: rounded borders and colored headers
+// on a terminal, plain aligned columns otherwise (stable for grep and scripts).
+func writeTable(w io.Writer, headers []string, rows [][]string) {
+	st := humanStyles(w)
+	t := table.New().Headers(headers...).Rows(rows...)
+	if isTerminal(w) {
+		t.Border(lipgloss.RoundedBorder()).BorderStyle(st.border).
+			StyleFunc(func(row, _ int) lipgloss.Style {
+				if row == table.HeaderRow {
+					return st.header.Padding(0, 1)
+				}
+				return lipgloss.NewStyle().Padding(0, 1)
+			})
+		lipgloss.Fprintln(w, t.String())
+		return
+	}
+	writePlain(w, t, len(headers), nil)
+}
+
+// writeFields writes aligned "name  value" lines, skipping empty values.
+func writeFields(w io.Writer, fields ...[2]string) {
+	var rows [][]string
+	for _, f := range fields {
+		if f[1] != "" {
+			rows = append(rows, []string{f[0], f[1]})
+		}
+	}
+	writePlain(w, table.New().Rows(rows...), 2, func(s lipgloss.Style, col int) lipgloss.Style {
+		if col == 0 {
+			return s.Inherit(humanStyles(w).key)
+		}
+		return s
+	})
+}
+
+// writePlain renders t without borders, columns separated by two spaces.
+func writePlain(w io.Writer, t *table.Table, cols int, style func(lipgloss.Style, int) lipgloss.Style) {
+	t.BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).
+		BorderHeader(false).BorderColumn(false).
+		StyleFunc(func(_, col int) lipgloss.Style {
+			s := lipgloss.NewStyle()
+			if col < cols-1 {
+				s = s.PaddingRight(2)
+			}
+			if style != nil {
+				s = style(s, col)
+			}
+			return s
+		})
+	for line := range strings.SplitSeq(t.String(), "\n") {
+		lipgloss.Fprintln(w, strings.TrimRight(line, " "))
+	}
 }

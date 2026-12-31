@@ -88,19 +88,22 @@ func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients
 	return nil
 }
 
-// writeRecipients writes one "  alias  name  number" line per recipient.
-func writeRecipients(w io.Writer, recipients []recipient) {
-	width := 0
-	for _, r := range recipients {
-		width = max(width, len([]rune(r.Alias)))
+// writeRecipients writes the recipients as a table, with the SMS ids when
+// given (one per recipient, same order).
+func writeRecipients(w io.Writer, recipients []recipient, ids ...int64) {
+	headers := []string{"ALIAS", "NOM", "NUMÉRO"}
+	if ids != nil {
+		headers = append([]string{"SMS"}, headers...)
 	}
-	for _, r := range recipients {
-		name := ""
-		if r.Name != nil {
-			name = *r.Name + "  "
+	var rows [][]string
+	for i, r := range recipients {
+		row := []string{r.Alias, deref(r.Name), r.Number}
+		if ids != nil {
+			row = append([]string{fmt.Sprintf("#%d", ids[i])}, row...)
 		}
-		fmt.Fprintf(w, "  %s  %s%s\n", pad(r.Alias, width), name, r.Number)
+		rows = append(rows, row)
 	}
+	writeTable(w, headers, rows)
 }
 
 // askValid repeats a question until check accepts the answer; the error

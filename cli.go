@@ -86,7 +86,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 
 	pf := root.PersistentFlags()
 	pf.StringVar(&opts.device, "device", os.Getenv("BSMS_DEVICE"), "adresse MAC du téléphone (défaut : $BSMS_DEVICE)")
-	pf.DurationVar(&opts.timeout, "timeout", 30*time.Second, "délai maximal de la commande (de chaque étape pour queue poll)")
+	pf.DurationVar(&opts.timeout, "timeout", 30*time.Second, "délai maximal de la commande (de chaque étape pour queue poll et l'envoi à un groupe)")
 	pf.BoolVar(&opts.json, "json", opts.json, "sortie JSON sur stdout, erreurs comprises")
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 
@@ -276,11 +276,11 @@ func newSendCmd(a *app) *cobra.Command {
 				return err
 			}
 
+			if groupName != "" {
+				return a.sendGroup(cmd.Context(), groupName, recipients, text, enc, n)
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 			defer cancel()
-			if groupName != "" {
-				return a.sendGroup(ctx, groupName, recipients, text, enc, n)
-			}
 			r := recipients[0]
 			details := sendDetails{Alias: r.Alias, Name: r.Name, Number: r.Number, Encoding: enc, Segments: n}
 			if details.Device, err = a.pick(ctx); err != nil {
@@ -334,6 +334,11 @@ func (a *app) printQueued(groupName string, recipients []recipient, list []queue
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("%s pour le groupe %s (#%d à #%d), priorité %s, échéance %s",
 			fmt.Sprintf("%d SMS mis en file", len(list)), groupName, list[0].ID, list[len(list)-1].ID,
 			p, list[0].Deadline.Local().Format("2006-01-02 15:04"))))
+		var b strings.Builder
+		writeRecipients(&b, recipients)
+		for i, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
+			fmt.Fprintf(a.stdout, "  #%d%s\n", list[i].ID, line)
+		}
 	} else {
 		m := list[0]
 		printHuman(a.stdout, ok.Render(fmt.Sprintf("en file #%d (file %s, priorité %s) pour %s, échéance %s",
@@ -389,11 +394,15 @@ func (e groupSendError) Unwrap() error {
 // recipients are not sent.
 func (a *app) sendGroup(ctx context.Context, groupName string, recipients []recipient, text, enc string, n int) error {
 	report := groupReport{Group: groupName, Encoding: enc, Segments: n, Results: []groupResult{}}
+	// --timeout bounds each step (connection, one SMS), as in queue poll, so
+	// that a large group does not end in a spurious unknown result.
+	stepCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
+	defer cancel()
 	var err error
-	if report.Device, err = a.pick(ctx); err != nil {
+	if report.Device, err = a.pick(stepCtx); err != nil {
 		return err
 	}
-	s, release, err := a.openSession(ctx, report.Device)
+	s, release, err := a.openSession(stepCtx, report.Device)
 	if err != nil {
 		return err
 	}
@@ -404,7 +413,10 @@ func (a *app) sendGroup(ctx context.Context, groupName string, recipients []reci
 		res := groupResult{Alias: r.Alias, Number: r.Number, Result: "not_sent"}
 		if !stopped {
 			stepf(a.verbose, "destinataire %d/%d : envoi (%s, %d SMS)", i+1, len(recipients), enc, n)
-			switch err := s.Send(ctx, r.Number, text); {
+			sendCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
+			err := s.Send(sendCtx, r.Number, text)
+			cancel()
+			switch {
 			case err == nil:
 				res.Result = "accepted"
 			case errors.Is(err, errRefused):

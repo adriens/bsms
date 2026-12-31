@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -671,5 +672,24 @@ func TestSendGroup(t *testing.T) {
 	f = &fakePhone{devices: onePhone, sendErr: errRefused}
 	if _, _, code := e.run(f, nil, "send", "--force", "famille", "Repas"); code != 1 || len(f.sent) != 4 {
 		t.Errorf("tous rejetés : %d %v", code, f.sent)
+	}
+
+	// --timeout bounds each SMS, not the whole group.
+	f = &fakePhone{devices: onePhone, onSend: func(ctx context.Context, _, _ string) error {
+		select {
+		case <-time.After(150 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return errUnknown
+		}
+	}}
+	if out, _, code := e.run(f, nil, "send", "--force", "--timeout", "400ms", "famille", "Repas"); code != 0 || len(f.sent) != 4 {
+		t.Errorf("délai par SMS : %d %q", code, out)
+	}
+
+	// Queued without confirmation: the recipients are still listed.
+	out = e.mustRun(f, nil, "send", "--queue", "--force", "famille", "Repas")
+	if !regexp.MustCompile(`(?m)^  #\d+  michele  Michèle  \+687000001$`).MatchString(out) {
+		t.Errorf("--queue --force : %q", out)
 	}
 }

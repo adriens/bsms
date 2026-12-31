@@ -189,7 +189,8 @@ bsms queue priority 12 urgent
 - **Un seul transfert Bluetooth à la fois** sur la machine, quelle que soit la
   base : un `bsms send` immédiat lancé pendant une passe attend son tour, dans
   la limite de son `--timeout`. Avec `queue poll`, `--timeout` borne chaque
-  étape (connexion, envoi d'un SMS), pas la passe.
+  étape (connexion, envoi d'un SMS), pas la passe ; de même pour l'envoi immédiat
+  à un groupe.
 - Téléphone injoignable : seul le SMS en tête compte une tentative, la passe
   s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
   30 s, et immédiatement si un SMS arrive.

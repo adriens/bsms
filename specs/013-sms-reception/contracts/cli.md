@@ -30,6 +30,26 @@ $ bsms inbox fetch --since 7d             # importe aussi les 7 derniers jours (
 - Téléphone occupé au-delà du délai → « téléphone occupé (envoi ou relève en cours) », code 1.
 - JSON : `{"new":2,"seen":14,"stopped_early":false}`.
 
+### `bsms inbox fetch --watch [--interval <durée>]` (FR-008a)
+
+Relève en continu au premier plan, jusqu'à Ctrl-C (code 0). Intervalle : `inbox.interval` par
+défaut, `--interval` de 10s à 1h sinon (hors bornes → code 2).
+
+```console
+$ bsms inbox fetch --watch
+relève toutes les 1m0s (Ctrl-C pour arrêter)
+10:42  marie — Marie Exemple (+687000012)  Oui, à demain !
+10:57  +687000044  STOP  ⚑ désinscription
+```
+
+- Une ligne par nouveau SMS (heure de réception, expéditeur, texte sur une ligne, masqué avec
+  `--mask`) ; rien quand aucun nouveau SMS.
+- `--json` : une ligne JSON par SMS, même objet que `inbox show --json` ; aucune ligne d'en-tête.
+- Relève en échec (téléphone injoignable, occupé) → message sur stderr, la boucle continue.
+- Un `serve` relève déjà la base (réception activée) → « bsms serve relève déjà ces SMS :
+  bsms inbox list pour les lire », code 1.
+- `--since` reste valable : appliqué à la première relève seulement.
+
 ## `bsms inbox list [filtres]`
 
 ```console
@@ -84,6 +104,6 @@ JSON : `{"removed":12}`.
 
 ## `bsms serve` / `bsms queue poll --watch`
 
-- Relève dans la boucle `serve` uniquement (R6). Événements journal : `inbox_fetched`
+- Relève automatique dans la boucle `serve` (R6) ; `queue poll --watch` ne relève pas (`inbox fetch --watch` pour cela). Événements journal : `inbox_fetched`
   (`count`), `sms_received` (`id`), `inbox_failed` (`cause` sans contenu),
   `inbox_unread_restored` (`count`). Jamais de numéro ni de texte (FR-017).

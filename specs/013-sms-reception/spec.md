@@ -20,6 +20,7 @@ SMS reçus par le téléphone appairé, les garder en local et les montrer, pour
 - Q: Les SMS reçus apparaissent-ils dans la console terminal et le tableau de bord web ? → A: Oui pour la console (onglet « Reçus » : liste, détail, filtre par expéditeur) ; sur le web, seulement une carte « SMS reçus 24 h » au tableau de bord, sans page dédiée.
 - Q: Un « STOP » reçu d'un contact le marque-t-il comme refusant les SMS ? → A: Pas automatiquement : le SMS est signalé « demande de désinscription » (liste, détail, console, JSON) et une commande explicite enregistre le refus sur la fiche du contact.
 - Q: bsms suit-il l'état lu / non lu des SMS reçus ? → A: Oui, localement seulement (jamais sur le téléphone) : un SMS est non lu jusqu'à l'ouverture de son détail (`inbox show` ou console) ; compteur de non-lus dans la console et filtre `--unread`.
+- Q: Peut-on relever en continu depuis la CLI, sans `serve` ? → A: Oui : `inbox fetch --watch [--interval <durée>]` relève en boucle au premier plan et affiche chaque nouveau SMS dès sa relève (une ligne JSON par SMS avec `--json`) jusqu'à Ctrl-C ; refusé (code 1) si un `serve` relève déjà la même base.
 - Q: Sous quel nom regrouper la réception dans la CLI ? → A: `bsms inbox` : `inbox fetch [--since <durée>]` (relève ponctuelle), `inbox list`, `inbox show <id>`, `inbox stop <id>` (appliquer une demande de désinscription), `inbox purge` (effacement) ; réglages `inbox.enabled`, `inbox.interval`, `inbox.retention`.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -225,6 +226,10 @@ démo montre des SMS reçus fictifs.
 - **FR-008**: Une commande de relève ponctuelle MUST permettre de relever sans `serve` et MUST
   afficher le nombre de nouveaux SMS enregistrés ; codes de sortie : 0 succès (y compris aucun
   nouveau SMS), 1 échec.
+- **FR-008a**: Une option de la relève ponctuelle MUST permettre de relever en continu au premier
+  plan (intervalle `inbox.interval` par défaut, modifiable), en affichant chaque nouveau SMS dès
+  sa relève, jusqu'à interruption (code 0) ; une relève en échec MUST être signalée sans arrêter
+  la boucle ; l'option MUST être refusée (code 1) quand un `serve` relève déjà la même base.
 - **FR-009**: Une commande MUST lister les SMS reçus, du plus récent au plus ancien, avec filtres
   par expéditeur (numéro, alias, groupe) et par période, une limite de nombre, et une sortie JSON.
 - **FR-010**: Une commande MUST afficher un SMS reçu en entier par son identifiant local, avec une

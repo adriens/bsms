@@ -92,6 +92,7 @@ dépendent toutes les histoires.
 
 - [ ] T026 [P] [US3] inbox_cli_test.go : `inbox fetch` : « N nouveaux SMS (M vus sur le téléphone) », « aucun nouveau SMS » (code 0) ; réception désactivée → code 1 avec la commande d'activation ; téléphone injoignable → code 1 ; `--since 7d` importe un SMS de 3 jours une seule fois ; `--since` > `inbox.retention` → code 2 ; verrou occupé → « téléphone occupé (envoi ou relève en cours) » ; JSON `{"new","seen","stopped_early"}`
 - [ ] T027 [US3] inbox_cli.go : sous-commande `inbox fetch [--since <durée>]` (même verrou et `--timeout` que `queue poll`, même ouverture de session) appelant le fetcher (research.md R5, contracts/cli.md)
+- [ ] T027a [US3] inbox_cli.go, inbox_cli_test.go : `inbox fetch --watch [--interval]` (FR-008a, contracts/cli.md) : une ligne (ou une ligne JSON) par nouveau SMS, échec signalé sans arrêt, refus code 1 si un `serve` relève déjà, `--interval` hors 10s–1h → code 2, arrêt propre sur annulation du contexte
 
 ---
 

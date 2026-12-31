@@ -622,6 +622,43 @@ root). Pour la construire depuis les sources :
 podman build -t localhost/bsms --build-arg VERSION=$(git describe --tags) .
 ```
 
+## Mode démo (`bsms demo`)
+
+Pour découvrir bsms, le présenter ou tester une intégration sans téléphone :
+`bsms demo` lance l'API, l'accueil et le tableau de bord en **simulation**.
+Aucun SMS n'est envoyé, aucun Bluetooth ni D-Bus n'est utilisé.
+
+```bash
+bsms demo                     # http://127.0.0.1:8090/ — identifiants demo / demo
+bsms demo --pace charge       # trafic : calme (≈ 3), normal (≈ 10), charge (≈ 40 SMS/min)
+bsms demo --console           # console plein écran au lieu du journal ; q arrête la démo
+bsms console --demo           # depuis un autre terminal, pendant une démo
+bsms demo --reset             # repart d'une base neuve
+http -a demo:demo POST :8090/messages textMessage[text]=Bonjour phoneNumbers[]=clients
+```
+
+- **Téléphone simulé** : accepte la plupart des SMS en 1 à 3 s, en refuse
+  quelques-uns, donne parfois un résultat inconnu, et se coupe quelques dizaines
+  de secondes toutes les 6 à 12 minutes (première coupure après 2 à 3 minutes) :
+  la file attend, des SMS à échéance courte expirent, puis l'envoi reprend.
+- **Données fictives** : 30 contacts `demo-01` à `demo-30` (+687000001 à
+  +687000030, `@example.nc`, `CRM-0001`…), dont 3 en refus des SMS, les groupes
+  `equipe`, `clients`, `astreinte` et `tous`, et 7 jours d'historique
+  (`--no-history` pour une base vide). Un générateur met en file des messages
+  fictifs par le même chemin que l'API (`--no-traffic` pour l'arrêter).
+- **Base dédiée** : `~/.config/bsms/demo/bsms.db`, marquée comme base de démo
+  et conservée d'une démo à l'autre. `BSMS_DB`, `--device` et `BSMS_DEVICE` sont
+  ignorés : la vraie base n'est jamais ouverte. `bsms demo` refuse d'utiliser ou
+  d'effacer un fichier qui n'est pas une base de démo.
+- **Visible partout** : bannière « SIMULATION » au démarrage, lignes du journal
+  préfixées `démo · ` (`"simulation": true` en `--json`), bandeau et titre
+  `[démo]` sur les pages, `"simulation": true` dans `/health`, bandeau dans la
+  console.
+- **Garde-fou** : sur une base de démo (même via `BSMS_DB`), `bsms send` et
+  `bsms queue poll` refusent d'envoyer (code 1) ; `bsms send --queue --no-poll`
+  met en file, la démo l'enverra en simulation.
+- Port 8090 par défaut, pour tourner à côté d'un vrai `bsms serve` (8080).
+
 ## Recettes
 
 ### Messages personnalisés avec gomplate

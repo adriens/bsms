@@ -9,8 +9,8 @@ technique ne reste ouverte.
   (`phone.go`). `Devices` renvoie un seul appareil fictif, « Téléphone simulé », adresse
   `02:00:00:00:00:00` (adresse administrée localement, jamais attribuée à un vrai appareil).
   `Send` attend un délai tiré entre 1 et 3 s (interrompu par le contexte), puis renvoie `nil`
-  (≈ 85 %), `errRefused` (≈ 6 %) ou `errUnknown` (≈ 3 %) ; le reste se répartit en refus de
-  session (≈ 6 %, comme un téléphone qui coupe le transfert). Les coupures sont des fenêtres
+  (≈ 91 %), `errRefused` (≈ 6 %) ou `errUnknown` (≈ 3 %) ; un envoi en cours quand une coupure
+  commence donne `errUnknown` (transfert interrompu). Les coupures sont des fenêtres
   planifiées : pendant une fenêtre, `Open` échoue comme un téléphone hors de portée.
 - **Rationale**: la passe (`pass.run`, `pass.watch`) traite déjà les refus, les résultats inconnus
   (jamais relancés), les échecs d'ouverture et le délai avant nouvel essai (1 s, 2 s… 30 s). En

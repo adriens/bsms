@@ -71,9 +71,9 @@ Volume : 150 à 400 SMS par jour, ≈ 2 000 lignes ; insertion en une transactio
 | `outages` | prochaine fenêtre de coupure [début, fin) ; recalculée après chaque fenêtre |
 | `now` | horloge injectable |
 
-Comportement de `Send` : accepté ≈ 85 %, `errRefused` ≈ 6 %, `errUnknown` ≈ 3 %, échec de
-transfert ≈ 6 %. Pendant une coupure, `Open` échoue (téléphone injoignable) : la passe applique son
-délai avant nouvel essai.
+Comportement de `Send` : accepté ≈ 91 %, `errRefused` ≈ 6 %, `errUnknown` ≈ 3 % ; un envoi pris
+dans le début d'une coupure donne `errUnknown` (transfert interrompu). Pendant une coupure, `Open`
+échoue (téléphone injoignable) : la passe applique son délai avant nouvel essai.
 
 ## Générateur de trafic (`demoTraffic`, mémoire)
 

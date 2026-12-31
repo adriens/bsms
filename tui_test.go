@@ -46,6 +46,7 @@ var tuiKeys = map[string]tea.KeyPressMsg{
 	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "backspace": {Code: tea.KeyBackspace},
 	"down": {Code: tea.KeyDown}, "up": {Code: tea.KeyUp}, "pgdown": {Code: tea.KeyPgDown}, "pgup": {Code: tea.KeyPgUp},
 	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "ctrl+d": {Code: 'd', Mod: tea.ModCtrl},
+	"delete": {Code: tea.KeyDelete},
 }
 
 // press sends keys: a name of tuiKeys, or text typed one rune at a time. It
@@ -187,7 +188,8 @@ func TestTUIQueue(t *testing.T) {
 	if strings.Index(s, fmt.Sprintf("#%d", urg.ID)) > strings.Index(s, fmt.Sprintf("#%d", low1.ID)) {
 		t.Fatalf("urgent après low :\n%s", s)
 	}
-	tt.wantScreen("en attente 2 · en cours 0", "traitement : aucun", "> #"+fmt.Sprint(urg.ID), "1/2")
+	tt.wantScreen("en attente 2 · en cours 0", "traitement : aucun", "> 1     #"+fmt.Sprint(urg.ID), "1/2",
+		"file · ordre d'envoi", "RANG  SMS  PRIORITÉ")
 
 	// Another process adds an SMS and cancels one: seen at the next tick.
 	other := e.open()
@@ -268,7 +270,7 @@ func TestTUIViewsAndNavigation(t *testing.T) {
 		t.Fatalf("curseur %d", tt.view().cursor)
 	}
 	tt.press("G")
-	tt.wantScreen("38/38", fmt.Sprintf("> #%d", ids[39]))
+	tt.wantScreen("38/38", fmt.Sprintf("> 38    #%d", ids[39]))
 	tt.press("down", "pgdown")
 	if tt.view().cursor != 37 {
 		t.Fatal("dépasse la fin")
@@ -409,14 +411,28 @@ func TestTUIActions(t *testing.T) {
 
 	tt.press("r")
 	tt.wantStatus("rejouer : seulement depuis la DLQ")
-	tt.press("ctrl+d")
-	tt.wantStatus("effacer : seulement depuis l'historique")
+
+	// Priority from the detail, which shows the new one.
+	tt.press("g", "enter", "o", "h", "o")
+	tt.wantStatus(fmt.Sprintf("#%d : priorité high", second.ID))
+	tt.wantScreen(fmt.Sprintf("file › #%d", second.ID), "high")
+	tt.press("esc")
+
 	tt.press("2", "c")
 	tt.wantStatus("annuler : seulement depuis la file")
 	tt.press("ctrl+d", "o")
 	tt.wantStatus(fmt.Sprintf("#%d effacé", first.ID))
 	if _, err := st.get(first.ID); err == nil {
 		t.Fatal("pas effacé")
+	}
+
+	// Suppr erases a pending SMS from the queue, after confirmation.
+	tt.press("1", "delete")
+	tt.wantScreen(fmt.Sprintf("Effacer définitivement #%d ?", second.ID))
+	tt.press("n", "delete", "o")
+	tt.wantStatus(fmt.Sprintf("#%d effacé", second.ID))
+	if _, err := st.get(second.ID); err == nil {
+		t.Fatal("SMS en attente pas effacé")
 	}
 }
 

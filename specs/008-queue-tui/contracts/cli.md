@@ -1,11 +1,11 @@
-# Contract: `bsms tui`
+# Contract: `bsms console` (alias `bsms tui`)
 
 **Feature**: [spec.md](../spec.md) | **Data model**: [data-model.md](../data-model.md)
 
 ## Commande
 
 ```text
-bsms tui [--device MAC] [--timeout 30s]
+bsms console [--device MAC] [--timeout 30s]
 ```
 
 - Ouvre la console plein écran sur la file `default` de `BSMS_DB` (défaut
@@ -20,9 +20,9 @@ bsms tui [--device MAC] [--timeout 30s]
 
 | Cas | Message (stderr) |
 |-----|------------------|
-| stdin ou stdout n'est pas un terminal | `bsms tui demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq` |
+| stdin ou stdout n'est pas un terminal | `bsms console demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq` |
 | `--json` | même message, en JSON (`{"error": …}`) |
-| `--verbose` | `--verbose n'est pas disponible avec bsms tui : la trace brouillerait l'écran` |
+| `--verbose` | `--verbose n'est pas disponible avec bsms console : la trace brouillerait l'écran` |
 
 ### Codes de sortie
 
@@ -37,14 +37,16 @@ bsms tui [--device MAC] [--timeout 30s]
 ```text
 bsms · base ~/.config/bsms/bsms.db · file default · traitement : serve (envoi)
 en attente 3 · en cours 1 · envoyés 42 · DLQ 2                    filtre : famille
-─ file ──────────────────────────────────────────────────────────────── 2/4 ─
-  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT ...
-> #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
-  #19  high      +687000002                  « Bonjour »
+─ file · ordre d'envoi ──────────────────────────────────────────────── 2/4 ─
+  RANG  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT ...
+> 1     #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
+  2     #19  high      +687000002                  « Bonjour »
 ─────────────────────────────────────────────────────────────────────────────
 #17 annulé                                       ?:aide  :vue  /:filtre  q:quitter
 ```
 
+- Vue file : une colonne RANG (position dans l'ordre d'envoi) précède celles de `queue list`, et la
+  priorité est en couleur (urgent rose gras, high violet, low gris).
 - Colonnes et libellés : ceux de `queue list` (file), `queue history` (historique), `queue dlq`
   (DLQ).
 - Ligne d'état : résultat de la dernière action ou passe, ou raison d'un refus.
@@ -75,7 +77,7 @@ en attente 3 · en cours 1 · envoyés 42 · DLQ 2                    filtre : f
 | `c` | file, détail d'un SMS en attente | annuler (confirmation) |
 | `o` | file, détail d'un SMS en attente | priorité : choix `l` low, `h` high, `u` urgent (confirmation) |
 | `r` | DLQ, détail d'un SMS de la DLQ | rejouer (confirmation ; renforcée pour un résultat inconnu) |
-| `Ctrl-D` | historique, DLQ, détail d'un SMS terminé | effacer définitivement (confirmation) |
+| `Suppr`, `Ctrl-D` | toutes les vues et le détail, sauf SMS en cours d'envoi | effacer définitivement (confirmation) |
 | `p` | partout | lancer une passe (refusée si `serve` envoie ou si une passe tourne) |
 | `q`, `Ctrl-C` | partout | quitter (confirmation si une passe tourne) |
 

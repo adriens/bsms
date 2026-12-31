@@ -41,7 +41,8 @@ body:
   - type: input
     id: bureau
     attributes:
-      label: Environnement de bureau
+      label: Environnement de bureau (facultatif)
+      description: Utile en cas de problème d'appairage
       placeholder: KDE Plasma, GNOME, Xfce, aucun (serveur)…
   - type: input
     id: bluez

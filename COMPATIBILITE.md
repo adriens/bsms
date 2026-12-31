@@ -21,12 +21,12 @@ plus.**
 
 ## Téléphones testés
 
-Légende : ✅ fonctionne · ⚠️ fonctionne avec réserve · ❌ ne fonctionne pas ·
-— non testé
+Résultat : ✅ SMS envoyé et reçu · ⚠️ fonctionne avec réserve (voir le retour) ·
+❌ ne fonctionne pas
 
-| Marque | Modèle | Android / surcouche | Distribution | Bureau (KDE, GNOME…) | BlueZ | bsms | `devices` | `check` | Envoi | Nom du réglage | Retour |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Samsung | Galaxy S23 | Android 17 / One UI | Ubuntu 26.04 LTS | KDE Plasma | 5.85 | 0.16.0 | ✅ | ✅ | ✅ | Accès aux messages | @adriens, 2027-01-01 |
+| Téléphone | Android | Linux | bsms | Résultat | Nom du réglage | Retour |
+|---|---|---|---|---|---|---|
+| Samsung Galaxy S23 | 17 (One UI) | Ubuntu 26.04 · BlueZ 5.85 | 0.16.0 | ✅ | Accès aux messages | @adriens, 2027-01-01 |
 
 Remarques sur le Galaxy S23 : la batterie du téléphone est visible ; un SMS
 envoyé apparaît dans le dossier « envoyés » du téléphone en environ 1 s.

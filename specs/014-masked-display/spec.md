@@ -11,6 +11,19 @@ pour le montage et même de manière générale, de ne pas montrer l'intégralit
 contacts, tel que nom de famille et num de tel, juste de montrer un peu… tu vois l'idée ?"
 Priorité retenue : avant la réception des SMS (013), car la démo est proche.
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: En mode masqué, faut-il cacher aussi le texte des SMS ? → A: Seulement le début reste
+  lisible : les 20 premiers caractères, suivis de « … ».
+- Q: En mode masqué, la sortie JSON (`--json`) et les réponses de l'API locale doivent-elles
+  aussi être masquées ? → A: Non : le JSON et l'API restent toujours complets ; seul
+  l'affichage destiné à un humain (texte, console, pages web) est masqué.
+- Q: En mode masqué, que se passe-t-il quand on veut modifier un contact dans la console ? → A:
+  La modification est bloquée ; un message invite à désactiver d'abord le masquage (touche de
+  bascule).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Filmer une démo du CLI sans exposer ses contacts (Priority: P1)
@@ -62,29 +75,29 @@ chaque onglet ; utiliser la touche de bascule et constater le changement immédi
 2. **Given** la console ouverte sans masquage, **When** l'utilisateur appuie sur la touche de
    bascule, **Then** tout l'affichage passe en masqué immédiatement, et l'indicateur « masqué »
    est visible en permanence.
-3. **Given** le mode masqué, **When** l'utilisateur édite une fiche contact, **Then** le
-   formulaire d'édition indique que les vraies valeurs ne sont pas affichées et ne permet pas de
-   les révéler par inadvertance.
+3. **Given** le mode masqué, **When** l'utilisateur demande à modifier, créer ou supprimer un
+   contact, **Then** aucun formulaire ne s'ouvre et un message l'invite à désactiver d'abord le
+   masquage avec la touche de bascule.
 
 ---
 
-### User Story 3 - Masquer le tableau de bord web et l'API locale (Priority: P2)
+### User Story 3 - Masquer le tableau de bord web (Priority: P2)
 
-Lancé en mode masqué, `bsms serve` (ou `bsms demo`) masque les contacts sur les pages web et
-dans les réponses de l'API locale, pour une démonstration dans le navigateur.
+Lancé en mode masqué, `bsms serve` (ou `bsms demo`) masque les contacts sur les pages web, pour
+une démonstration dans le navigateur. L'API locale, destinée aux scripts, reste complète.
 
 **Why this priority**: utile pour une démo complète, mais le web affiche déjà peu de données
 personnelles.
 
 **Independent Test**: lancer `serve` en mode masqué avec des données fictives, ouvrir les pages
-web et appeler l'API : aucun nom de famille complet ni numéro complet.
+web : aucun nom de famille complet ni numéro complet ; appeler l'API : réponses complètes.
 
 **Acceptance Scenarios**:
 
-1. **Given** `serve` lancé en mode masqué, **When** l'utilisateur consulte une page ou la
-   réponse de l'API qui contient un destinataire, **Then** celui-ci est masqué.
+1. **Given** `serve` lancé en mode masqué, **When** l'utilisateur consulte une page web qui
+   contient un destinataire, **Then** celui-ci est masqué.
 2. **Given** `serve` lancé en mode masqué, **When** un script soumet un SMS via l'API, **Then**
-   le SMS est envoyé normalement au vrai numéro.
+   le SMS est envoyé normalement au vrai numéro et la réponse de l'API est complète.
 
 ---
 
@@ -119,10 +132,13 @@ commande de diagnostic indique l'état du mode.
   introuvable) : masqué aussi.
 - Deux contacts dont l'affichage masqué est identique (« Marie D. » et « Marie D. ») : l'alias,
   toujours visible, permet de les distinguer.
-- Sortie JSON en mode masqué : les mêmes champs sont masqués, la structure reste identique.
+- Sortie JSON (`--json`) en mode masqué : elle reste complète, et un avertissement sur la
+  sortie d'erreur rappelle qu'elle n'est pas masquée.
 - Mode masqué activé dans un service lancé en arrière-plan : le service respecte le réglage
   choisi au lancement.
 - Adresse Bluetooth du téléphone (`devices`, `check`) : seule la première moitié reste lisible.
+- Texte de SMS de plus de 20 caractères : coupé après le 20e caractère (sans couper un emoji ou
+  un caractère accentué en deux), suivi de « … ».
 
 ## Requirements *(mandatory)*
 
@@ -146,17 +162,21 @@ commande de diagnostic indique l'état du mode.
   remplacés entièrement par un marqueur de masquage.
 - **FR-007**: L'alias d'un contact et le nom d'un groupe MUST rester lisibles, car l'utilisateur
   les tape dans ses commandes.
-- **FR-008**: Le texte des SMS MUST rester lisible en mode masqué.
-- **FR-009**: Le masquage MUST s'appliquer à toutes les sorties destinées à l'écran : sortie
-  standard, sortie d'erreur, sortie JSON, console plein écran, pages web et réponses de l'API
-  locale.
+- **FR-008**: En mode masqué, le texte d'un SMS MUST être réduit à ses 20 premiers caractères
+  suivis de « … » ; un texte de 20 caractères ou moins reste entier. Le texte envoyé n'est pas
+  modifié.
+- **FR-009**: Le masquage MUST s'appliquer à tout l'affichage destiné à un humain : sortie
+  texte (standard et d'erreur), console plein écran et pages web.
+- **FR-009a**: La sortie JSON (`--json`) et les réponses de l'API locale MUST rester complètes,
+  même en mode masqué ; quand une commande produit du JSON en mode masqué, un avertissement sur
+  la sortie d'erreur MUST rappeler que le JSON n'est pas masqué.
 - **FR-010**: En mode masqué, l'adresse Bluetooth du téléphone MUST ne laisser lisible que sa
   première moitié.
 - **FR-011**: La console MUST proposer une touche qui bascule le masquage pendant l'exécution, et
   afficher en permanence un indicateur quand le masquage est actif.
-- **FR-012**: En mode masqué, la console MUST NOT afficher les vraies valeurs dans les
-  formulaires d'édition ; modifier une fiche MUST demander de quitter le mode masqué ou de saisir
-  la nouvelle valeur sans voir l'ancienne.
+- **FR-012**: En mode masqué, la console MUST NOT ouvrir de formulaire de contact (création,
+  modification, suppression) : elle MUST afficher un message invitant à désactiver d'abord le
+  masquage avec la touche de bascule.
 - **FR-013**: Le tableau de bord web MUST afficher un indicateur quand le masquage est actif.
 - **FR-014**: Le principe III (affichage du numéro et du nom retenus avant envoi) MUST être
   respecté sous forme masquée : la confirmation montre le nom et le numéro masqués.
@@ -177,7 +197,8 @@ commande de diagnostic indique l'état du mode.
 ### Measurable Outcomes
 
 - **SC-001**: En mode masqué, 0 nom de famille complet et 0 numéro complet apparaissent dans
-  l'ensemble des commandes, de la console et du tableau de bord parcourus avec une base de test.
+  l'affichage texte des commandes, dans la console et sur les pages web, parcourus avec une base
+  de test.
 - **SC-002**: L'utilisateur active le masquage pour toute sa séance en une seule action, sans
   rien ajouter à chaque commande.
 - **SC-003**: Sans mode masqué, 100 % des sorties existantes (texte et JSON) sont identiques

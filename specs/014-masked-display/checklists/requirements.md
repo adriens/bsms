@@ -32,4 +32,4 @@
 ## Notes
 
 - Les noms de commandes (`contact list`, `console`, `serve`) sont l'interface utilisateur du CLI, pas des détails d'implémentation.
-- Choix par défaut à confirmer en clarification : alias lisible, texte des SMS lisible, JSON et API masqués, bascule dans la console.
+- Clarifié : texte des SMS réduit à 20 caractères, JSON et API toujours complets (avertissement), modification bloquée dans la console en mode masqué. Restent des choix par défaut : alias lisible, format du numéro masqué.

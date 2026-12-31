@@ -1,5 +1,9 @@
 # bsms
 
+[![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
+[![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
+[![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
+
 Envoie des SMS depuis Linux via un téléphone Android appairé en **Bluetooth** :
 ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
 

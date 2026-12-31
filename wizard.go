@@ -1,0 +1,239 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+var (
+	errAborted   = errors.New("abandon, rien n'est enregistré")
+	errCancelled = errors.New("envoi annulé")
+)
+
+// interactive reports whether questions can be asked: stdin and stderr are
+// terminals. Tests replace it.
+var interactive = func(stdin io.Reader, stderr io.Writer) bool {
+	return isTerminal(stdin) && isTerminal(stderr)
+}
+
+// prompter asks questions on out and reads the answers line by line. A
+// reading goroutine lets Ctrl+C (ctx cancelled) interrupt a pending answer.
+type prompter struct {
+	lines <-chan string
+	out   io.Writer
+}
+
+func newPrompter(in io.Reader, out io.Writer) *prompter {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(in)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	return &prompter{lines: lines, out: out}
+}
+
+// ask shows the question and returns the trimmed answer; end of input or
+// Ctrl+C returns errAborted.
+func (p *prompter) ask(ctx context.Context, question string) (string, error) {
+	fmt.Fprint(p.out, question)
+	select {
+	case <-ctx.Done():
+	case line, ok := <-p.lines:
+		if ok {
+			return strings.TrimSpace(line), nil
+		}
+	}
+	fmt.Fprintln(p.out)
+	return "", errAborted
+}
+
+// confirm asks a yes/no question; def is the answer to an empty line.
+func (p *prompter) confirm(ctx context.Context, question string, def bool) (bool, error) {
+	for {
+		answer, err := p.ask(ctx, question)
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(answer) {
+		case "":
+			return def, nil
+		case "o", "oui", "y", "yes":
+			return true, nil
+		case "n", "non", "no":
+			return false, nil
+		}
+		fmt.Fprintln(p.out, "réponds o (oui) ou n (non)")
+	}
+}
+
+// confirmGroupSend lists the recipients of a group send on the prompter
+// output and asks for confirmation; only "o" or "oui" accept (FR-020).
+func confirmGroupSend(ctx context.Context, p *prompter, group string, recipients []recipient) error {
+	fmt.Fprintf(p.out, "Groupe %s : %s\n", group, plural(len(recipients), "destinataire"))
+	writeRecipients(p.out, recipients)
+	answer, err := p.ask(ctx, fmt.Sprintf("Envoyer à ces %d destinataires ? [o/N] ", len(recipients)))
+	if err != nil {
+		return errCancelled
+	}
+	if a := strings.ToLower(answer); a != "o" && a != "oui" {
+		return errCancelled
+	}
+	return nil
+}
+
+// writeRecipients writes one "  alias  name  number" line per recipient.
+func writeRecipients(w io.Writer, recipients []recipient) {
+	width := 0
+	for _, r := range recipients {
+		width = max(width, len([]rune(r.Alias)))
+	}
+	for _, r := range recipients {
+		name := ""
+		if r.Name != nil {
+			name = *r.Name + "  "
+		}
+		fmt.Fprintf(w, "  %s  %s%s\n", pad(r.Alias, width), name, r.Number)
+	}
+}
+
+// askValid repeats a question until check accepts the answer; the error
+// (with the rule) is shown before asking again.
+func (p *prompter) askValid(ctx context.Context, question string, check func(string) (string, error)) (string, error) {
+	for {
+		answer, err := p.ask(ctx, question)
+		if err != nil {
+			return "", err
+		}
+		value, err := check(answer)
+		if err == nil {
+			return value, nil
+		}
+		fmt.Fprintln(p.out, "  "+strings.ReplaceAll(err.Error(), "\n", "\n  "))
+	}
+}
+
+// contactWizard asks the fields of a new contact, each validated like the
+// command line, then records it after a summary (FR-018).
+func contactWizard(ctx context.Context, p *prompter, st *store) (contact, error) {
+	alias, err := p.askValid(ctx, "Alias (ex. michele) : ", func(s string) (string, error) {
+		if err := validAlias(s, "alias"); err != nil {
+			return "", err
+		}
+		return s, checkFree(st.db, s, "")
+	})
+	if err != nil {
+		return contact{}, err
+	}
+	country, err := getSetting(st.db, "country")
+	if err != nil {
+		return contact{}, err
+	}
+	number, err := p.askValid(ctx, "Numéro (ex. +687000001) : ", func(s string) (string, error) {
+		n, warning, err := normalizeContactNumber(s, country)
+		if err != nil {
+			return "", err
+		}
+		if raw, _ := normalizeNumber(s); raw != n {
+			fmt.Fprintf(p.out, "  → %s (indicatif %s)\n", n, country)
+		}
+		if warning != "" {
+			fmt.Fprintln(p.out, "  avertissement : "+warning)
+		}
+		return n, nil
+	})
+	if err != nil {
+		return contact{}, err
+	}
+	name, err := p.askValid(ctx, "Nom affiché [facultatif] : ", func(s string) (string, error) { return s, validName(s) })
+	if err != nil {
+		return contact{}, err
+	}
+	note, err := p.askValid(ctx, "Note [facultatif] : ", func(s string) (string, error) { return s, validNote(s) })
+	if err != nil {
+		return contact{}, err
+	}
+	var groups []string
+	existing, err := names(st.db, false, true)
+	if err != nil {
+		return contact{}, err
+	}
+	if len(existing) > 0 {
+		answer, err := p.askValid(ctx, fmt.Sprintf("Groupes [facultatif, existants : %s] : ", strings.Join(existing, ", ")),
+			func(s string) (string, error) {
+				_, err := findGroupIDs(st.db, strings.Fields(s))
+				return s, err
+			})
+		if err != nil {
+			return contact{}, err
+		}
+		groups = strings.Fields(answer)
+	}
+	fmt.Fprintln(p.out)
+	writeFields(p.out, [2]string{"alias", alias}, [2]string{"nom", name}, [2]string{"numéro", number},
+		[2]string{"note", note}, [2]string{"groupes", strings.Join(groups, ", ")})
+	if ok, err := p.confirm(ctx, "Enregistrer ? [O/n] ", true); err != nil || !ok {
+		return contact{}, errAborted
+	}
+	c, _, err := st.addContact(contactInput{Alias: &alias, Number: &number, Name: &name, Note: &note}, groups)
+	return c, err
+}
+
+// groupWizard asks the name, description and members of a new group;
+// "?text" lists the matching contacts (FR-018).
+func groupWizard(ctx context.Context, p *prompter, st *store) (group, error) {
+	name, err := p.askValid(ctx, "Nom du groupe (ex. famille) : ", func(s string) (string, error) {
+		if err := validAlias(s, "nom de groupe"); err != nil {
+			return "", err
+		}
+		return s, checkFree(st.db, s, "")
+	})
+	if err != nil {
+		return group{}, err
+	}
+	desc, err := p.askValid(ctx, "Description [facultatif] : ", func(s string) (string, error) { return s, validDescription(s) })
+	if err != nil {
+		return group{}, err
+	}
+	var aliases []string
+	for {
+		answer, err := p.ask(ctx, "Membres [alias séparés par des espaces, ?texte pour chercher] : ")
+		if err != nil {
+			return group{}, err
+		}
+		if strings.HasPrefix(answer, "?") {
+			list, err := st.listContacts(strings.TrimSpace(answer[1:]))
+			if err != nil {
+				return group{}, err
+			}
+			if len(list) == 0 {
+				fmt.Fprintln(p.out, "  aucun contact")
+			}
+			var rs []recipient
+			for _, c := range list {
+				rs = append(rs, contactRecipient(c))
+			}
+			writeRecipients(p.out, rs)
+			continue
+		}
+		aliases = strings.Fields(answer)
+		if _, err := contactIDs(st.db, aliases); err != nil {
+			fmt.Fprintln(p.out, "  "+strings.ReplaceAll(err.Error(), "\n", "\n  "))
+			continue
+		}
+		break
+	}
+	fmt.Fprintln(p.out)
+	writeFields(p.out, [2]string{"groupe", name}, [2]string{"description", desc},
+		[2]string{"membres", joinLabels(aliases)})
+	if ok, err := p.confirm(ctx, "Enregistrer ? [O/n] ", true); err != nil || !ok {
+		return group{}, errAborted
+	}
+	return st.createGroup(name, desc, aliases)
+}

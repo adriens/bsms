@@ -53,10 +53,12 @@ func (e sendError) Error() string { return e.err.Error() }
 func (e sendError) Unwrap() error { return e.err }
 
 type sendDetails struct {
-	Device   string `json:"device"`
-	Number   string `json:"number"`
-	Encoding string `json:"encoding"`
-	Segments int    `json:"segments"`
+	Device   string  `json:"device"`
+	Alias    string  `json:"alias,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Number   string  `json:"number"`
+	Encoding string  `json:"encoding"`
+	Segments int     `json:"segments"`
 }
 
 func exitCode(err error) int {
@@ -98,12 +100,26 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			}{err.Error(), exitCode(err), pe.sum})
 			return
 		}
+		var gr groupSendError
+		if errors.As(err, &gr) {
+			printJSON(stdout, struct {
+				Error string `json:"error"`
+				Code  int    `json:"code"`
+				groupReport
+			}{err.Error(), exitCode(err), gr.report})
+			return
+		}
 		out := struct {
-			Error  string `json:"error"`
-			Code   int    `json:"code"`
-			Result string `json:"result,omitempty"`
+			Error       string   `json:"error"`
+			Code        int      `json:"code"`
+			Suggestions []string `json:"suggestions,omitempty"`
+			Result      string   `json:"result,omitempty"`
 			*sendDetails
 		}{Error: err.Error(), Code: exitCode(err)}
+		var nf notFoundError
+		if errors.As(err, &nf) {
+			out.Error, out.Suggestions = nf.message(), nf.suggestions
+		}
 		var se sendError
 		if errors.As(err, &se) {
 			out.Result = se.result

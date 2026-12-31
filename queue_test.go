@@ -346,3 +346,19 @@ func TestWatchJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchHidesAlias(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	e.mustRun(&fakePhone{}, nil, "send", "--queue", "--force", "famille", "Repas")
+	defer func(s func(context.Context, time.Duration) error) { watchSleep = s }(watchSleep)
+	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
+	for _, args := range [][]string{{"--json"}, {}} {
+		out, errOut, _ := e.run(&fakePhone{devices: onePhone}, nil, append([]string{"queue", "poll", "--watch", "--verbose"}, args...)...)
+		for _, s := range []string{"michele", "famille", "687000", "Repas"} {
+			if strings.Contains(out+errOut, s) {
+				t.Errorf("%q dans le journal : %q %q", s, out, errOut)
+			}
+		}
+	}
+}

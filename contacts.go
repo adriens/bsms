@@ -851,7 +851,7 @@ func (st *store) resolve(name string) (recipients []recipient, groupName string,
 		}
 	}
 	if len(recipients) == 0 {
-		return nil, g.Name, usagef("le groupe %s est vide : ajoute des membres avec bsms group add %s <alias>", g.Name, g.Name)
+		return nil, g.Name, usagef("le groupe %s est vide", g.Name)
 	}
 	return recipients, g.Name, nil
 }

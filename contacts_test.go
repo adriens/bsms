@@ -1,8 +1,11 @@
 package main
 
 import (
+	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidAlias(t *testing.T) {
@@ -101,5 +104,37 @@ func TestSettings(t *testing.T) {
 	st.unsetSetting("country")
 	if all, _ := st.settings(); all["country"] != nil {
 		t.Error("country toujours défini")
+	}
+}
+
+func TestAddressBookPerformance(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	err := st.inTx(func(tx *sql.Tx) error {
+		for i := range 1000 {
+			alias := fmt.Sprintf("contact%04d", i)
+			if _, err := tx.Exec(`INSERT INTO contact (alias, key, number, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+				alias, alias, fmt.Sprintf("+687%06d", i), ts(e.clock.now()), ts(e.clock.now())); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	list, err := st.listContacts("tact00")
+	if err != nil || len(list) != 100 {
+		t.Fatalf("%d %v", len(list), err)
+	}
+	if _, _, err := st.resolve("contat0001"); err == nil {
+		t.Fatal("alias inconnu résolu")
+	}
+	if c, err := completions(st.db, "contact09", true, true); err != nil || len(c) != 100 {
+		t.Fatalf("%d %v", len(c), err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("%v pour 1 000 contacts", d)
 	}
 }

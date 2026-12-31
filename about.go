@@ -15,6 +15,7 @@ import (
 
 const (
 	repoURL    = "https://github.com/adriens/bsms"
+	tagline    = "SMS depuis Linux, via un téléphone en Bluetooth"
 	brewCask   = "adriens/tap/bsms"
 	dockerRepo = "rastadidi/bsms"
 )
@@ -30,7 +31,12 @@ type buildInfo struct {
 	Version    string `json:"version"`
 	Commit     string `json:"commit,omitempty"`
 	Date       string `json:"date,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	CommitTime string `json:"commit_time,omitempty"`
+	Modified   *bool  `json:"modified,omitempty"`
+	BuiltBy    string `json:"built_by,omitempty"`
 	Go         string `json:"go"`
+	Compiler   string `json:"compiler"`
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
 	Repository string `json:"repository"`
@@ -41,15 +47,23 @@ type buildInfo struct {
 // currentBuild reads the version set by -ldflags and the VCS data that the
 // Go toolchain stamps in the binary.
 func currentBuild() buildInfo {
-	b := buildInfo{Name: "bsms", Version: displayVersion(version), Go: runtime.Version(),
-		OS: runtime.GOOS, Arch: runtime.GOARCH, Repository: repoURL, Homebrew: brewCask, Docker: dockerRepo}
+	b := buildInfo{Name: "bsms", Version: displayVersion(version), BuiltBy: builtBy, Go: runtime.Version(),
+		Compiler: runtime.Compiler, OS: runtime.GOOS, Arch: runtime.GOARCH, Repository: repoURL,
+		Homebrew: brewCask, Docker: dockerRepo}
 	if info, ok := debug.ReadBuildInfo(); ok {
+		// go install module@v1.2.3 sets no -ldflags, but records the version.
+		if version == "" && strings.HasPrefix(info.Main.Version, "v") {
+			b.Version = displayVersion(info.Main.Version)
+		}
 		for _, s := range info.Settings {
 			switch s.Key {
 			case "vcs.revision":
-				b.Commit = s.Value[:min(7, len(s.Value))]
+				b.Revision, b.Commit = s.Value, s.Value[:min(7, len(s.Value))]
 			case "vcs.time":
-				b.Date = s.Value[:min(10, len(s.Value))]
+				b.CommitTime, b.Date = s.Value, s.Value[:min(10, len(s.Value))]
+			case "vcs.modified":
+				modified := s.Value == "true"
+				b.Modified = &modified
 			}
 		}
 	}
@@ -78,14 +92,41 @@ func newVersionCmd(a *app) *cobra.Command {
 		Example: "  bsms version\n  bsms version --json",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(*cobra.Command, []string) error {
-			v := displayVersion(version)
+			b := currentBuild()
 			if a.opts.json {
-				return printJSON(a.stdout, map[string]string{"version": v})
+				return printJSON(a.stdout, b)
 			}
-			_, err := fmt.Fprintln(a.stdout, "bsms", v)
+			_, err := fmt.Fprint(a.stdout, versionText(b))
 			return err
 		},
 	}
+}
+
+// versionText lays out the build like goreleaser and other Go tools: name,
+// description and link, then one aligned line per detail. The first line,
+// "bsms 1.2.3", stays the one scripts read.
+func versionText(b buildInfo) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s %s\n%s\n%s\n\n", b.Name, b.Version, tagline, b.Repository)
+	tree := ""
+	if b.Modified != nil {
+		tree = map[bool]string{false: "propre", true: "modifié"}[*b.Modified]
+	}
+	for _, r := range [][2]string{
+		{"version", b.Version},
+		{"commit", b.Revision},
+		{"arbre", tree},
+		{"date du commit", b.CommitTime},
+		{"construit par", b.BuiltBy},
+		{"go", b.Go},
+		{"compilateur", b.Compiler},
+		{"plateforme", b.OS + "/" + b.Arch},
+	} {
+		if r[1] != "" {
+			fmt.Fprintf(&sb, "%-15s %s\n", r[0], r[1])
+		}
+	}
+	return sb.String()
 }
 
 func newAboutCmd(a *app) *cobra.Command {
@@ -234,7 +275,7 @@ func gradientLogo() []string {
 func aboutCard(b buildInfo, st styles) string {
 	lines := gradientLogo()
 	lines[len(lines)-1] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
-	lines = append(lines, st.header.Render("SMS depuis Linux, via un téléphone en Bluetooth"), "")
+	lines = append(lines, st.header.Render(tagline), "")
 
 	build := b.Go + " · " + b.OS + "/" + b.Arch
 	rows := [][2]string{}

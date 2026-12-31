@@ -12,11 +12,16 @@ func TestVersionAndAbout(t *testing.T) {
 	version = "v1.2.3"
 
 	out, _, code := runCLI(t, &fakePhone{}, nil, "version")
-	if code != 0 || out != "bsms 1.2.3\n" {
+	if code != 0 || !strings.HasPrefix(out, "bsms 1.2.3\n") {
 		t.Errorf("version : code %d, %q", code, out)
 	}
+	for _, want := range []string{repoURL, "\nversion         1.2.3\n", "\ncompilateur     gc\n", "\nplateforme      "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("version : %q absent de %q", want, out)
+		}
+	}
 	out, _, _ = runCLI(t, &fakePhone{}, nil, "version", "--json")
-	if m := decode(t, out); m["version"] != "1.2.3" {
+	if m := decode(t, out); m["version"] != "1.2.3" || m["compiler"] != "gc" || m["os"] == "" {
 		t.Errorf("version --json : %v", m)
 	}
 

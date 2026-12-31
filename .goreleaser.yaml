@@ -14,7 +14,7 @@ builds:
     goarm: ["7"]
     flags: [-trimpath]
     ldflags:
-      - -s -w -X main.version={{.Version}}
+      - -s -w -X main.version={{.Version}} -X main.builtBy=goreleaser
 
 archives:
   - formats: [tar.gz]

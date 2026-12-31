@@ -8,6 +8,13 @@
 
 **Input**: User description: "une animation qui logge le poll de manière élégante : indicateur animé (attente, connexion, envoi), progression pendant une passe, récapitulatif en tableau à la fin ; journal inchangé hors terminal et avec --json"
 
+## Clarifications
+
+### Session 2026-12-31
+
+- Q: L'affichage animé montre-t-il les destinataires (alias, numéro) ou seulement `#n` ? → A: Seulement `#n`, la priorité, l'état et la cause, sans contact, comme le journal actuel (principe II, sans amendement).
+- Q: L'affichage animé est-il actif par défaut dans un terminal ? → A: Oui, par défaut dans un terminal ; `--plain` force le journal brut (pas de réglage persistant).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Suivre une passe en direct (Priority: P1)
@@ -134,10 +141,12 @@ format actuel ; lancer avec `--json` ; lancer dans un terminal avec l'option de 
   ligne de résumé actuelle.
 - **FR-006**: La ligne animée, les lignes définitives et le récapitulatif MUST NOT contenir de
   numéro, d'alias, de nom ni de texte de SMS (principe II : c'est la sortie de
-  `queue poll --watch`) ; seuls l'identifiant `#n`, la priorité, l'état et la cause sont permis.
+  `queue poll --watch`) ; seuls l'identifiant `#n`, la priorité, l'état et la cause sont permis,
+  dans un terminal comme hors terminal. Pour voir les destinataires : `bsms queue list`.
 - **FR-007**: Hors terminal, avec `--json`, avec `--plain` ou avec `TERM=dumb`, la sortie MUST
   être identique à celle d'avant la fonctionnalité (même format, même flux).
-- **FR-008**: Une option `--plain` MUST forcer le journal brut dans un terminal.
+- **FR-008**: L'affichage animé MUST être actif par défaut dans un terminal ; une option `--plain`
+  MUST forcer le journal brut. Aucun réglage persistant n'est prévu.
 - **FR-009**: À l'arrêt (fin normale, Ctrl-C, SIGTERM, erreur), l'affichage MUST effacer la
   ligne animée et rétablir le curseur avant toute autre sortie.
 - **FR-010**: Les codes de sortie, l'ordre d'envoi, les nouvels essais et le traitement des

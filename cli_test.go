@@ -464,7 +464,7 @@ func TestQueueManage(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[0], "SMS  PRIORITÉ  DESTINATAIRE  TEXTE") ||
 		!regexp.MustCompile(`^#3 +urgent +\+687000003`).MatchString(lines[1]) ||
-		!regexp.MustCompile(`« premier SMS assez lo… » +\d{4}-`).MatchString(lines[2]) {
+		!regexp.MustCompile(`« premier SMS assez lo… » +\d\d:\d\d +\d{4}-`).MatchString(lines[2]) {
 		t.Errorf("list %q", out)
 	}
 	if out, _, code := e.run(f, nil, "queue", "cancel", "2"); code != 0 || out != "#2 annulé\n" {

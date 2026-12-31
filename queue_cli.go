@@ -429,9 +429,9 @@ func smsRecipient(m queuedSMS) string {
 }
 
 var (
-	pendingHeaders = []string{"SMS", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "ÉTAT", "ÉCHÉANCE", "TENTATIVES", "ERREUR"}
-	historyHeaders = []string{"SMS", "ÉTAT", "FIN", "DESTINATAIRE", "TEXTE"}
-	dlqHeaders     = []string{"SMS", "ÉTAT", "FIN", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "TENTATIVES", "ERREUR", "REJOUÉ"}
+	pendingHeaders = []string{"SMS", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "ÉTAT", "SOUMIS", "ÉCHÉANCE", "TENTATIVES", "ERREUR"}
+	historyHeaders = []string{"SMS", "ÉTAT", "SOUMIS", "FIN", "DESTINATAIRE", "TEXTE"}
+	dlqHeaders     = []string{"SMS", "ÉTAT", "SOUMIS", "FIN", "PRIORITÉ", "DESTINATAIRE", "TEXTE", "TENTATIVES", "ERREUR", "REJOUÉ"}
 )
 
 func (r renderer) pendingRow(m queuedSMS) []string {
@@ -440,7 +440,7 @@ func (r renderer) pendingRow(m queuedSMS) []string {
 		state = r.state(m)
 	}
 	return []string{fmt.Sprintf("#%d", m.ID), m.Priority.String(), smsRecipient(m), preview(m.Text), state,
-		r.when(m.Deadline), attempts(m), deref(m.LastError)}
+		r.when(m.EnqueuedAt), r.when(m.Deadline), attempts(m), deref(m.LastError)}
 }
 
 // attempts is empty for an SMS never tried.
@@ -455,11 +455,11 @@ func (r renderer) finishedAt(m queuedSMS) string {
 	if m.FinishedAt == nil {
 		return ""
 	}
-	return m.FinishedAt.Local().Format("2006-01-02 15:04")
+	return r.when(*m.FinishedAt)
 }
 
 func (r renderer) historyRow(m queuedSMS) []string {
-	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), smsRecipient(m), preview(m.Text)}
+	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.when(m.EnqueuedAt), r.finishedAt(m), smsRecipient(m), preview(m.Text)}
 }
 
 func (r renderer) dlqRow(m queuedSMS) []string {
@@ -467,6 +467,6 @@ func (r renderer) dlqRow(m queuedSMS) []string {
 	if m.ReplayedAs != nil {
 		replayed = fmt.Sprintf("#%d", *m.ReplayedAs)
 	}
-	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.finishedAt(m), m.Priority.String(),
+	return []string{fmt.Sprintf("#%d", m.ID), r.state(m), r.when(m.EnqueuedAt), r.finishedAt(m), m.Priority.String(),
 		smsRecipient(m), preview(m.Text), fmt.Sprint(m.Attempts), deref(m.LastError), replayed}
 }

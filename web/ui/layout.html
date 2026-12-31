@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
-<title>{{.Title}}</title>
+<title>{{if .Simulation}}[démo] {{end}}{{.Title}}</title>
 <link rel="icon" href="/ui/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/style.css">
 <script src="/ui/htmx.min.js" defer></script>
@@ -15,7 +15,8 @@
 <a href="/" class="brand"><img src="/ui/logo.svg" alt="bsms" width="120" height="40"></a>
 <nav><a href="/">Accueil</a><a href="/dashboard">Tableau de bord</a><a href="/docs/">API</a></nav>
 </header>
-<div id="offline" class="banner" role="alert" hidden>Service injoignable : <code>bsms serve</code> est-il lancé ? Nouvel essai automatique.</div>
+{{if .Simulation}}<div class="banner simulation" role="note">SIMULATION — aucun SMS n'est envoyé ; données fictives</div>
+{{end}}<div id="offline" class="banner" role="alert" hidden>Service injoignable : <code>bsms serve</code> est-il lancé ? Nouvel essai automatique.</div>
 <main>
 {{template "content" .}}
 </main>

@@ -44,15 +44,16 @@ func securityHeaders(w http.ResponseWriter) {
 
 // pageData is what the layout needs, around the data of the page.
 type pageData struct {
-	Title   string
-	Version string
-	Repo    string
-	Data    any
+	Title      string
+	Version    string
+	Repo       string
+	Simulation bool // bsms demo: banner and "[démo]" title (011)
+	Data       any
 }
 
-func renderPage(w http.ResponseWriter, status int, page, title string, data any) {
+func renderPage(w http.ResponseWriter, status int, page, title string, simulation bool, data any) {
 	var buf bytes.Buffer
-	err := uiTemplates[page].Execute(&buf, pageData{title, displayVersion(version), repoURL, data})
+	err := uiTemplates[page].Execute(&buf, pageData{title, displayVersion(version), repoURL, simulation, data})
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "page illisible", nil)
 		return
@@ -140,18 +141,18 @@ func (s *apiServer) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Status = z
-	renderPage(w, http.StatusOK, "index", "bsms", d)
+	renderPage(w, http.StatusOK, "index", "bsms", s.simulation, d)
 }
 
 // htmlNotFound serves a page with a way back to the home page to the browsers,
 // for the addresses that match no route; the API keeps its answers.
-func htmlNotFound(mux *http.ServeMux) http.Handler {
+func htmlNotFound(mux *http.ServeMux, simulation bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := mux.Handler(r); pattern != "" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		mux.ServeHTTP(&notFoundWriter{ResponseWriter: w}, r)
+		mux.ServeHTTP(&notFoundWriter{ResponseWriter: w, simulation: simulation}, r)
 	})
 }
 
@@ -159,7 +160,8 @@ func htmlNotFound(mux *http.ServeMux) http.Handler {
 // (redirects, 405).
 type notFoundWriter struct {
 	http.ResponseWriter
-	replaced bool
+	replaced   bool
+	simulation bool
 }
 
 func (w *notFoundWriter) WriteHeader(code int) {
@@ -172,7 +174,7 @@ func (w *notFoundWriter) WriteHeader(code int) {
 	h.Del("Content-Type")
 	h.Del("Content-Length")
 	h.Del("X-Content-Type-Options")
-	renderPage(w.ResponseWriter, http.StatusNotFound, "notfound", "Page introuvable", nil)
+	renderPage(w.ResponseWriter, http.StatusNotFound, "notfound", "Page introuvable", w.simulation, nil)
 }
 
 func (w *notFoundWriter) Write(b []byte) (int, error) {
@@ -429,7 +431,7 @@ func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "page illisible", nil)
 		return
 	}
-	renderPage(w, http.StatusOK, "dashboard", "Tableau de bord · bsms", d)
+	renderPage(w, http.StatusOK, "dashboard", "Tableau de bord · bsms", s.simulation, d)
 }
 
 func (s *apiServer) liveZone(d dashboardData) (pollZone, string, error) {

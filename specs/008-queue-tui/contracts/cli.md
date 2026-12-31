@@ -22,7 +22,7 @@ bsms console [--device MAC] [--timeout 30s]
 |-----|------------------|
 | stdin ou stdout n'est pas un terminal | `bsms console demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq` |
 | `--json` | même message, en JSON (`{"error": …}`) |
-| `--verbose` | `--verbose n'est pas disponible avec bsms tui : la trace brouillerait l'écran` |
+| `--verbose` | `--verbose n'est pas disponible avec bsms console : la trace brouillerait l'écran` |
 
 ### Codes de sortie
 

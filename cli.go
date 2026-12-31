@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ type app struct {
 	phone          phone
 	newPhone       func(verbose io.Writer) phone
 	verbose        io.Writer // stderr with --verbose, nil otherwise
+	demoDir        string    // folder of the demo database (011)
+	// demoSeen is set once the command opened a demo database: from then
+	// on, no session can be opened on a real phone (research R3).
+	demoSeen bool
+	demoNote string // first status line of the console under bsms demo --console
 }
 
 // pick chooses the phone: --device (or BSMS_DEVICE), otherwise the only
@@ -41,6 +47,7 @@ func (a *app) withStore(fn func(*store) error) error {
 		return err
 	}
 	defer st.Close()
+	a.demoSeen = a.demoSeen || st.demo
 	return fn(st)
 }
 
@@ -55,6 +62,7 @@ func (a *app) withExistingStore(fn func(*store) error) error {
 		return err
 	}
 	defer st.Close()
+	a.demoSeen = a.demoSeen || st.demo
 	return fn(st)
 }
 
@@ -68,14 +76,16 @@ const stepTimeout = "stepTimeout"
 // errNoStore when it is missing; lockDir holds the Bluetooth transfer lock.
 func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bool) (*store, error), lockDir string,
 	opts *options, stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
-	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir, newPhone: newPhone}
+	a := &app{opts: opts, stdin: stdin, stdout: stdout, stderr: stderr, openStore: openStore, lockDir: lockDir, newPhone: newPhone,
+		demoDir: filepath.Join(lockDir, "demo")}
 	cancel := context.CancelFunc(func() {})
 	root := &cobra.Command{
 		Use:   "bsms",
 		Short: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth",
 		Long: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth (profil MAP),\n" +
 			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue), ou par une API\n" +
-			"HTTP locale compatible SMS Gateway (bsms serve).\n\n" +
+			"HTTP locale compatible SMS Gateway (bsms serve). bsms demo montre tout, sans téléphone\n" +
+			"ni aucun SMS réel.\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
 			"BSMS_RETENTION (conservation de l'historique, remplace le réglage retention).\n" +
@@ -88,7 +98,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
   bsms queue list
   bsms contact add rastadidi +687000001 --name "Rastadidi"
   bsms serve
-  bsms console`,
+  bsms console
+  bsms demo`,
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(opts, stderr),
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -117,7 +128,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
-		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newTUICmd(a), newAboutCmd(a), newVersionCmd(a))
+		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newVersionCmd(a))
 	return root
 }
 
@@ -169,6 +180,9 @@ func pickDevice(ctx context.Context, p phone, addr string) (string, error) {
 // openSession takes the transfer lock, then opens a MAP session; release
 // closes both.
 func (a *app) openSession(ctx context.Context, addr string) (s session, release func(), err error) {
+	if _, sim := a.phone.(*simPhone); a.demoSeen && !sim {
+		return nil, nil, errDemoStore
+	}
 	unlock, err := acquireTransferLock(ctx, a.lockDir)
 	if err != nil {
 		return nil, nil, err

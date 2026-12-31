@@ -246,7 +246,7 @@ func (a *app) newPass(st *store, lockWait time.Duration) pass {
 
 // livePass returns a pass drawn on live, counting its events in recap.
 func (a *app) livePass(st *store, lockWait time.Duration, live *liveDisplay, recap *liveSummary) pass {
-	if a.verbose != nil {
+	if _, sim := a.phone.(*simPhone); a.verbose != nil && !sim {
 		a.verbose = live
 		a.phone = a.newPhone(live)
 	}

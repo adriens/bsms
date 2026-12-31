@@ -55,6 +55,7 @@ type logSink struct {
 	st     styles
 	text   slog.Handler
 	day    string
+	prefix string // starts every line: "démo · " in bsms demo
 }
 
 func newLogSink(w io.Writer, pretty bool) *logSink {
@@ -81,6 +82,7 @@ func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.pretty {
+		io.WriteString(l.w, l.prefix)
 		r := slog.NewRecord(at, level, msg, 0)
 		r.AddAttrs(attrs...)
 		l.text.Handle(context.Background(), r)
@@ -89,9 +91,9 @@ func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs 
 	at = at.Local()
 	if day := at.Format(time.DateOnly); day != l.day {
 		l.day = day
-		fmt.Fprintln(l.out, l.st.border.Render("── "+day+" ──"))
+		fmt.Fprintln(l.out, l.prefix+l.st.border.Render("── "+day+" ──"))
 	}
-	fmt.Fprintln(l.out, l.st.disconnected.Render(at.Format(time.TimeOnly))+"  "+
+	fmt.Fprintln(l.out, l.prefix+l.st.disconnected.Render(at.Format(time.TimeOnly))+"  "+
 		levelColors[level].Render(levelNames[level])+"  "+pretty)
 }
 

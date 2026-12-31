@@ -106,6 +106,8 @@ bsms check     # AA:BB:CC:DD:EE:FF : accès aux messages OK (dossiers : inbox, o
 bsms devices                              # téléphones compatibles
 bsms check                                # teste l'accès, sans rien envoyer
 bsms send +687XXXXXX "hello"              # numéro local ou international
+bsms send +33639980001 "Bonjour"          # tout pays, au format international
+bsms send "+44 7700 900001" "Hello"       # espaces, points, tirets, () acceptés
 bsms send --dry-run +687XXXXXX "test"     # affiche le bMessage, sans l'envoyer
 uptime | bsms send +687XXXXXX             # texte lu sur l'entrée standard
 bsms send +687XXXXXX - < message.txt      # « - » : entrée standard
@@ -135,12 +137,13 @@ accepte un alias à la place du numéro.
 ```bash
 bsms config set country +687                  # indicatif des numéros locaux
 bsms contact add rastadidi +687000001 --name "Rastadidi"
+bsms contact add paul "+33 6 39 98 00 01"     # contact à l'étranger
 bsms contact add                              # assistant interactif (terminal)
-bsms contact list rasta                        # filtre sur alias ou nom
+bsms contact list rasta                       # filtre sur alias ou nom
 bsms contact show rastadidi --json
 bsms contact edit rastadidi --number +687000003
 bsms contact rm rastadidi
-bsms send rastadidi "À ce soir"                 # alias au lieu du numéro
+bsms send rastadidi "À ce soir"               # alias au lieu du numéro
 ```
 
 - **Alias** : une lettre d'abord, puis lettres, chiffres, `-`, `_` ou `.`
@@ -154,7 +157,7 @@ bsms send rastadidi "À ce soir"                 # alias au lieu du numéro
 ### Groupes
 
 ```bash
-bsms group create famille rastadidi paul        # ou sans membre, puis :
+bsms group create famille rastadidi paul       # ou sans membre, puis :
 bsms group add famille zoe
 bsms group remove famille paul
 bsms group rename famille proches

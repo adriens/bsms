@@ -192,10 +192,14 @@ func newSendCmd(a *app) *cobra.Command {
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
 			"Le texte est lu sur l'entrée standard s'il est omis ou vaut -.",
 		Example: `  bsms send +687000001 "Bonjour"
+  bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
+  bsms send "+44 7700 900001" "Hello"             # espaces, points, tirets et () acceptés
+  bsms send "+1 (202) 555-0101" "Hi"
   bsms send rastadidi "Bonjour"
   bsms send famille "Repas dimanche à midi"
   uptime | bsms send +687000001
-  bsms send --dry-run 06.00.00.00.01 -- "-1 °C ce matin"
+  bsms send --dry-run +687000001 "Test"           # affiche le bMessage sans l'envoyer
+  bsms send +687000001 -- "-1 °C ce matin"        # « -- » : texte commençant par -
   bsms send --queue --priority urgent --ttl 2h rastadidi "Alerte"
   bsms send --queue --no-poll rastadidi "Plus tard"
   echo ok | bsms send --queue --force famille`,

@@ -547,9 +547,11 @@ func newConfigCmd(a *app) *cobra.Command {
 			"défaut, mot de passe généré au premier lancement de bsms serve (12 caractères minimum).\n" +
 			"bsms config get masque le mot de passe ; bsms config get api.password l'affiche.\n" +
 			"Relance bsms serve après un changement.",
-		Example: "  bsms config set country +687\n  bsms config get\n  bsms config get api.password",
-		Args:    cobra.ArbitraryArgs,
-		RunE:    helpOrUsage(a.opts, a.stderr),
+		Example: "  bsms config set country +687\n" +
+			"  bsms config set country +33   # bsms contact add paul 0639980001 → +33639980001\n" +
+			"  bsms config get\n  bsms config get api.password",
+		Args: cobra.ArbitraryArgs,
+		RunE: helpOrUsage(a.opts, a.stderr),
 	}
 	completeSetting := func(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		if len(args) > 0 {

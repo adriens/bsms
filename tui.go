@@ -230,7 +230,7 @@ func (m *tuiModel) contactName(s queuedSMS) *string {
 		return nil
 	}
 	if c, err := m.st.getContact(*s.Alias); err == nil && c.Number == s.Number {
-		return c.Name
+		return contactRecipient(c).Name
 	}
 	return nil
 }

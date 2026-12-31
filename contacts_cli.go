@@ -20,7 +20,7 @@ func newContactCmd(a *app) *cobra.Command {
 			"comme destinataire de bsms send. Les alias ne tiennent pas compte de la casse et\n" +
 			"partagent leur espace de noms avec les groupes (voir bsms group).\n" +
 			"Les numéros locaux sont convertis avec l'indicatif réglé par bsms config set country.",
-		Example: `  bsms contact add rastadidi +687000001 --name "Rastadidi"
+		Example: `  bsms contact add rastadidi +687000001 --display-name "Rastadidi"
   bsms contact list
   bsms send rastadidi "Bonjour"`,
 		Args: cobra.ArbitraryArgs,
@@ -66,15 +66,71 @@ func (r recipient) labelOrNumber() string {
 	return r.Number
 }
 
+// contactTextFlags are the optional text fields of contact add and edit.
+var contactTextFlags = []struct {
+	name, usage string
+	field       func(*contactInput) **string
+}{
+	{"display-name", "nom affiché (100 caractères au plus ; par défaut « prénom nom », sinon l'alias)",
+		func(in *contactInput) **string { return &in.DisplayName }},
+	{"first-name", "prénom (100 caractères au plus)", func(in *contactInput) **string { return &in.FirstName }},
+	{"last-name", "nom de famille (100 caractères au plus)", func(in *contactInput) **string { return &in.LastName }},
+	{"client-id", "identifiant client, unique (64 caractères au plus, ex. CRM-0001)",
+		func(in *contactInput) **string { return &in.ClientID }},
+	{"email", "adresse e-mail (ex. jeanne@example.nc)", func(in *contactInput) **string { return &in.Email }},
+	{"organization", "organisation (100 caractères au plus)", func(in *contactInput) **string { return &in.Organization }},
+	{"title", "fonction (100 caractères au plus)", func(in *contactInput) **string { return &in.Title }},
+	{"birthday", "anniversaire : AAAA-MM-JJ, ou --MM-JJ sans l'année (--birthday=--12-31)",
+		func(in *contactInput) **string { return &in.Birthday }},
+	{"language", "langue (fr, en, fr-NC…)", func(in *contactInput) **string { return &in.Language }},
+	{"note", "note libre (500 caractères au plus)", func(in *contactInput) **string { return &in.Note }},
+}
+
+// addContactFlags declares the optional fields of contact add and edit;
+// --name stays accepted for --display-name, hidden from the help.
+func addContactFlags(cmd *cobra.Command) {
+	f := cmd.Flags()
+	for _, fl := range contactTextFlags {
+		f.String(fl.name, "", fl.usage)
+	}
+	f.String("name", "", "ancien nom de --display-name")
+	_ = f.MarkHidden("name")
+	f.Bool("sms-opt-out", false, "le contact refuse les SMS (--sms-opt-out=false lève le refus)")
+}
+
+// readContactFlags sets in from the optional fields given on the command
+// line ("" clears a field) and reports whether any was given.
+func readContactFlags(cmd *cobra.Command, in *contactInput) (bool, error) {
+	f := cmd.Flags()
+	if f.Changed("name") && f.Changed("display-name") {
+		return false, usagef("--name et --display-name désignent le même champ : garde --display-name")
+	}
+	changed := false
+	for _, fl := range contactTextFlags {
+		name := fl.name
+		if name == "display-name" && f.Changed("name") {
+			name = "name"
+		}
+		if f.Changed(name) {
+			v, _ := f.GetString(name)
+			*fl.field(in), changed = &v, true
+		}
+	}
+	if f.Changed("sms-opt-out") {
+		v, _ := f.GetBool("sms-opt-out")
+		in.OptOut, changed = &v, true
+	}
+	return changed, nil
+}
+
 func newContactAddCmd(a *app) *cobra.Command {
-	var (
-		name, note string
-		groups     []string
-	)
+	var groups []string
 	cmd := &cobra.Command{
 		Use:   "add [<alias> <numéro>]",
 		Short: "Ajoute un contact (assistant interactif sans argument)",
-		Example: `  bsms contact add rastadidi +687000001 --name "Rastadidi"
+		Example: `  bsms contact add rastadidi +687000001 --display-name "Rastadidi"
+  bsms contact add jeanne +687000001 --first-name Jeanne --last-name Fictive --client-id CRM-0001 \
+    --email jeanne@example.nc --birthday=--12-31 --language fr-NC
   bsms contact add paul +687000002 --group famille --group amis
   bsms contact add`,
 		Args: usageArgs(func(_ *cobra.Command, args []string) error {
@@ -87,7 +143,7 @@ func newContactAddCmd(a *app) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				if !interactive(a.stdin, a.stderr) {
-					return usagef("assistant indisponible hors terminal : bsms contact add <alias> <numéro> [--name N]")
+					return usagef("assistant indisponible hors terminal : bsms contact add <alias> <numéro> [--display-name N]")
 				}
 				return a.withStore(func(st *store) error {
 					c, err := contactWizard(cmd.Context(), newPrompter(a.stdin, a.stderr), st)
@@ -97,7 +153,10 @@ func newContactAddCmd(a *app) *cobra.Command {
 					return a.printContact(c, "", "ajouté")
 				})
 			}
-			in := contactInput{Alias: &args[0], Number: &args[1], Name: &name, Note: &note}
+			in := contactInput{Alias: &args[0], Number: &args[1]}
+			if _, err := readContactFlags(cmd, &in); err != nil {
+				return err
+			}
 			return a.withStore(func(st *store) error {
 				c, warning, err := st.addContact(in, groups)
 				if err != nil {
@@ -107,17 +166,15 @@ func newContactAddCmd(a *app) *cobra.Command {
 			})
 		},
 	}
-	f := cmd.Flags()
-	f.StringVar(&name, "name", "", "nom affiché (100 caractères au plus)")
-	f.StringVar(&note, "note", "", "note libre (500 caractères au plus)")
-	f.StringArrayVar(&groups, "group", nil, "ajoute le contact à ce groupe existant (répétable)")
+	addContactFlags(cmd)
+	cmd.Flags().StringArrayVar(&groups, "group", nil, "ajoute le contact à ce groupe existant (répétable)")
 	return cmd
 }
 
 func newContactListCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:     "list [fragment]",
-		Short:   "Liste les contacts par alias, filtrés sur un fragment d'alias, de nom ou de numéro",
+		Short:   "Liste les contacts par alias, filtrés sur un fragment d'alias, de nom, d'organisation, de numéro ou d'identifiant client",
 		Example: "  bsms contact list\n  bsms contact list rasta\n  bsms contact list --json",
 		Args:    usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -139,9 +196,14 @@ func newContactListCmd(a *app) *cobra.Command {
 				}
 				var rows [][]string
 				for _, c := range list {
-					rows = append(rows, []string{c.Alias, deref(c.Name), c.Number, strings.Join(c.Groups, ", ")})
+					refuses := ""
+					if c.SMSOptOut {
+						refuses = "oui"
+					}
+					rows = append(rows, []string{c.Alias, deref(contactRecipient(c).Name), c.Number,
+						strings.Join(c.Groups, ", "), refuses})
 				}
-				writeTable(a.stdout, []string{"ALIAS", "NOM", "NUMÉRO", "GROUPES"}, rows)
+				writeTable(a.stdout, []string{"ALIAS", "NOM", "NUMÉRO", "GROUPES", "REFUS"}, rows)
 				return nil
 			})
 		},
@@ -155,21 +217,52 @@ func deref(s *string) string {
 	return *s
 }
 
+// contactFields are the fields shown by contact show; empty ones are
+// skipped by writeFields.
 func contactFields(c contact) [][2]string {
-	return [][2]string{{"alias", c.Alias}, {"nom", deref(c.Name)}, {"numéro", c.Number}, {"note", deref(c.Note)},
-		{"groupes", strings.Join(c.Groups, ", ")}}
+	optOut := ""
+	if c.SMSOptOut {
+		optOut = "oui"
+		if c.SMSOptOutAt != nil {
+			optOut += " (depuis le " + c.SMSOptOutAt.Local().Format("2006-01-02 15:04") + ")"
+		}
+	}
+	return [][2]string{{"alias", c.Alias}, {"nom affiché", deref(contactRecipient(c).Name)},
+		{"prénom", deref(c.FirstName)}, {"nom de famille", deref(c.LastName)}, {"numéro", c.Number},
+		{"identifiant client", deref(c.ClientID)}, {"e-mail", deref(c.Email)},
+		{"organisation", deref(c.Organization)}, {"fonction", deref(c.Title)},
+		{"anniversaire", deref(c.Birthday)}, {"langue", deref(c.Language)}, {"refus des SMS", optOut},
+		{"note", deref(c.Note)}, {"groupes", strings.Join(c.Groups, ", ")}}
 }
 
 func newContactShowCmd(a *app) *cobra.Command {
-	return &cobra.Command{
-		Use:               "show <alias>",
-		Short:             "Affiche un contact",
-		Example:           "  bsms contact show rastadidi\n  bsms contact show rastadidi --json",
-		Args:              usageArgs(cobra.ExactArgs(1)),
+	var clientID string
+	cmd := &cobra.Command{
+		Use:   "show <alias> | --client-id <id>",
+		Short: "Affiche un contact, désigné par son alias ou son identifiant client",
+		Example: "  bsms contact show rastadidi\n  bsms contact show rastadidi --json\n" +
+			"  bsms contact show --client-id CRM-0001",
+		Args: usageArgs(func(cmd *cobra.Command, args []string) error {
+			switch {
+			case cmd.Flags().Changed("client-id") && len(args) > 0:
+				return fmt.Errorf("précise l'alias ou --client-id, pas les deux")
+			case !cmd.Flags().Changed("client-id") && len(args) != 1:
+				return fmt.Errorf("attendu : <alias>, ou --client-id <id>")
+			}
+			return nil
+		}),
 		ValidArgsFunction: a.completeNames(true, false, 1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withStore(func(st *store) error {
-				c, err := st.getContact(args[0])
+				var (
+					c   contact
+					err error
+				)
+				if cmd.Flags().Changed("client-id") {
+					c, err = st.getContactByClientID(clientID)
+				} else {
+					c, err = st.getContact(args[0])
+				}
 				if err != nil {
 					return err
 				}
@@ -181,28 +274,37 @@ func newContactShowCmd(a *app) *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().StringVar(&clientID, "client-id", "", "désigne le contact par son identifiant client (casse comprise)")
+	return cmd
 }
 
 func newContactEditCmd(a *app) *cobra.Command {
-	var alias, number, name, note string
+	var alias, number string
 	cmd := &cobra.Command{
 		Use:   "edit <alias>",
-		Short: "Modifie un contact (--name \"\" ou --note \"\" efface le champ)",
+		Short: "Modifie un contact (--champ \"\" efface le champ)",
 		Example: `  bsms contact edit rastadidi --number +687000003
-  bsms contact edit rastadidi --alias didi --name ""`,
+  bsms contact edit rastadidi --alias didi --display-name ""
+  bsms contact edit jeanne --client-id CRM-0001 --email jeanne@example.nc
+  bsms contact edit jeanne --sms-opt-out          # refuse les SMS
+  bsms contact edit jeanne --sms-opt-out=false    # lève le refus`,
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: a.completeNames(true, false, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var in contactInput
-			changed := false
-			for flag, dst := range map[string]**string{"alias": &in.Alias, "number": &in.Number, "name": &in.Name, "note": &in.Note} {
+			changed, err := readContactFlags(cmd, &in)
+			if err != nil {
+				return err
+			}
+			for flag, dst := range map[string]**string{"alias": &in.Alias, "number": &in.Number} {
 				if cmd.Flags().Changed(flag) {
 					v, _ := cmd.Flags().GetString(flag)
 					*dst, changed = &v, true
 				}
 			}
 			if !changed {
-				return usagef("rien à modifier : précise --alias, --number, --name ou --note")
+				return usagef("rien à modifier : précise --alias, --number, --display-name, --first-name, --last-name, " +
+					"--client-id, --email, --organization, --title, --birthday, --language, --note ou --sms-opt-out")
 			}
 			return a.withStore(func(st *store) error {
 				c, warning, err := st.updateContact(args[0], in)
@@ -216,8 +318,7 @@ func newContactEditCmd(a *app) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&alias, "alias", "", "nouvel alias")
 	f.StringVar(&number, "number", "", "nouveau numéro")
-	f.StringVar(&name, "name", "", "nouveau nom affiché")
-	f.StringVar(&note, "note", "", "nouvelle note")
+	addContactFlags(cmd)
 	return cmd
 }
 
@@ -682,7 +783,8 @@ func (a *app) completer(kinds func(pos int) (contacts, groups bool)) cobra.Compl
 func completions(q querier, prefix string, contacts, groups bool) ([]cobra.Completion, error) {
 	var parts []string
 	if contacts {
-		parts = append(parts, `SELECT alias, coalesce(name, number), key FROM contact`)
+		parts = append(parts, `SELECT alias, coalesce(display_name,
+			nullif(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, '')), ''), number), key FROM contact`)
 	}
 	if groups {
 		parts = append(parts, `SELECT name, 'groupe' || coalesce(' : ' || description, ''), key FROM contact_group`)

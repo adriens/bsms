@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -130,7 +131,12 @@ func (e *testEnv) run(f *fakePhone, stdin io.Reader, args ...string) (stdout, st
 		f.verbose = w
 		f.mu.Unlock()
 		return f
-	}, e.openStore, e.lockDir,
+	}, func(create bool) (*store, error) {
+		if !create && storeMissing(e.db) {
+			return nil, errNoStore
+		}
+		return e.openStore()
+	}, e.lockDir,
 		opts, stdin, &out, &errOut)
 	root.SetArgs(args)
 	ctx := e.ctx
@@ -396,7 +402,7 @@ func TestSendQueue(t *testing.T) {
 		t.Errorf("%d SMS en file", len(list))
 	}
 	t.Setenv("BSMS_RETENTION", "jamais")
-	if _, err := defaultStore(); exitCode(err) != 2 {
+	if _, err := defaultStore(true); exitCode(err) != 2 {
 		t.Errorf("BSMS_RETENTION invalide : %v", err)
 	}
 }
@@ -605,15 +611,21 @@ func TestSendAlias(t *testing.T) {
 		t.Errorf("dry-run : %q", errOut)
 	}
 
-	// A literal number does not open the database.
+	// A literal number does not create a missing database.
 	e2 := newTestEnv(t)
-	e2.db = t.TempDir() // not a database
 	f = &fakePhone{devices: onePhone}
 	if _, errOut, code := e2.run(f, nil, "send", "+687000001", "Bonjour"); code != 0 {
 		t.Errorf("numéro littéral : %d %q", code, errOut)
 	}
-	if _, errOut, code := e2.run(f, nil, "send", "michele", "Bonjour"); code != 1 || errOut == "" {
-		t.Errorf("base illisible : %d %q", code, errOut)
+	if !storeMissing(e2.db) {
+		t.Error("base créée par un envoi direct")
+	}
+	// An unreadable database blocks every send: opt-outs cannot be checked.
+	e2.db = t.TempDir()
+	for _, dest := range []string{"+687000001", "michele"} {
+		if _, errOut, code := e2.run(f, nil, "send", dest, "Bonjour"); code != 1 || errOut == "" {
+			t.Errorf("base illisible %s : %d %q", dest, code, errOut)
+		}
 	}
 }
 
@@ -712,5 +724,50 @@ func TestSendGroup(t *testing.T) {
 	out = e.mustRun(f, nil, "send", "--queue", "--no-poll", "--force", "famille", "Repas")
 	if !regexp.MustCompile(`(?m)^#\d+ +michele +Michèle +\+687000001$`).MatchString(out) {
 		t.Errorf("--queue --force : %q", out)
+	}
+}
+
+// US2: a contact who refuses SMS is never sent to by alias nor by number,
+// is excluded from a group, unless --ignore-opt-out.
+func TestSendOptOut(t *testing.T) {
+	e := newTestEnv(t)
+	addressBook(e)
+	f := &fakePhone{devices: onePhone}
+	e.mustRun(f, nil, "contact", "edit", "michele", "--sms-opt-out")
+	for _, dest := range []string{"michele", "+687000001"} {
+		_, errOut, code := e.run(f, nil, "send", dest, "Bonjour")
+		if code != 1 || !strings.Contains(errOut, "Michèle (+687000001) refuse les SMS depuis le "+e.clock.now().Local().Format(time.DateOnly)) ||
+			!strings.Contains(errOut, "--ignore-opt-out") {
+			t.Errorf("%s : %d %q", dest, code, errOut)
+		}
+	}
+	if n, _ := countSMS(e.open()); n != 0 || len(f.sent) != 0 {
+		t.Fatalf("%d SMS en file, envoyés %v", n, f.sent)
+	}
+	out, _, _ := e.run(f, nil, "send", "--dry-run", "famille", "Bonjour")
+	if !strings.Contains(out, "3 destinataires") || !strings.Contains(out, "exclus (refus des SMS) : Michèle (+687000001)") ||
+		strings.Contains(out, "michele  Michèle") {
+		t.Errorf("dry-run : %q", out)
+	}
+	m := decode(t, e.mustRun(f, nil, "send", "--dry-run", "--json", "famille", "Bonjour"))
+	if ex := m["excluded"].([]any); len(ex) != 1 || ex[0].(map[string]any)["alias"] != "michele" {
+		t.Errorf("JSON : %v", m)
+	}
+	out, errOut, code := e.run(f, nil, "send", "--force", "famille", "Bonjour")
+	if code != 0 || slices.Contains(f.sent, "+687000001|Bonjour") || len(f.sent) != 3 ||
+		!strings.Contains(out, "exclus (refus des SMS) : Michèle (+687000001)") {
+		t.Errorf("groupe : %d %q %q %v", code, out, errOut, f.sent)
+	}
+	m = decode(t, e.mustRun(f, nil, "send", "--force", "--queue", "--no-poll", "--json", "famille", "Bonjour"))
+	if ex, _ := m["excluded"].([]any); len(ex) != 1 || len(m["sms"].([]any)) != 3 {
+		t.Errorf("groupe en file JSON : %v", m)
+	}
+	e.mustRun(f, nil, "group", "create", "seule", "michele")
+	if _, errOut, code := e.run(f, nil, "send", "--force", "seule", "Bonjour"); code != 1 || !strings.Contains(errOut, "refus") {
+		t.Errorf("tout exclu : %d %q", code, errOut)
+	}
+	m = decode(t, e.mustRun(f, nil, "send", "--queue", "--no-poll", "--json", "--ignore-opt-out", "michele", "Bonjour"))
+	if sms := m["sms"].(map[string]any); sms["ignore_opt_out"] != true {
+		t.Errorf("--ignore-opt-out : %v", m)
 	}
 }

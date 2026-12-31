@@ -107,7 +107,9 @@ type passSummary struct {
 	Rejected int     `json:"rejected"`
 	Unknown  int     `json:"unknown"`
 	Expired  int     `json:"expired"`
-	Pending  int     `json:"pending"`
+	// Cancelled counts the SMS cancelled because their recipient refuses SMS.
+	Cancelled int `json:"cancelled"`
+	Pending   int `json:"pending"`
 
 	pickErr    error      // no phone could be chosen
 	connectErr error      // the phone could not be reached
@@ -203,6 +205,15 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 			ps.emit(st.event("expired", &expired[i]))
 		}
 		sum.Expired += len(expired)
+		if err != nil {
+			return err
+		}
+		cancelled, err := st.cancelOptedOut()
+		for i := range cancelled {
+			stepf(ps.verbose, "#%d : annulé (%s)", cancelled[i].ID, causeOptOut)
+			ps.emit(st.event("cancelled", &cancelled[i]))
+		}
+		sum.Cancelled += len(cancelled)
 		return err
 	}
 	countPending := func() error {

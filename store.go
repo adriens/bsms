@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,15 @@ type store struct {
 	queue     string
 	path      string // database file, next to which serve keeps its lock
 	schema    int    // schema version after migration
+}
+
+// errNoStore: the database does not exist, and must not be created.
+var errNoStore = errors.New("base absente")
+
+// storeMissing reports whether the database at path does not exist yet.
+func storeMissing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // migrations are applied in order, once each; never edit a published one.
@@ -112,6 +122,34 @@ CREATE TABLE api_message (
 );
 ALTER TABLE sms ADD COLUMN message_id TEXT REFERENCES api_message(id) ON DELETE SET NULL;
 CREATE INDEX sms_message ON sms (message_id);
+`, `
+ALTER TABLE contact RENAME COLUMN name TO display_name;
+ALTER TABLE contact ADD COLUMN first_name TEXT
+	CHECK (first_name IS NULL OR (length(first_name) BETWEEN 1 AND 100 AND first_name = trim(first_name)));
+ALTER TABLE contact ADD COLUMN last_name TEXT
+	CHECK (last_name IS NULL OR (length(last_name) BETWEEN 1 AND 100 AND last_name = trim(last_name)));
+ALTER TABLE contact ADD COLUMN client_id TEXT
+	CHECK (client_id IS NULL OR (length(client_id) BETWEEN 1 AND 64 AND client_id = trim(client_id)));
+ALTER TABLE contact ADD COLUMN email TEXT
+	CHECK (email IS NULL OR (length(email) BETWEEN 3 AND 254 AND email GLOB '?*@?*.?*'
+		AND email NOT GLOB '*[ ]*' AND instr(substr(email, instr(email, '@') + 1), '@') = 0));
+ALTER TABLE contact ADD COLUMN organization TEXT
+	CHECK (organization IS NULL OR (length(organization) BETWEEN 1 AND 100 AND organization = trim(organization)));
+ALTER TABLE contact ADD COLUMN title TEXT
+	CHECK (title IS NULL OR (length(title) BETWEEN 1 AND 100 AND title = trim(title)));
+ALTER TABLE contact ADD COLUMN birthday TEXT
+	CHECK (birthday IS NULL
+		OR (birthday GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(birthday) IS birthday)
+		OR (birthday GLOB '--[0-9][0-9]-[0-9][0-9]' AND date('2000' || substr(birthday, 2)) IS '2000' || substr(birthday, 2)));
+ALTER TABLE contact ADD COLUMN language TEXT
+	CHECK (language IS NULL OR language GLOB '[a-z][a-z]' OR language GLOB '[a-z][a-z][a-z]'
+		OR language GLOB '[a-z][a-z]-[A-Z][A-Z]' OR language GLOB '[a-z][a-z][a-z]-[A-Z][A-Z]'
+		OR language GLOB '[a-z][a-z]-[0-9][0-9][0-9]');
+ALTER TABLE contact ADD COLUMN sms_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (sms_opt_out IN (0, 1));
+ALTER TABLE contact ADD COLUMN sms_opt_out_at TEXT CHECK ((sms_opt_out_at IS NULL) = (sms_opt_out = 0));
+CREATE UNIQUE INDEX contact_client_id ON contact (client_id) WHERE client_id IS NOT NULL;
+CREATE INDEX contact_opt_out ON contact (number) WHERE sms_opt_out = 1;
+ALTER TABLE sms ADD COLUMN ignore_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (ignore_opt_out IN (0, 1));
 `}
 
 // openStore opens (creating it if needed) and migrates the database at path,
@@ -264,10 +302,12 @@ type queuedSMS struct {
 	// Alias and Group are frozen when the SMS is enqueued, for display only.
 	Alias *string `json:"alias"`
 	Group *string `json:"group"`
+	// IgnoreOptOut is set when the send overrode the recipient's opt-out.
+	IgnoreOptOut bool `json:"ignore_opt_out"`
 }
 
 const smsColumns = `id, queue, number, text, encoding, segments, priority, state, enqueued_at,
-	deadline, attempts, last_error, device, finished_at, replay_of, replayed_as, alias, group_name`
+	deadline, attempts, last_error, device, finished_at, replay_of, replayed_as, alias, group_name, ignore_opt_out`
 
 func ts(t time.Time) string { return t.UTC().Format(tsLayout) }
 
@@ -287,7 +327,7 @@ func scanSMS(row scanner) (queuedSMS, error) {
 		replayOf, replayedAs sql.NullInt64
 	)
 	err := row.Scan(&m.ID, &m.Queue, &m.Number, &m.Text, &m.Encoding, &m.Segments, &m.Priority,
-		&m.State, &enq, &dl, &m.Attempts, &lastErr, &dev, &fin, &replayOf, &replayedAs, &alias, &group)
+		&m.State, &enq, &dl, &m.Attempts, &lastErr, &dev, &fin, &replayOf, &replayedAs, &alias, &group, &m.IgnoreOptOut)
 	if err != nil {
 		return m, err
 	}
@@ -392,9 +432,9 @@ func (st *store) insertSMS(tx *sql.Tx, messageID string, rows []queuedRecipient,
 	var ids []int64
 	for _, r := range rows {
 		res, err := tx.Exec(`INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at,
-			deadline, alias, group_name, message_id) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+			deadline, alias, group_name, message_id, ignore_opt_out) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
 			st.queue, r.Number, text, encoding, segments, p, ts(st.now()), ts(deadline), nullable(r.Alias),
-			nullable(r.Group), nullable(messageID))
+			nullable(r.Group), nullable(messageID), r.IgnoreOptOut)
 		if err != nil {
 			return nil, err
 		}
@@ -454,7 +494,21 @@ func (st *store) recoverOrphans() ([]queuedSMS, error) {
 		WHERE queue = ? AND state = 'sending' RETURNING `+smsColumns, ts(st.now()), st.queue)
 }
 
-const sendOrder = `queue = ? AND state = 'pending' AND deadline > ? ORDER BY priority DESC, enqueued_at, id`
+// optedOut matches the SMS whose number refuses SMS, without override (FR-009c).
+const optedOut = `ignore_opt_out = 0 AND number IN (SELECT number FROM contact WHERE sms_opt_out = 1)`
+
+// causeOptOut is the cause of an SMS cancelled because its recipient refuses SMS.
+const causeOptOut = "refus des SMS du destinataire"
+
+const sendOrder = `queue = ? AND state = 'pending' AND deadline > ? AND NOT (` + optedOut + `)
+	ORDER BY priority DESC, enqueued_at, id`
+
+// cancelOptedOut cancels the pending SMS whose recipient refuses SMS, unless
+// the send overrode it; called just before reserving the next SMS.
+func (st *store) cancelOptedOut() ([]queuedSMS, error) {
+	return st.query(`UPDATE sms SET state = 'cancelled', finished_at = ?, last_error = ?
+		WHERE queue = ? AND state = 'pending' AND `+optedOut+` RETURNING `+smsColumns, ts(st.now()), causeOptOut, st.queue)
+}
 
 // head returns the next SMS to send, without reserving it.
 func (st *store) head() (queuedSMS, bool, error) {

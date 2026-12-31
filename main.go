@@ -31,7 +31,7 @@ func main() {
 }
 
 // defaultStore opens $BSMS_DB, by default ~/.config/bsms/bsms.db.
-func defaultStore() (*store, error) {
+func defaultStore(create bool) (*store, error) {
 	// BSMS_RETENTION overrides the setting retention; 0 lets openStore read it.
 	var retention time.Duration
 	if env := os.Getenv("BSMS_RETENTION"); env != "" {
@@ -47,6 +47,9 @@ func defaultStore() (*store, error) {
 			return nil, err
 		}
 		path = filepath.Join(dir, "bsms", "bsms.db")
+	}
+	if !create && storeMissing(path) {
+		return nil, errNoStore
 	}
 	return openStore(path, time.Now, retention)
 }

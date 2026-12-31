@@ -37,7 +37,7 @@
         "tags": [
           "messages"
         ],
-        "description": "Met le message en file pour chaque destinataire (numéro, alias ou groupe du carnet) et répond tout de suite ; bsms serve l'envoie dès que possible.",
+        "description": "Met le message en file pour chaque destinataire (numéro, alias ou groupe du carnet) et répond tout de suite ; bsms serve l'envoie dès que possible. Un numéro ou un alias en refus des SMS donne 400 (« destinataire en refus des SMS : <entrée> ») sauf avec ignoreOptOut ; dans un groupe, les membres en refus sont exclus (400 si tous le sont).",
         "requestBody": {
           "required": true,
           "content": {
@@ -184,7 +184,7 @@
         "tags": [
           "messages"
         ],
-        "description": "Met le message en file pour chaque destinataire (numéro, alias ou groupe du carnet) et répond tout de suite ; bsms serve l'envoie dès que possible.",
+        "description": "Met le message en file pour chaque destinataire (numéro, alias ou groupe du carnet) et répond tout de suite ; bsms serve l'envoie dès que possible. Un numéro ou un alias en refus des SMS donne 400 (« destinataire en refus des SMS : <entrée> ») sauf avec ignoreOptOut ; dans un groupe, les membres en refus sont exclus (400 si tous le sont).",
         "requestBody": {
           "required": true,
           "content": {
@@ -525,6 +525,11 @@
           "isEncrypted": {
             "type": "boolean",
             "const": false
+          },
+          "ignoreOptOut": {
+            "type": "boolean",
+            "default": false,
+            "description": "Extension bsms : passe outre le refus des SMS de tous les destinataires de la requête, pour cet envoi seulement."
           }
         }
       },
@@ -563,7 +568,8 @@
                   "$ref": "#/components/schemas/State"
                 },
                 "error": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Cause d'échec, ou d'annulation (« refus des SMS du destinataire »)."
                 }
               }
             }

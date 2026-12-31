@@ -3,13 +3,16 @@ package main
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -88,6 +91,93 @@ func validText(s, what string, max int, oneLine bool) error {
 func validName(s string) error        { return validText(s, "nom", 100, true) }
 func validNote(s string) error        { return validText(s, "note", 500, false) }
 func validDescription(s string) error { return validText(s, "description", 200, true) }
+
+// oneLine validates a one-line field of at most max characters, without
+// leading or trailing spaces (data-model.md, Contact.first_name).
+func oneLine(what string, max int) func(string) (string, error) {
+	return func(s string) (string, error) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return "", usagef("%s vide : « \"\" » efface le champ", what)
+		}
+		return s, validText(s, what, max, true)
+	}
+}
+
+// normClientID validates a client id (data-model.md, Contact.client_id):
+// case kept, no control character.
+func normClientID(s string) (string, error) {
+	s, err := oneLine("identifiant client", 64)(s)
+	if err != nil {
+		return "", err
+	}
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return "", usagef("identifiant client invalide : caractère de contrôle")
+	}
+	return s, nil
+}
+
+// normEmail validates an e-mail address local@domain.tld and lowercases its
+// domain (data-model.md, Contact.email).
+func normEmail(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	bad := usagef("e-mail invalide : %q (ex. jeanne@example.nc)", s)
+	local, domain, ok := strings.Cut(s, "@")
+	if !ok || local == "" || strings.Contains(domain, "@") || strings.IndexFunc(s, unicode.IsSpace) >= 0 ||
+		utf8.RuneCountInString(s) > 254 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return "", bad
+	}
+	dot := strings.LastIndex(domain, ".")
+	if dot <= 0 || dot == len(domain)-1 || strings.HasPrefix(domain, ".") {
+		return "", bad
+	}
+	return local + "@" + strings.ToLower(domain), nil
+}
+
+var (
+	fullDateRe    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	partialDateRe = regexp.MustCompile(`^--[0-9]{2}-[0-9]{2}$`)
+)
+
+// normBirthday validates a birthday YYYY-MM-DD (a real date, not in the
+// future) or --MM-DD without the year (data-model.md, Contact.birthday).
+func normBirthday(s string, now time.Time) (string, error) {
+	s = strings.TrimSpace(s)
+	bad := usagef("anniversaire invalide : %s (format AAAA-MM-JJ, ou --MM-JJ sans l'année, ex. 1990-12-31)", s)
+	switch {
+	case fullDateRe.MatchString(s):
+		d, err := time.Parse(time.DateOnly, s)
+		if err != nil {
+			return "", bad
+		}
+		if d.After(now) {
+			return "", usagef("anniversaire dans le futur : %s", s)
+		}
+	case partialDateRe.MatchString(s):
+		if _, err := time.Parse(time.DateOnly, "2000"+s[1:]); err != nil {
+			return "", bad
+		}
+	default:
+		return "", bad
+	}
+	return s, nil
+}
+
+var languageRe = regexp.MustCompile(`^(?:[a-zA-Z]{2,3}(?:-[a-zA-Z]{2})?|[a-zA-Z]{2}-[0-9]{3})$`)
+
+// normLanguage validates a language tag (fr, fra, fr-NC, es-419) and
+// normalizes its case (data-model.md, Contact.language).
+func normLanguage(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !languageRe.MatchString(s) {
+		return "", usagef("langue invalide : %q (ex. fr, en, fr-NC)", s)
+	}
+	lang, region, _ := strings.Cut(s, "-")
+	if region == "" {
+		return strings.ToLower(lang), nil
+	}
+	return strings.ToLower(lang) + "-" + strings.ToUpper(region), nil
+}
 
 // knownSettings lists the settings and their validation (FR-021).
 var knownSettings = map[string]func(string) error{
@@ -246,22 +336,58 @@ func (st *store) settings() (map[string]*string, error) {
 	return all, nil
 }
 
-// contact is an entry of the address book.
+// contact is an entry of the address book (data-model.md, Contact).
 type contact struct {
-	ID        int64    `json:"-"`
-	Alias     string   `json:"alias"`
-	Name      *string  `json:"name"`
-	Number    string   `json:"number"`
-	Note      *string  `json:"note"`
-	Groups    []string `json:"groups"`
-	CreatedAt instant  `json:"created_at"`
-	UpdatedAt instant  `json:"updated_at"`
+	ID           int64    `json:"-"`
+	Alias        string   `json:"alias"`
+	DisplayName  *string  `json:"display_name"`
+	FirstName    *string  `json:"first_name"`
+	LastName     *string  `json:"last_name"`
+	Number       string   `json:"number"`
+	ClientID     *string  `json:"client_id"`
+	Email        *string  `json:"email"`
+	Organization *string  `json:"organization"`
+	Title        *string  `json:"title"`
+	Birthday     *string  `json:"birthday"`
+	Language     *string  `json:"language"`
+	SMSOptOut    bool     `json:"sms_opt_out"`
+	SMSOptOutAt  *instant `json:"sms_opt_out_at"`
+	Note         *string  `json:"note"`
+	Groups       []string `json:"groups"`
+	CreatedAt    instant  `json:"created_at"`
+	UpdatedAt    instant  `json:"updated_at"`
 }
 
-// label is the name shown for the contact: its name, or its alias.
+// MarshalJSON adds name (former key of display_name, kept for the existing
+// scripts) and label (the computed display name).
+func (c contact) MarshalJSON() ([]byte, error) {
+	type plain contact
+	return json.Marshal(struct {
+		plain
+		Name  *string `json:"name"`
+		Label string  `json:"label"`
+	}{plain(c), c.DisplayName, c.label()})
+}
+
+// texts are the optional text fields, in the order of contactTextColumns.
+func (c *contact) texts() []**string {
+	return []**string{&c.DisplayName, &c.FirstName, &c.LastName, &c.ClientID, &c.Email, &c.Organization,
+		&c.Title, &c.Birthday, &c.Language, &c.Note}
+}
+
+// fullName is "First Last", either alone, or "".
+func (c contact) fullName() string {
+	return strings.TrimSpace(deref(c.FirstName) + " " + deref(c.LastName))
+}
+
+// label is the name shown for the contact: its display name, else its first
+// and last names, else its alias (data-model.md, « Nom affiché »).
 func (c contact) label() string {
-	if c.Name != nil {
-		return *c.Name
+	if c.DisplayName != nil {
+		return *c.DisplayName
+	}
+	if n := c.fullName(); n != "" {
+		return n
 	}
 	return c.Alias
 }
@@ -425,24 +551,40 @@ func levenshtein(a, b string) int {
 	return prev[len(rb)]
 }
 
-const contactColumns = `id, alias, name, number, note, created_at, updated_at`
+// contactTextColumns are the optional text columns, in the order of texts().
+const contactTextColumns = `display_name, first_name, last_name, client_id, email, organization, title,
+	birthday, language, note`
+
+const contactColumns = `id, alias, number, ` + contactTextColumns + `, sms_opt_out, sms_opt_out_at, created_at, updated_at`
 
 func scanContact(row scanner) (contact, error) {
 	var (
-		c          contact
-		name, note sql.NullString
-		cr, up     string
+		c      contact
+		texts  [10]sql.NullString
+		optAt  sql.NullString
+		cr, up string
 	)
-	if err := row.Scan(&c.ID, &c.Alias, &name, &c.Number, &note, &cr, &up); err != nil {
+	dest := []any{&c.ID, &c.Alias, &c.Number}
+	for i := range texts {
+		dest = append(dest, &texts[i])
+	}
+	dest = append(dest, &c.SMSOptOut, &optAt, &cr, &up)
+	if err := row.Scan(dest...); err != nil {
 		return c, err
 	}
-	if name.Valid {
-		c.Name = &name.String
-	}
-	if note.Valid {
-		c.Note = &note.String
+	for i, p := range c.texts() {
+		if texts[i].Valid {
+			*p = &texts[i].String
+		}
 	}
 	var err error
+	if optAt.Valid {
+		t, err := parseTS(optAt.String)
+		if err != nil {
+			return c, err
+		}
+		c.SMSOptOutAt = &t
+	}
 	if c.CreatedAt, err = parseTS(cr); err != nil {
 		return c, err
 	}
@@ -480,6 +622,27 @@ func findContact(q querier, alias string) (contact, error) {
 	if err != nil {
 		return c, err
 	}
+	return withGroups(q, c)
+}
+
+// findContactByClientID returns the contact of a client id (exact match).
+func findContactByClientID(q querier, id string) (contact, error) {
+	c, err := scanContact(q.QueryRow(`SELECT `+contactColumns+` FROM contact WHERE client_id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, fmt.Errorf("aucun contact avec l'identifiant client %s", id)
+	}
+	if err != nil {
+		return c, err
+	}
+	return withGroups(q, c)
+}
+
+func (st *store) getContactByClientID(id string) (contact, error) {
+	return findContactByClientID(st.db, id)
+}
+
+// withGroups fills the groups of a contact.
+func withGroups(q querier, c contact) (contact, error) {
 	groups, err := groupsOf(q)
 	if err != nil {
 		return c, err
@@ -493,7 +656,7 @@ func findContact(q querier, alias string) (contact, error) {
 func (st *store) getContact(alias string) (contact, error) { return findContact(st.db, alias) }
 
 // listContacts returns the contacts sorted by alias, filtered on a fragment
-// of the alias, name or number.
+// of the alias, names, organization, number or client id (FR-015).
 func (st *store) listContacts(fragment string) ([]contact, error) {
 	rows, err := st.db.Query(`SELECT ` + contactColumns + ` FROM contact ORDER BY key`)
 	if err != nil {
@@ -507,8 +670,7 @@ func (st *store) listContacts(fragment string) ([]contact, error) {
 		if err != nil {
 			return nil, err
 		}
-		if frag == "" || strings.Contains(strings.ToLower(c.Alias), frag) || strings.Contains(c.Number, frag) ||
-			(c.Name != nil && strings.Contains(strings.ToLower(*c.Name), frag)) {
+		if frag == "" || c.matches(frag) {
 			list = append(list, c)
 		}
 	}
@@ -527,29 +689,64 @@ func (st *store) listContacts(fragment string) ([]contact, error) {
 	return list, nil
 }
 
-// contactInput is a contact to add or the fields to change; nil fields are
-// left unchanged, "" clears the name or the note.
-type contactInput struct {
-	Alias, Number, Name, Note *string
+// matches reports whether a lowercase fragment appears in the alias, names,
+// organization, number or client id.
+func (c contact) matches(frag string) bool {
+	for _, s := range []*string{&c.Alias, &c.Number, c.DisplayName, c.FirstName, c.LastName, c.Organization, c.ClientID} {
+		if s != nil && strings.Contains(strings.ToLower(*s), frag) {
+			return true
+		}
+	}
+	return false
 }
 
-// prepare validates the fields set and normalizes the number. It returns the
-// warning of a local number kept as is.
-func (in *contactInput) prepare(q querier) (string, error) {
+// contactInput is a contact to add or the fields to change; nil fields are
+// left unchanged, "" clears an optional field.
+type contactInput struct {
+	Alias, Number                                  *string
+	DisplayName, FirstName, LastName, ClientID     *string
+	Email, Organization, Title, Birthday, Language *string
+	Note                                           *string
+	// OptOut sets (true) or lifts (false) the refusal of SMS.
+	OptOut *bool
+}
+
+// texts are the optional text fields, in the order of contactTextColumns.
+func (in *contactInput) texts() []**string {
+	return []**string{&in.DisplayName, &in.FirstName, &in.LastName, &in.ClientID, &in.Email, &in.Organization,
+		&in.Title, &in.Birthday, &in.Language, &in.Note}
+}
+
+// fieldRules validate and normalize each optional text field, in the order
+// of texts(); the input is never empty.
+func fieldRules(now time.Time) []func(string) (string, error) {
+	return []func(string) (string, error){
+		func(s string) (string, error) { return s, validName(s) },
+		oneLine("prénom", 100), oneLine("nom de famille", 100), normClientID, normEmail,
+		oneLine("organisation", 100), oneLine("fonction", 100),
+		func(s string) (string, error) { return normBirthday(s, now) }, normLanguage,
+		func(s string) (string, error) { return s, validNote(s) },
+	}
+}
+
+// prepare validates the fields set and normalizes the number and the other
+// fields. It returns the warning of a local number kept as is.
+func (in *contactInput) prepare(q querier, now time.Time) (string, error) {
 	if in.Alias != nil {
 		if err := validAlias(*in.Alias, "alias"); err != nil {
 			return "", err
 		}
 	}
-	if in.Name != nil {
-		if err := validName(*in.Name); err != nil {
+	rules := fieldRules(now)
+	for i, p := range in.texts() {
+		if *p == nil || **p == "" {
+			continue
+		}
+		v, err := rules[i](**p)
+		if err != nil {
 			return "", err
 		}
-	}
-	if in.Note != nil {
-		if err := validNote(*in.Note); err != nil {
-			return "", err
-		}
+		*p = &v
 	}
 	if in.Number == nil {
 		return "", nil
@@ -593,10 +790,13 @@ func (st *store) addContact(in contactInput, groups []string) (contact, string, 
 	)
 	err := st.inTx(func(tx *sql.Tx) error {
 		var err error
-		if warning, err = in.prepare(tx); err != nil {
+		if warning, err = in.prepare(tx, st.now()); err != nil {
 			return err
 		}
 		if err := checkFree(tx, *in.Alias, ""); err != nil {
+			return err
+		}
+		if err := checkClientIDFree(tx, in.ClientID, 0); err != nil {
 			return err
 		}
 		ids, err := findGroupIDs(tx, groups)
@@ -604,9 +804,14 @@ func (st *store) addContact(in contactInput, groups []string) (contact, string, 
 			return err
 		}
 		now := ts(st.now())
-		res, err := tx.Exec(`INSERT INTO contact (alias, key, name, number, note, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, *in.Alias, aliasKey(*in.Alias), optional(in.Name), *in.Number,
-			optional(in.Note), now, now)
+		optOut, optOutAt := optOutState(in.OptOut, false, nil, st.now())
+		args := []any{*in.Alias, aliasKey(*in.Alias), *in.Number}
+		for _, p := range in.texts() {
+			args = append(args, optional(*p))
+		}
+		args = append(args, optOut, optAtValue(optOutAt), now, now)
+		res, err := tx.Exec(`INSERT INTO contact (alias, key, number, `+contactTextColumns+`, sms_opt_out,
+			sms_opt_out_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 		if err != nil {
 			return err
 		}
@@ -623,6 +828,44 @@ func (st *store) addContact(in contactInput, groups []string) (contact, string, 
 		return err
 	})
 	return c, warning, err
+}
+
+// optOutState applies a requested change of the refusal of SMS: setting it
+// again keeps its first date (data-model.md, « Transitions du refus »).
+func optOutState(want *bool, cur bool, at *instant, now time.Time) (bool, *instant) {
+	switch {
+	case want == nil:
+		return cur, at
+	case !*want:
+		return false, nil
+	case cur:
+		return true, at
+	}
+	return true, &instant{now.UTC()}
+}
+
+func optAtValue(at *instant) any {
+	if at == nil {
+		return nil
+	}
+	return ts(at.Time)
+}
+
+// checkClientIDFree fails if another contact than self already has the
+// client id set in id (FR-002).
+func checkClientIDFree(q querier, id *string, self int64) error {
+	if id == nil || *id == "" {
+		return nil
+	}
+	var alias string
+	err := q.QueryRow(`SELECT alias FROM contact WHERE client_id = ? AND id != ?`, *id, self).Scan(&alias)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("identifiant client déjà utilisé par %s : %s", alias, *id)
 }
 
 // optional stores a nil or empty optional text as NULL.
@@ -644,7 +887,7 @@ func (st *store) updateContact(alias string, in contactInput) (contact, string, 
 		if err != nil {
 			return err
 		}
-		if warning, err = in.prepare(tx); err != nil {
+		if warning, err = in.prepare(tx, st.now()); err != nil {
 			return err
 		}
 		newAlias := old.Alias
@@ -654,18 +897,28 @@ func (st *store) updateContact(alias string, in contactInput) (contact, string, 
 			}
 			newAlias = *in.Alias
 		}
-		number, name, note := old.Number, old.Name, old.Note
+		if err := checkClientIDFree(tx, in.ClientID, old.ID); err != nil {
+			return err
+		}
+		next := old
 		if in.Number != nil {
-			number = *in.Number
+			next.Number = *in.Number
 		}
-		if in.Name != nil {
-			name = in.Name
+		cur := next.texts()
+		for i, p := range in.texts() {
+			if *p != nil {
+				*cur[i] = *p
+			}
 		}
-		if in.Note != nil {
-			note = in.Note
+		next.SMSOptOut, next.SMSOptOutAt = optOutState(in.OptOut, old.SMSOptOut, old.SMSOptOutAt, st.now())
+		args := []any{newAlias, aliasKey(newAlias), next.Number}
+		for _, p := range cur {
+			args = append(args, optional(*p))
 		}
-		if _, err := tx.Exec(`UPDATE contact SET alias = ?, key = ?, name = ?, number = ?, note = ?, updated_at = ?
-			WHERE id = ?`, newAlias, aliasKey(newAlias), optional(name), number, optional(note), ts(st.now()), old.ID); err != nil {
+		args = append(args, next.SMSOptOut, optAtValue(next.SMSOptOutAt), ts(st.now()), old.ID)
+		if _, err := tx.Exec(`UPDATE contact SET alias = ?, key = ?, number = ?, display_name = ?, first_name = ?,
+			last_name = ?, client_id = ?, email = ?, organization = ?, title = ?, birthday = ?, language = ?, note = ?,
+			sms_opt_out = ?, sms_opt_out_at = ?, updated_at = ? WHERE id = ?`, args...); err != nil {
 			return err
 		}
 		c, err = findContact(tx, newAlias)
@@ -713,7 +966,7 @@ func scanGroup(row scanner) (group, error) {
 
 // members returns the contacts of a group sorted by alias.
 func members(q querier, groupID int64) ([]contact, error) {
-	rows, err := q.Query(`SELECT c.id, c.alias, c.name, c.number, c.note, c.created_at, c.updated_at
+	rows, err := q.Query(`SELECT `+contactColumns+`
 		FROM contact c JOIN group_member m ON m.contact_id = c.id WHERE m.group_id = ? ORDER BY c.key`, groupID)
 	if err != nil {
 		return nil, err
@@ -902,6 +1155,8 @@ type recipient struct {
 	Alias  string  `json:"alias,omitempty"`
 	Name   *string `json:"name,omitempty"`
 	Number string  `json:"number"`
+	// IgnoreOptOut is recorded with the queued SMS (FR-009b).
+	IgnoreOptOut bool `json:"-"`
 }
 
 // label shows the recipient as "Name (+number)", or the number alone.
@@ -915,43 +1170,118 @@ func (r recipient) label() string {
 	return r.Number
 }
 
+// contactRecipient is the recipient of a contact, named by its label unless
+// it is its alias.
 func contactRecipient(c contact) recipient {
-	return recipient{Alias: c.Alias, Name: c.Name, Number: c.Number}
+	r := recipient{Alias: c.Alias, Number: c.Number}
+	if l := c.label(); l != c.Alias {
+		r.Name = &l
+	}
+	return r
+}
+
+// errAllOptedOut: every member of a group refuses SMS.
+var errAllOptedOut = errors.New("aucun destinataire")
+
+// optOutError is a send to a recipient who refuses SMS: exit code 1, HTTP 400.
+type optOutError struct {
+	who   string // label of the recipient: "Name (+number)", or the number
+	alias string // alias of the refusing contact, for the hint
+	since time.Time
+}
+
+func (e optOutError) Error() string {
+	return fmt.Sprintf("%s refuse les SMS depuis le %s ;\npour lever le refus : bsms contact edit %s --sms-opt-out=false\n"+
+		"(ou --ignore-opt-out pour cet envoi seulement)", e.who, e.since.Local().Format("2006-01-02"), e.alias)
+}
+
+// optedOutContact returns a contact of the number who refuses SMS, if any
+// (data-model.md, « Numéro en refus »).
+func optedOutContact(q querier, number string) (contact, bool, error) {
+	c, err := scanContact(q.QueryRow(`SELECT `+contactColumns+` FROM contact
+		WHERE number = ? AND sms_opt_out = 1 ORDER BY key LIMIT 1`, number))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, false, nil
+	}
+	return c, err == nil, err
+}
+
+// checkOptOut fails with optOutError if the number refuses SMS.
+func checkOptOut(q querier, r recipient) error {
+	c, found, err := optedOutContact(q, r.Number)
+	if err != nil || !found {
+		return err
+	}
+	e := optOutError{who: r.label(), alias: c.Alias}
+	if c.SMSOptOutAt != nil {
+		e.since = c.SMSOptOutAt.Time
+	}
+	if r.Alias == "" {
+		e.who = contactRecipient(c).label()
+	}
+	return e
 }
 
 // resolve turns a name into its recipients: a contact, or the members of a
 // group (sorted by alias, one per distinct number). group is the group name.
-func (st *store) resolve(name string) (recipients []recipient, groupName string, err error) {
+// Unless ignoreOptOut, a contact who refuses SMS is an optOutError, and the
+// members of a group who refuse SMS are left out and returned in excluded.
+func (st *store) resolve(name string, ignoreOptOut bool) (recipients []recipient, groupName string,
+	excluded []recipient, err error) {
 	c, err := findContact(st.db, name)
 	if err == nil {
-		return []recipient{contactRecipient(c)}, "", nil
+		r := contactRecipient(c)
+		if !ignoreOptOut {
+			if err := checkOptOut(st.db, r); err != nil {
+				return nil, "", nil, err
+			}
+		}
+		r.IgnoreOptOut = ignoreOptOut
+		return []recipient{r}, "", nil, nil
 	}
 	var nf notFoundError
 	if !errors.As(err, &nf) {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	g, err := scanGroup(st.db.QueryRow(`SELECT `+groupColumns+` FROM contact_group WHERE key = ?`, aliasKey(name)))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", notFound(st.db, name, true, true)
+		return nil, "", nil, notFound(st.db, name, true, true)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	list, err := members(st.db, g.ID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
+	}
+	if len(list) == 0 {
+		return nil, g.Name, nil, usagef("le groupe %s est vide", g.Name)
 	}
 	seen := map[string]bool{}
 	for _, c := range list {
-		if !seen[c.Number] {
-			seen[c.Number] = true
-			recipients = append(recipients, contactRecipient(c))
+		if seen[c.Number] {
+			continue
 		}
+		seen[c.Number] = true
+		r := contactRecipient(c)
+		r.IgnoreOptOut = ignoreOptOut
+		if !ignoreOptOut {
+			_, refuses, err := optedOutContact(st.db, c.Number)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			if refuses {
+				excluded = append(excluded, r)
+				continue
+			}
+		}
+		recipients = append(recipients, r)
 	}
 	if len(recipients) == 0 {
-		return nil, g.Name, usagef("le groupe %s est vide", g.Name)
+		return nil, g.Name, excluded, fmt.Errorf("%w : tous les membres du groupe %s refusent les SMS "+
+			"(--ignore-opt-out pour passer outre)", errAllOptedOut, g.Name)
 	}
-	return recipients, g.Name, nil
+	return recipients, g.Name, excluded, nil
 }
 
 // joinLabels formats a list of names for a message.

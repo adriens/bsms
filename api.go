@@ -235,6 +235,8 @@ type apiRequest struct {
 	ValidUntil   *string         `json:"validUntil"`
 	IsEncrypted  bool            `json:"isEncrypted"`
 	ScheduleAt   json.RawMessage `json:"scheduleAt"`
+	// IgnoreOptOut overrides the recipients' refusal of SMS (bsms extension).
+	IgnoreOptOut bool `json:"ignoreOptOut"`
 }
 
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
@@ -316,7 +318,7 @@ func apiDeadline(req apiRequest, now time.Time) (time.Time, error) {
 // apiRecipients resolves each phoneNumbers entry like bsms send, keeping
 // the first SMS of each number. The first invalid entry fails the request
 // (research R11).
-func apiRecipients(st *store, entries []string) ([]queuedRecipient, error) {
+func apiRecipients(st *store, entries []string, ignoreOptOut bool) ([]queuedRecipient, error) {
 	if len(entries) == 0 || len(entries) > maxAPIRecipients {
 		return nil, badRequestf("phoneNumbers : de 1 à %d destinataires", maxAPIRecipients)
 	}
@@ -329,11 +331,14 @@ func apiRecipients(st *store, entries []string) ([]queuedRecipient, error) {
 		if strings.TrimSpace(entry) == "" {
 			return nil, fail("destinataire vide")
 		}
-		list, group, err := prepareRecipients(st, entry)
+		list, group, _, err := prepareRecipients(st, entry, ignoreOptOut)
 		var ue usageError
 		var nf notFoundError
+		var oo optOutError
 		switch {
-		case errors.As(err, &ue) || errors.As(err, &nf):
+		case errors.As(err, &oo):
+			return nil, fail("destinataire en refus des SMS : " + entry)
+		case errors.As(err, &ue) || errors.As(err, &nf) || errors.Is(err, errAllOptedOut):
 			return nil, fail(err.Error())
 		case err != nil:
 			return nil, err
@@ -401,7 +406,7 @@ func (s *apiServer) enqueue(w http.ResponseWriter, r *http.Request) (apiMessageR
 	if err != nil {
 		return apiMessageRow{}, err
 	}
-	rows, err := apiRecipients(s.st, req.PhoneNumbers)
+	rows, err := apiRecipients(s.st, req.PhoneNumbers, req.IgnoreOptOut)
 	if err != nil {
 		return apiMessageRow{}, err
 	}
@@ -538,7 +543,8 @@ func recipientState(m queuedSMS) (string, *string) {
 	case stateUnknown:
 		return "Processed", text(unknownResult)
 	}
-	return "Cancelled", nil
+	// A user cancel has no cause; a cancel for opt-out has one.
+	return "Cancelled", m.LastError
 }
 
 // messageDoc derives the state of a message from its SMS: Pending if one is

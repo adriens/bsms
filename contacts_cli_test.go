@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // setInteractive simulates (or not) a terminal for the rest of the test.
@@ -221,7 +222,9 @@ func TestContactWizard(t *testing.T) {
 	setInteractive(t, true)
 	e.mustRun(f, nil, "config", "set", "country", "+33")
 	e.mustRun(f, nil, "group", "create", "famille")
-	answers := "2pac\nmichele\nabc\n0639980001\nMichèle\n\namis\nfamille\no\n"
+	// alias, number, first name, last name, display name, e-mail, client id,
+	// other fields, note, groups, confirmation.
+	answers := "2pac\nmichele\nabc\n0639980001\nMichèle\n\n\n\n\n\n\namis\nfamille\no\n"
 	out, errOut, code := e.run(f, strings.NewReader(answers), "contact", "add")
 	if code != 0 || !strings.Contains(errOut, "une lettre d'abord") || !strings.Contains(errOut, "→ +33639980001 (indicatif +33)") ||
 		!strings.Contains(errOut, "groupe introuvable : amis") || !strings.Contains(out, "contact michele ajouté") {
@@ -230,7 +233,22 @@ func TestContactWizard(t *testing.T) {
 	if out := e.mustRun(f, nil, "group", "show", "famille"); !strings.Contains(out, "michele") {
 		t.Errorf("groupe : %q", out)
 	}
-	for _, answers := range []string{"paul\n+687000002\n\n\n\nn\n", "paul\n+687000002\n"} {
+	answers = "zoe\n+687000003\nZoé\nMartin\n\nzoe@\nzoe@example.nc\nCRM-0001\no\nExample SARL\nGérante\n31/12\n--12-31\nfr-NC\n\n\no\n"
+	out, errOut, code = e.run(f, strings.NewReader(answers), "contact", "add")
+	if code != 0 || !strings.Contains(errOut, "Nom affiché [Zoé Martin]") || !strings.Contains(errOut, "e-mail invalide") ||
+		!strings.Contains(errOut, "--12-31") || !strings.Contains(out, "contact zoe ajouté") {
+		t.Errorf("assistant complet : %d %q %q", code, out, errOut)
+	}
+	if out := e.mustRun(f, nil, "contact", "show", "--client-id", "CRM-0001"); !strings.Contains(out, "Zoé Martin") ||
+		!strings.Contains(out, "zoe@example.nc") || !strings.Contains(out, "Example SARL") || !strings.Contains(out, "fr-NC") {
+		t.Errorf("fiche : %q", out)
+	}
+	answers = "lea\n+687000004\n\n\n\n\n CRM-0001 \nCRM-0002\n\n\n\no\n"
+	if _, errOut, code := e.run(f, strings.NewReader(answers), "contact", "add"); code != 0 ||
+		!strings.Contains(errOut, "identifiant client déjà utilisé par zoe") {
+		t.Errorf("identifiant en double : %d %q", code, errOut)
+	}
+	for _, answers := range []string{"paul\n+687000002\n\n\n\n\n\n\n\n\nn\n", "paul\n+687000002\n"} {
 		_, errOut, code := e.run(f, strings.NewReader(answers), "contact", "add")
 		if code != 1 || !strings.Contains(errOut, "abandon, rien n'est enregistré") {
 			t.Errorf("%q : %d %q", answers, code, errOut)
@@ -353,5 +371,70 @@ func TestAPISettings(t *testing.T) {
 	e.mustRun(f, nil, "config", "set", "api.password", "un-mot-de-passe-long")
 	if user, pass, _, _ := st.apiCredentials(); user != "moi" || pass != "un-mot-de-passe-long" {
 		t.Errorf("%q %q", user, pass)
+	}
+}
+
+// US1/US3/US4: the new fields from the command line, --name kept as an alias
+// of --display-name, the client id unique and searchable, validators.
+func TestContactFieldsCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "contact", "add", "jeanne", "+687000001", "--first-name", "Jeanne", "--last-name", "Fictive",
+		"--client-id", " CRM-0001 ", "--email", "Jeanne@Example.NC", "--organization", "Example SARL", "--title", "Gérante",
+		"--birthday=--12-31", "--language", "fr-NC")
+	m := decode(t, e.mustRun(f, nil, "contact", "show", "--client-id", "CRM-0001", "--json"))["contact"].(map[string]any)
+	if m["alias"] != "jeanne" || m["client_id"] != "CRM-0001" || m["display_name"] != nil || m["label"] != "Jeanne Fictive" ||
+		m["name"] != nil || m["email"] != "Jeanne@example.nc" || m["birthday"] != "--12-31" || m["sms_opt_out"] != false {
+		t.Errorf("fiche : %v", m)
+	}
+	e.mustRun(f, nil, "contact", "add", "paul", "+687000002", "--name", "Paulo")
+	if m := decode(t, e.mustRun(f, nil, "contact", "show", "paul", "--json"))["contact"].(map[string]any); m["display_name"] != "Paulo" || m["name"] != "Paulo" {
+		t.Errorf("--name : %v", m)
+	}
+	for _, q := range []string{"CRM-0001", "sarl", "fictive"} {
+		if out := e.mustRun(f, nil, "contact", "list", q); !strings.Contains(out, "jeanne") || strings.Contains(out, "paul") {
+			t.Errorf("recherche %q : %q", q, out)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		msg  string
+	}{
+		{[]string{"contact", "edit", "paul", "--client-id", "CRM-0001"}, 1, "identifiant client déjà utilisé par jeanne"},
+		{[]string{"contact", "show", "--client-id", "CRM-9999"}, 1, "aucun contact avec l'identifiant client CRM-9999"},
+		{[]string{"contact", "show", "paul", "--client-id", "CRM-0001"}, 2, ""},
+		{[]string{"contact", "edit", "paul", "--name", "a", "--display-name", "b"}, 2, ""},
+		{[]string{"contact", "edit", "paul", "--email", "pas-un-mail"}, 2, "e-mail invalide"},
+		{[]string{"contact", "edit", "paul", "--birthday", "1990-02-30"}, 2, "anniversaire invalide"},
+		{[]string{"contact", "edit", "paul", "--birthday", "2999-01-01"}, 2, "anniversaire"},
+		{[]string{"contact", "edit", "paul", "--language", "français"}, 2, ""},
+		{[]string{"contact", "edit", "paul", "--title", "a\nb"}, 2, ""},
+	} {
+		if _, errOut, code := e.run(f, nil, c.args...); code != c.code || !strings.Contains(errOut, c.msg) {
+			t.Errorf("%q : %d %q", c.args, code, errOut)
+		}
+	}
+	e.mustRun(f, nil, "contact", "edit", "jeanne", "--client-id", "", "--email", "")
+	if m := decode(t, e.mustRun(f, nil, "contact", "show", "jeanne", "--json"))["contact"].(map[string]any); m["client_id"] != nil || m["email"] != nil {
+		t.Errorf("effacement : %v", m)
+	}
+	e.mustRun(f, nil, "contact", "edit", "paul", "--client-id", "CRM-0001")   // freed by the clear
+	e.mustRun(f, nil, "contact", "edit", "jeanne", "--client-id", "crm-0001") // case-sensitive
+	// Opt-out: its date is kept when set again, cleared when lifted.
+	e.mustRun(f, nil, "contact", "edit", "jeanne", "--sms-opt-out")
+	at := decode(t, e.mustRun(f, nil, "contact", "show", "jeanne", "--json"))["contact"].(map[string]any)["sms_opt_out_at"]
+	e.clock.add(time.Hour)
+	e.mustRun(f, nil, "contact", "edit", "jeanne", "--sms-opt-out")
+	m = decode(t, e.mustRun(f, nil, "contact", "show", "jeanne", "--json"))["contact"].(map[string]any)
+	if at == nil || m["sms_opt_out_at"] != at || m["sms_opt_out"] != true {
+		t.Errorf("refus reposé : %v %v", at, m)
+	}
+	if out := e.mustRun(f, nil, "contact", "list"); !strings.Contains(out, "REFUS") || !strings.Contains(out, "oui") {
+		t.Errorf("liste : %q", out)
+	}
+	e.mustRun(f, nil, "contact", "edit", "jeanne", "--sms-opt-out=false")
+	if m := decode(t, e.mustRun(f, nil, "contact", "show", "jeanne", "--json"))["contact"].(map[string]any); m["sms_opt_out"] != false || m["sms_opt_out_at"] != nil {
+		t.Errorf("refus levé : %v", m)
 	}
 }

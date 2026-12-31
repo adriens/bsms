@@ -171,6 +171,8 @@ type pass struct {
 	wake <-chan struct{}
 	// every is watch's database polling interval (default watchPoll).
 	every time.Duration
+	// sleep waits between two SMS (setting send.interval); default sleepCtx.
+	sleep func(context.Context, time.Duration) error
 }
 
 func (ps pass) publish(s liveStatus) {
@@ -274,8 +276,17 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		ps.opened()
 	}
 
+	interval, err := st.sendInterval()
+	if err != nil {
+		return sum, err
+	}
 	done := 0
 	for ctx.Err() == nil {
+		if done > 0 && interval > 0 {
+			if err := ps.pause(ctx, interval, done, start); err != nil {
+				return sum, err
+			}
+		}
 		if err := expire(); err != nil {
 			return sum, err
 		}
@@ -324,6 +335,21 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		}
 	}
 	return sum, countPending()
+}
+
+// pause waits interval before the next SMS, if any is still pending.
+func (ps pass) pause(ctx context.Context, interval time.Duration, done int, start time.Time) error {
+	pending, sending, err := ps.st.countActive()
+	if err != nil || pending+sending == 0 {
+		return err
+	}
+	ps.publish(liveStatus{Phase: phasePausing, Done: done, Total: done + pending + sending, Since: start,
+		RetryAt: time.Now().Add(interval)})
+	sleep := ps.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	return sleep(ctx, interval)
 }
 
 const (

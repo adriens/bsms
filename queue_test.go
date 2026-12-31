@@ -37,6 +37,37 @@ func TestPassSendsAll(t *testing.T) {
 	}
 }
 
+func TestPassSendInterval(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	for i := range 3 {
+		enqueue(t, st, fmt.Sprintf("+68700000%d", i), low)
+	}
+	if err := st.setSetting("send.interval", "1500ms"); err != nil {
+		t.Fatal(err)
+	}
+	var pauses []time.Duration
+	f := &fakePhone{devices: onePhone}
+	ps := e.pass(st, f)
+	ps.sleep = func(_ context.Context, d time.Duration) error {
+		pauses = append(pauses, d)
+		if len(f.sent) != len(pauses) {
+			t.Errorf("pause %d après %d envois", len(pauses), len(f.sent))
+		}
+		return nil
+	}
+	sum, err := ps.run(context.Background())
+	// Between two SMS only: none before the first nor after the last.
+	if err != nil || sum.Sent != 3 || !slices.Equal(pauses, []time.Duration{1500 * time.Millisecond, 1500 * time.Millisecond}) {
+		t.Fatalf("%+v %v, pauses %v", sum, err, pauses)
+	}
+	for _, bad := range []string{"2", "-1s", "11m", "vite"} {
+		if err := st.setSetting("send.interval", bad); exitCode(err) != 2 {
+			t.Errorf("%q accepté : %v", bad, err)
+		}
+	}
+}
+
 func TestPassConnectFailure(t *testing.T) {
 	e := newTestEnv(t)
 	st := e.open()

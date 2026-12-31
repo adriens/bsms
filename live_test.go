@@ -35,6 +35,7 @@ func TestLiveLine(t *testing.T) {
 		{liveStatus{Phase: phaseRetrying, RetryAt: now.Add(7200 * time.Millisecond)}, "nouvel essai dans 8 s"},
 		{liveStatus{Phase: phaseRetrying, RetryAt: now.Add(8 * time.Second)}, "nouvel essai dans 8 s"},
 		{liveStatus{Phase: phaseRetrying, RetryAt: now.Add(-time.Second)}, "nouvel essai dans 0 s"},
+		{liveStatus{Phase: phasePausing, Done: 2, Total: 5, RetryAt: now.Add(1200 * time.Millisecond)}, "pause  2/5 traités, suivant dans 2 s"},
 		{liveStatus{Phase: phaseStopping}, "arrêt…"},
 	} {
 		d.Set(tt.s)

@@ -235,6 +235,11 @@ bsms console                       # console plein écran (voir plus bas)
 - Téléphone injoignable : seul le SMS en tête compte une tentative, la passe
   s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
   30 s, et immédiatement si un SMS arrive.
+- **Pause entre deux envois** : par défaut, les SMS d'une passe partent à la
+  suite. Pour ménager le téléphone ou l'opérateur, `bsms config set
+  send.interval 2s` (une durée de `0` à `10m` : `500ms`, `2s`…) ; pris en compte
+  à la passe suivante, sans relancer `serve`. L'affichage animé montre la pause
+  et le compte à rebours.
 - **Journal** de `--watch` : une ligne par événement (envoyé, rejeté, résultat
   inconnu, expiré, connexion impossible…), **sans numéro ni texte** ; sur
   stderr, ou en JSON Lines sur stdout avec `--json`.

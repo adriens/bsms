@@ -14,7 +14,7 @@ confirmées, avec confirmation renforcée pour rejouer un résultat inconnu ; to
 passe.
 
 La console lit et écrit directement la base partagée, comme la CLI (décision B de 007). Elle se
-met à jour en surveillant `PRAGMA data_version` toutes les 500 ms sur une connexion dédiée
+met à jour en surveillant `PRAGMA data_version` toutes les 500 ms sur la connexion du store
 (R2). Les actions appellent les fonctions existantes du store, qui jugent sur l'état réel
 (R4). Après un rejeu, sans `serve` qui envoie, elle lance une passe unique avec la `pass`
 existante, en arrière-plan, sans rien écrire hors de l'écran (R6).

@@ -13,7 +13,7 @@ fonctions existantes du store. Les entités ci-dessous vivent en mémoire, dans 
 | `queueView(kind, filter, limit) ([]queuedSMS, int, error)` | lignes d'une vue et total | `file` : `pending` + `sending`, ordre d'envoi (comme `listPending`), sans limite ; `history` : états finaux ; `dlq` : `rejected`, `unknown`, `expired` ; ces deux-là triés par fin décroissante, `limit` lignes (R3). `filter` non vide : `LIKE` insensible à la casse sur `number`, `alias`, `group_name`. Total = nombre de lignes correspondantes sans limite |
 | `stateCounts() (map[string]int, error)` | compteurs du bandeau | un `GROUP BY state` sur la file `default` |
 | `messageIDOf(id) (*string, error)` | message API d'origine (détail) | `sms.message_id`, nul pour un SMS de la CLI |
-| `dataVersion(conn) (int64, error)` | détection des changements | `PRAGMA data_version` sur la connexion dédiée de la console (R2) |
+| `dataVersion() (int64, error)` | détection des changements | `PRAGMA data_version` sur la connexion unique du store (R2) |
 
 Le nom du contact affiché (détail, confirmation) vient de `getContact(alias)` quand l'alias
 figé existe encore ; un contact supprimé ou renommé n'empêche rien, seul le nom manque.

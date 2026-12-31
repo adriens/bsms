@@ -22,15 +22,18 @@
 
 ## R2 — Détection des changements en base (FR-004, SC-001)
 
-- **Decision**: un tic toutes les 500 ms lit `PRAGMA data_version` sur une connexion SQLite
-  dédiée (`*sql.Conn` gardée ouverte par la console) et l'état de `serve`. La vue et les compteurs
+- **Decision**: un tic toutes les 500 ms lit `PRAGMA data_version` sur la connexion du store et
+  l'état de `serve`. La vue et les compteurs
   ne sont relus que si `data_version` a changé, si `serve` a changé, après une action de la
   console, ou au changement de vue ou de filtre. Le détail ouvert est relu de même.
 - **Rationale**: `data_version` change à chaque commit d'une **autre** connexion (CLI, `serve`,
   autre console) ; il est quasi gratuit et local au fichier. Il doit être lu sur une connexion
-  fixe : avec le pool de `database/sql`, deux connexions donneraient des valeurs sans rapport.
-  Les propres écritures de la console ne le font pas varier : elles déclenchent la relecture
-  explicitement. 500 ms laisse une marge large sous les 2 s de SC-001.
+  fixe : le store limite déjà son pool à une connexion (`SetMaxOpenConns(1)`), qui reste ouverte ;
+  une `*sql.Conn` dédiée prise sur ce pool bloquerait toutes les autres requêtes. Si la connexion
+  était rouverte, la valeur changerait et provoquerait au pire une relecture de trop. Les propres
+  écritures de la console, et celles de la passe qu'elle lance sur le même store, ne le font pas
+  varier : elles déclenchent la relecture explicitement (après l'action, à chaque évènement et à
+  la fin de la passe). 500 ms laisse une marge large sous les 2 s de SC-001.
 - **Alternatives considered**: relire la vue à chaque tic : coûteux avec 10 000 SMS
   d'historique ; `maxID` : ne voit pas les changements d'état ; inotify sur le WAL : fragile
   (checkpoint, plusieurs fichiers), dépendance de plateforme.

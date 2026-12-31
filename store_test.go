@@ -432,3 +432,100 @@ func TestAPIMessageStore(t *testing.T) {
 		t.Errorf("identifiant libéré : %v", err)
 	}
 }
+
+func TestQueueView(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	rows := []queuedRecipient{{recipient{Alias: "Maman", Number: "+687000001"}, "Famille"},
+		{recipient{Alias: "papa", Number: "+687000002"}, "Famille"}}
+	if _, err := st.enqueueMessage("api", rows, "x", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.add(time.Second)
+	cli := enqueue(t, st, "+687000003", urgent)
+	e.clock.add(time.Second)
+	sending, _, _ := st.claimNext("AA:BB:CC:DD:EE:FF") // the urgent one
+	e.clock.add(time.Second)
+	for i := range 3 {
+		m := enqueue(t, st, "+68700001"+string(rune('0'+i)), low)
+		e.clock.add(time.Second)
+		if _, err := st.db.Exec(`UPDATE sms SET state = ?, finished_at = ? WHERE id = ?`,
+			[]string{stateSent, stateRejected, stateUnknown}[i], ts(e.clock.now()), m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(list []queuedSMS) (out []int64) {
+		for _, m := range list {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+
+	list, total, err := st.queueView(viewQueue, "", 0)
+	if err != nil || total != 3 || list[0].ID != sending.ID || list[0].ID != cli.ID {
+		t.Fatalf("file : %v %d %v", ids(list), total, err)
+	}
+	if list, total, _ = st.queueView(viewQueue, "fAMI", 0); total != 2 || len(list) != 2 {
+		t.Errorf("filtre groupe : %v %d", ids(list), total)
+	}
+	if list, total, _ = st.queueView(viewQueue, "MAMAN", 0); total != 1 || *list[0].Alias != "Maman" {
+		t.Errorf("filtre alias : %v %d", ids(list), total)
+	}
+	if _, total, _ = st.queueView(viewQueue, "%", 0); total != 0 {
+		t.Errorf("joker non échappé : %d", total)
+	}
+	if list, total, _ = st.queueView(viewHistory, "", 2); total != 3 || len(list) != 2 || list[0].State != stateUnknown {
+		t.Errorf("historique limité : %v %d", ids(list), total)
+	}
+	if list, total, _ = st.queueView(viewDLQ, "+6870000", 10); total != 2 || len(list) != 2 {
+		t.Errorf("DLQ filtrée : %v %d", ids(list), total)
+	}
+	if _, _, err := st.queueView("bogus", "", 1); err == nil {
+		t.Error("vue inconnue acceptée")
+	}
+
+	counts, err := st.stateCounts()
+	if err != nil || counts[statePending] != 2 || counts[stateSending] != 1 || counts[stateSent] != 1 || counts[stateUnknown] != 1 {
+		t.Errorf("compteurs : %v %v", counts, err)
+	}
+	if mid, err := st.messageIDOf(list[0].ID); err != nil || mid != nil {
+		t.Errorf("SMS de la CLI : %v %v", mid, err)
+	}
+	api, _, _ := st.queueView(viewQueue, "papa", 0)
+	if mid, err := st.messageIDOf(api[0].ID); err != nil || mid == nil || *mid != "api" {
+		t.Errorf("SMS de l'API : %v %v", mid, err)
+	}
+
+	élodie := []recipient{{Alias: "Élodie", Number: "+687000020"}}
+	if _, err := st.enqueueAll(élodie, "Équipe", "x", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"élo", "ÉLODIE", "équipe", "Équ"} {
+		if _, total, _ = st.queueView(viewQueue, f, 0); total != 1 {
+			t.Errorf("filtre accentué %q : %d", f, total)
+		}
+	}
+}
+
+func TestDataVersion(t *testing.T) {
+	e := newTestEnv(t)
+	st, other := e.open(), e.open()
+	v1, err := st.dataVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueue(t, st, "+687000001", low)
+	if v, _ := st.dataVersion(); v != v1 {
+		t.Error("data_version changé par une écriture de la même connexion")
+	}
+	if _, _, err := other.queueView(viewQueue, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := st.dataVersion(); v != v1 {
+		t.Error("data_version changé par une lecture")
+	}
+	enqueue(t, other, "+687000002", low)
+	if v, _ := st.dataVersion(); v == v1 {
+		t.Error("data_version inchangé après le commit d'une autre connexion")
+	}
+}

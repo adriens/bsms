@@ -13,6 +13,13 @@ base de htmx, voire qui utilise les données exposées via OTel." Choix retenu (
 mesures interne unique alimente le tableau de bord dès maintenant ; le futur export
 OpenTelemetry (fonctionnalité distincte) publiera ces mêmes mesures.
 
+## Clarifications
+
+### Session 2026-12-31
+
+- Q: Les mesures doivent-elles être lisibles par une machine dès maintenant (point d'accès dédié) ? → A: Non ; les mesures restent internes, le tableau de bord expose un résumé JSON sur la même adresse (en-tête `Accept: application/json`), authentifié ; pas de `/metrics`.
+- Q: Faut-il pouvoir lancer `serve` sans l'accueil ni le tableau de bord ? → A: Non ; les pages sont toujours servies, sans option ni réglage.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Ouvrir l'adresse de `serve` et savoir où l'on est (Priority: P1)
@@ -122,7 +129,7 @@ et la comparaison porte sur les 7 jours précédents.
 
 - Base vide : les chiffres valent 0, l'histogramme montre un axe vide et un message « aucune
   activité sur la période », la file indique « file vide ».
-- Historique plus court que la période (purge après `BSMS_RETENTION`, 30 jours par défaut) : la
+- Historique plus court que la période (purge après la durée de conservation, réglage `retention`, 30 jours par défaut) : la
   page signale que les données antérieures à la durée de conservation ne sont pas disponibles.
 - `serve` arrêté pendant que la page est ouverte : la page affiche « service injoignable » et
   reprend seule quand `serve` revient, sans recharger.
@@ -144,6 +151,8 @@ et la comparaison porte sur les 7 jours précédents.
 
 - **FR-001**: `serve` MUST répondre à l'adresse racine (`/`) par une page d'accueil, sans
   authentification.
+- **FR-001a**: L'accueil et le tableau de bord MUST être toujours servis par `serve` ; aucune
+  option ni aucun réglage ne les désactive.
 - **FR-002**: La page d'accueil MUST afficher le logo, la version, l'état de l'envoi et le nombre
   de SMS en attente, et rien de plus que ce qu'expose déjà l'état de santé public.
 - **FR-003**: La page d'accueil MUST offrir des liens vers la documentation interactive, la
@@ -193,6 +202,9 @@ et la comparaison porte sur les 7 jours précédents.
   documentées (nom, signification, unité, dimensions), sans numéro, texte ni identifiant de
   contact dans les dimensions, conçu pour être réutilisé tel quel par le futur export
   d'observabilité.
+- **FR-017a**: Le tableau de bord MUST aussi répondre en JSON (même adresse, demande
+  `application/json`, mêmes identifiants) avec l'état, les chiffres de la période et leur écart ;
+  aucun point d'accès dédié aux mesures (`/metrics`) n'est ajouté dans cette fonctionnalité.
 - **FR-018**: Le décompte des SMS par état MUST être identique, pour une même période, entre le
   tableau de bord, `bsms queue` et l'API.
 
@@ -237,7 +249,7 @@ et la comparaison porte sur les 7 jours précédents.
   garde pour la session) ; pas de comptes ni de rôles distincts.
 - Le tableau de bord est disponible seulement quand `serve` tourne ; la console (`bsms console`)
   reste l'outil du terminal.
-- L'historique disponible est limité par la purge automatique (`BSMS_RETENTION`, 30 jours par
+- L'historique disponible est limité par la purge automatique (réglage `retention`, 30 jours par
   défaut), suffisant pour 24 heures et 7 jours.
 - Les événements du fil sont ceux produits par la passe de `serve` depuis son démarrage, complétés
   au chargement par les fins de SMS récentes enregistrées en base.
@@ -251,3 +263,5 @@ et la comparaison porte sur les 7 jours précédents.
 - Gestion des contacts et des groupes dans le navigateur.
 - Accès depuis une autre machine, comptes multiples, HTTPS.
 - Alertes et notifications (courriel, bureau).
+- Point d'accès de mesures pour outils externes (`/metrics`, Prometheus) : à décider avec l'export
+  d'observabilité.

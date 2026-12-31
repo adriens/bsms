@@ -15,7 +15,8 @@ import (
 
 const (
 	repoURL    = "https://github.com/adriens/bsms"
-	tagline    = "SMS depuis Linux, via un téléphone en Bluetooth"
+	tagline    = "Ton téléphone devient une passerelle SMS : envoi, lecture, lots — en CLI ou par API."
+	subline    = "Linux · pur Go · Bluetooth · API compatible SMS Gateway"
 	brewCask   = "adriens/tap/bsms"
 	dockerRepo = "rastadidi/bsms"
 )
@@ -306,7 +307,7 @@ func gradient(art []string, blue int) []string {
 func aboutCard(b buildInfo, st styles) string {
 	lines := gradient(aboutLogo, 3)
 	lines[2] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
-	lines = append(lines, st.header.Render(tagline), "")
+	lines = append(lines, st.header.Render(tagline), st.border.Render(subline), "")
 
 	build := b.Go + " · " + b.OS + "/" + b.Arch
 	rows := [][2]string{}

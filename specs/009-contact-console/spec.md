@@ -1,4 +1,4 @@
-# Feature Specification: Console interactive du carnet (`bsms contact console`)
+# Feature Specification: Carnet et groupes dans la console (`bsms console`, `bsms contact console`)
 
 **Feature Branch**: `009-contact-console`
 
@@ -10,13 +10,22 @@
 
 **Input**: User description: "ajoute un mode tui à bsms contact afin que l'édition puisse se faire très facilement également" ; puis "je vois pas la partie édition du carnet de contact avec un tui"
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: L'édition des contacts vit-elle dans une console à part ou dans des onglets de `bsms console` ? → A: Des onglets Contacts et Groupes dans `bsms console` (à côté de File, Historique, DLQ) ; `bsms contact console` (alias `tui`) ouvre la même console directement sur l'onglet Contacts.
+- Q: Peut-on rédiger un SMS vers le contact ou le groupe sélectionné depuis ces onglets ? → A: Non, hors périmètre : les onglets Contacts et Groupes n'envoient rien et ne mettent rien en file ; l'envoi passe par `bsms send` (une rédaction depuis la console pourra faire l'objet d'une fonctionnalité ultérieure).
+- Q: L'onglet Contacts permet-il des actions groupées (sélection multiple) ? → A: Non : les actions portent sur un seul contact à la fois ; le seul traitement par lot est l'appartenance à un groupe, par cases à cocher dans l'onglet Groupes.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Parcourir et retrouver un contact (Priority: P1)
 
-L'utilisateur lance `bsms contact console` dans un terminal. Il voit le carnet en plein écran,
-avec le même en-tête que `bsms console` (base, compteurs, logo, version, onglets). Il se déplace
-au clavier, filtre la liste en tapant un fragment et ouvre la fiche complète d'un contact.
+L'utilisateur lance `bsms contact console` (ou ouvre l'onglet Contacts de `bsms console`) dans
+un terminal. Il voit le carnet en plein écran, dans la même console que la file d'envoi (même
+en-tête, mêmes onglets). Il se déplace au clavier, filtre la liste en tapant un fragment et ouvre
+la fiche complète d'un contact.
 
 **Why this priority**: sans liste ni recherche, aucune édition n'est possible ; c'est le socle.
 
@@ -125,7 +134,7 @@ groupe, et les SMS déjà en file qui le visaient restent inchangés.
 
 ### User Story 5 - Gérer les groupes (Priority: P3)
 
-Un second onglet liste les groupes. L'utilisateur crée, renomme ou supprime un groupe, et
+Un onglet Groupes liste les groupes. L'utilisateur crée, renomme ou supprime un groupe, et
 coche ou décoche ses membres dans la liste des contacts.
 
 **Why this priority**: les groupes se gèrent déjà avec `bsms group` ; les éditer membre par
@@ -169,11 +178,14 @@ membre en ligne de commande est toutefois fastidieux.
 
 ### Functional Requirements
 
-- **FR-001**: bsms MUST proposer `bsms contact console` (alias `bsms contact tui`), qui ouvre le
-  carnet en plein écran dans un terminal.
-- **FR-002**: La console MUST reprendre l'en-tête, les onglets, les couleurs et les touches de
-  navigation de `bsms console` (flèches, `j`/`k`, `/` filtre, Entrée détail, Échap retour, `?`
-  aide, `q` quitter, Suppr ou Ctrl-D supprimer).
+- **FR-001**: `bsms console` MUST proposer deux onglets supplémentaires, Contacts et Groupes, à
+  côté des onglets existants (file, historique, DLQ), accessibles par les mêmes moyens de
+  navigation entre onglets. `bsms contact console` (alias `bsms contact tui`) MUST ouvrir cette
+  même console directement sur l'onglet Contacts.
+- **FR-002**: Les onglets Contacts et Groupes MUST reprendre l'en-tête, les couleurs et les
+  touches de navigation de `bsms console` (flèches, `j`/`k`, `/` filtre, Entrée détail, Échap
+  retour, `?` aide, `q` quitter, Suppr ou Ctrl-D supprimer) ; l'aide `?` MUST décrire les touches
+  de l'onglet courant.
 - **FR-003**: L'onglet contacts MUST lister nom affiché, alias, numéro, identifiant client,
   groupes et une marque de refus des SMS, dans l'ordre de `bsms contact list`, avec le même
   filtre par fragment que `bsms contact list`.
@@ -198,6 +210,8 @@ membre en ligne de commande est toutefois fastidieux.
   après confirmation, avec le même effet que `bsms contact edit --sms-opt-out`.
 - **FR-011**: Supprimer un contact MUST demander confirmation en rappelant son nom affiché, son
   alias, son numéro, son identifiant client et ses groupes.
+- **FR-011a**: Les actions de l'onglet Contacts (modifier, refuser les SMS, supprimer) MUST porter
+  sur le seul contact sélectionné ; il n'y a pas de sélection multiple.
 - **FR-012**: Un onglet groupes MUST permettre de créer, renommer et supprimer un groupe, et
   d'en cocher ou décocher les membres, avec les mêmes règles que `bsms group`.
 - **FR-013**: Toute modification MUST être enregistrée immédiatement dans la base, de sorte
@@ -206,7 +220,8 @@ membre en ligne de commande est toutefois fastidieux.
 - **FR-014**: Modifier ou supprimer un contact ou un groupe depuis la console MUST NOT modifier
   les SMS déjà en file ou dans l'historique (hors annulation des SMS en attente vers un numéro
   en refus, déjà assurée par le prochain envoi).
-- **FR-015**: La console MUST NOT envoyer de SMS ni contacter le téléphone.
+- **FR-015**: Les onglets Contacts et Groupes MUST NOT envoyer de SMS, en mettre en file, ni contacter le téléphone ;
+  le comportement des onglets de file d'envoi reste inchangé.
 - **FR-016**: Hors terminal ou avec `--json`, la commande MUST refuser avec le code 2 et indiquer
   les commandes non interactives équivalentes.
 - **FR-017**: La console MUST NOT écrire de nom, de numéro, d'e-mail ni d'identifiant client dans
@@ -244,15 +259,15 @@ membre en ligne de commande est toutefois fastidieux.
 
 ## Assumptions
 
-- La commande vit sous `bsms contact`, au nom de `bsms console` pour la cohérence, avec l'alias
-  `tui`.
+- Une seule console : `bsms contact console` est un raccourci vers `bsms console` ouvert sur
+  l'onglet Contacts, pas une seconde application.
 - `bsms contact` sans sous-commande continue d'afficher l'aide ; la console s'ouvre seulement
   par sa sous-commande.
 - L'import vCard reste en ligne de commande (choix de fichier peu pratique dans une console).
 - Le réglage de l'indicatif reste dans `bsms config` ; la console l'affiche dans l'en-tête et
   l'utilise.
 - Aucune nouvelle donnée n'est stockée : pas de migration de la base (les champs viennent de 012).
-- L'envoi d'un SMS depuis la console du carnet est hors périmètre ; il se fait par `bsms send`
-  ou `bsms console`.
+- Rédiger ou mettre en file un SMS depuis les onglets Contacts et Groupes est hors périmètre ;
+  l'envoi se fait par `bsms send`.
 - Le choix exact des touches (refus des SMS, ouverture des membres) est fixé au plan, en évitant
   les conflits avec les touches de `bsms console` et la confirmation « o ».

@@ -1,0 +1,86 @@
+name: Retour de compatibilité
+description: Indiquer si bsms fonctionne (ou non) avec votre téléphone
+title: "Compatibilité : <marque> <modèle>"
+labels: ["compatibilité"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci ! Votre retour complète [COMPATIBILITE.md](https://github.com/adriens/bsms/blob/main/COMPATIBILITE.md).
+        ⚠️ Ne publiez jamais de numéro de téléphone ni de contenu de SMS, et masquez l'adresse Bluetooth (ex. `AA:BB:CC:XX:XX:XX`).
+  - type: input
+    id: marque
+    attributes:
+      label: Marque
+      placeholder: Samsung, Google, Xiaomi…
+    validations:
+      required: true
+  - type: input
+    id: modele
+    attributes:
+      label: Modèle exact
+      description: Réglages → À propos du téléphone
+      placeholder: Galaxy S23 (SM-S911B), Pixel 8a…
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Version d'Android et surcouche
+      placeholder: Android 15, One UI 7
+    validations:
+      required: true
+  - type: input
+    id: linux
+    attributes:
+      label: Distribution Linux et version de BlueZ
+      description: "`bluetoothctl --version`"
+      placeholder: Ubuntu 26.04, BlueZ 5.85
+    validations:
+      required: true
+  - type: input
+    id: bsms
+    attributes:
+      label: Version de bsms
+      description: "`bsms --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: devices
+    attributes:
+      label: Le téléphone apparaît dans `bsms devices`
+      options: ["Oui", "Non"]
+    validations:
+      required: true
+  - type: dropdown
+    id: check
+    attributes:
+      label: Résultat de `bsms check`
+      options: ["OK", "Échec", "Non testé"]
+    validations:
+      required: true
+  - type: dropdown
+    id: envoi
+    attributes:
+      label: Envoi d'un SMS à votre propre numéro
+      options: ["Reçu", "Non reçu", "Erreur de bsms", "Non testé"]
+    validations:
+      required: true
+  - type: input
+    id: reglage
+    attributes:
+      label: Nom du réglage « Accès aux messages » sur ce téléphone
+      placeholder: Accès aux messages, Partage des SMS…
+  - type: textarea
+    id: details
+    attributes:
+      label: Détails ou erreurs
+      description: En cas d'échec, sortie de `bsms check --verbose` (sans numéro ni adresse Bluetooth)
+      render: text
+  - type: checkboxes
+    id: vie-privee
+    attributes:
+      label: Vie privée
+      options:
+        - label: Je n'ai publié ni numéro de téléphone, ni contenu de SMS, ni adresse Bluetooth complète.
+          required: true

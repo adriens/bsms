@@ -12,6 +12,10 @@ ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
 **Linux uniquement** (toute distribution : binaire statique) : bsms s'appuie sur
 BlueZ et obexd, absents de macOS, Windows et WSL.
 
+**Téléphones compatibles** : voir [COMPATIBILITE.md](COMPATIBILITE.md) (testé
+avec un Samsung Galaxy S23 ; Android 10+ recommandé). Vos retours, même
+négatifs, sont les bienvenus.
+
 ## Installation
 
 Paquets `.deb` et `.rpm` et archives pour Linux amd64, arm64 et armv7 dans
@@ -83,7 +87,8 @@ $ bluetoothctl
 
 Réglages → Bluetooth → ⚙ à côté du PC → activer **Accès aux messages** (selon
 les marques : « Partage des SMS », « Accès aux messages SIM »…). Au premier
-`bsms check`, accepter la demande qui s'affiche sur le téléphone.
+`bsms check`, accepter la demande qui s'affiche sur le téléphone. Le nom du
+réglage selon les téléphones est recensé dans [COMPATIBILITE.md](COMPATIBILITE.md).
 
 ### 4. Vérifier
 

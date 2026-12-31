@@ -17,6 +17,9 @@ SMS reçus par le téléphone appairé, les garder en local et les montrer, pour
 
 - Q: La réception est-elle active par défaut ? → A: Non : désactivée par défaut, y compris après mise à jour ; l'utilisateur l'active explicitement par un réglage.
 - Q: Que faire des SMS déjà présents sur le téléphone à l'activation ? → A: Seuls les SMS reçus après l'activation sont enregistrés ; une option explicite de la relève ponctuelle permet d'importer en plus une période passée.
+- Q: Les SMS reçus apparaissent-ils dans la console terminal et le tableau de bord web ? → A: Oui pour la console (onglet « Reçus » : liste, détail, filtre par expéditeur) ; sur le web, seulement une carte « SMS reçus 24 h » au tableau de bord, sans page dédiée.
+- Q: Un « STOP » reçu d'un contact le marque-t-il comme refusant les SMS ? → A: Pas automatiquement : le SMS est signalé « demande de désinscription » (liste, détail, console, JSON) et une commande explicite enregistre le refus sur la fiche du contact.
+- Q: bsms suit-il l'état lu / non lu des SMS reçus ? → A: Oui, localement seulement (jamais sur le téléphone) : un SMS est non lu jusqu'à l'ouverture de son détail (`inbox show` ou console) ; compteur de non-lus dans la console et filtre `--unread`.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -80,6 +83,12 @@ la relève fonctionne.
    identifiants, la requête est refusée.
 6. **Given** un identifiant inexistant, **When** il lance `bsms inbox show`, **Then** la commande
    l'indique et sort avec le code 1.
+7. **Given** la console terminal ouverte, **When** l'utilisateur passe à l'onglet « Reçus »,
+   **Then** il voit la liste des SMS reçus (plus récents en haut), peut ouvrir le détail d'un SMS et
+   filtrer par expéditeur ; un SMS relevé pendant que la console est ouverte apparaît sans relancer.
+8. **Given** le tableau de bord web, **When** l'utilisateur l'ouvre, **Then** une carte « SMS reçus
+   24 h » donne le nombre de SMS reçus sur 24 h (avec l'écart à la période précédente), sans aucun
+   numéro ni texte.
 
 ---
 
@@ -180,6 +189,12 @@ démo montre des SMS reçus fictifs.
   message clair qui dit quoi autoriser sur le téléphone ; l'envoi continue de fonctionner.
 - MMS ou messages sans texte : ignorés (hors périmètre).
 - Texte contenant des caractères spéciaux, emojis : conservé et affiché à l'identique.
+- « STOP » d'un numéro inconnu du carnet ou d'un contact ambigu : signalé comme demande de
+  désinscription, mais la commande d'application refuse (aucun contact unique à marquer) en le
+  disant.
+- « STOP » d'un contact qui refuse déjà les SMS : signalé, et l'application ne change rien (date du
+  refus conservée).
+- Mot « stop » au milieu d'une phrase (« on s'arrête au stop ») : pas une demande de désinscription.
 
 ## Requirements *(mandatory)*
 
@@ -193,7 +208,11 @@ démo montre des SMS reçus fictifs.
   à plusieurs relèves ou le renumérote.
 - **FR-004**: Chaque SMS reçu enregistré MUST porter : un identifiant local stable, l'expéditeur
   tel que reçu, la date de réception indiquée par le téléphone, la date d'enregistrement par
-  `bsms`, et le texte.
+  `bsms`, le texte et l'état local lu / non lu.
+- **FR-004a**: Un SMS reçu MUST être « non lu » à son enregistrement et passer « lu » quand son
+  détail est ouvert (`inbox show` ou détail dans la console) ; la liste et la sortie JSON MUST NOT
+  le marquer lu. Cet état est local : il MUST NOT être reporté sur le téléphone (FR-002). La liste
+  MUST offrir un filtre « non lus » (`--unread`) et la console MUST afficher le nombre de non-lus.
 - **FR-005**: Quand `serve` tourne et que la réception est active, `bsms` MUST relever la boîte de
   réception à intervalle régulier ; l'intervalle MUST avoir une valeur par défaut (60 s) et être
   réglable.
@@ -214,10 +233,25 @@ démo montre des SMS reçus fictifs.
   signalé comme tel ; un expéditeur non numérique MUST être affiché tel quel.
 - **FR-012**: `bsms serve` MUST exposer en lecture les SMS reçus à travers l'API locale existante,
   avec la même authentification, la même boucle locale et les mêmes filtres que la CLI.
+- **FR-012a**: La console terminal MUST offrir un onglet « Reçus » : liste des SMS reçus du plus
+  récent au plus ancien, détail d'un SMS, filtre par expéditeur, mise à jour en direct quand de
+  nouveaux SMS sont enregistrés.
+- **FR-012b**: Le tableau de bord web MUST afficher une carte « SMS reçus 24 h » (nombre et écart à
+  la période précédente) ; dans cette feature, les pages web MUST NOT montrer l'expéditeur ni le
+  texte d'un SMS reçu.
 - **FR-013**: Les SMS reçus MUST être supprimés de la base locale après une durée de conservation
   réglable, 30 jours par défaut ; 0 MUST signifier « conservation illimitée ».
 - **FR-014**: Une commande MUST permettre d'effacer les SMS reçus de la base locale (tous ou une
   période), avec confirmation sauf option explicite.
+- **FR-014a**: Un SMS reçu dont le texte entier, sans tenir compte de la casse, des accents, de la
+  ponctuation ni des espaces autour, est un mot-clé de désinscription (« STOP », « STOP SMS »,
+  « ARRET », « ARRÊT », « DESABONNER », « UNSUBSCRIBE ») MUST être signalé « demande de
+  désinscription » dans la liste, le détail, la console et la sortie JSON.
+- **FR-014b**: `bsms` MUST NOT modifier le carnet de lui-même à la réception d'un tel SMS. Une
+  commande explicite MUST permettre d'appliquer la demande : elle enregistre le refus des SMS sur
+  la fiche du contact correspondant (feature 012), avec la date du SMS reçu comme date du refus ;
+  elle MUST refuser si l'expéditeur est inconnu ou ambigu, et ne rien changer si le contact refuse
+  déjà.
 - **FR-015**: La réception MUST pouvoir être activée et désactivée par un réglage persistant ;
   elle MUST être désactivée par défaut (y compris après mise à jour) : aucun SMS n'est relevé tant
   que l'utilisateur ne l'a pas activée explicitement. La relève ponctuelle (FR-008) sur une
@@ -242,7 +276,8 @@ démo montre des SMS reçus fictifs.
 ### Key Entities
 
 - **SMS reçu**: message relevé sur le téléphone. Identifiant local, expéditeur brut (numéro ou nom
-  alphanumérique), date de réception (téléphone), date d'enregistrement (`bsms`), texte, et une
+  alphanumérique), date de réception (téléphone), date d'enregistrement (`bsms`), texte, indicateur
+  « demande de désinscription », état local lu / non lu, et une
   empreinte qui permet de reconnaître un SMS déjà enregistré même s'il est renuméroté.
 - **Relève**: une lecture de la boîte de réception. Moment, résultat (réussie, échec et cause),
   nombre de SMS vus et de nouveaux SMS. Sert au journal et au diagnostic, sans contenu.
@@ -282,10 +317,10 @@ démo montre des SMS reçus fictifs.
 - La relève ne lit que la boîte de réception (pas les SMS envoyés, brouillons ni MMS).
 - La date de réception affichée est celle fournie par le téléphone ; `bsms` ne la corrige pas.
 - Le réassemblage des SMS longs dépend du téléphone ; `bsms` ne recolle pas les parties.
-- Pas de réponse automatique, pas de traitement du mot-clé « STOP » (désinscription) : ces
-  réactions viendront avec les webhooks ou une feature dédiée.
-- Pas d'affichage des SMS reçus dans la console terminal ni dans le tableau de bord web dans cette
-  feature ; la CLI et l'API JSON suffisent. Une vue dédiée pourra suivre.
+- Pas de réponse automatique ; la désinscription par « STOP » est seulement signalée et appliquée
+  sur commande (FR-014a/b), jamais automatiquement.
+- Pas de page web listant les SMS reçus dans cette feature (seulement la carte de compteur) ; une
+  page dédiée pourra suivre.
 - Pas de notification vers l'extérieur (webhooks) : c'est la feature suivante, qui s'appuiera sur
   les SMS reçus enregistrés ici.
 - Une seule instance relève à la fois ; la relève utilise le même verrou que l'envoi.

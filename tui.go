@@ -1,0 +1,742 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/spf13/cobra"
+)
+
+const (
+	tuiTick      = 500 * time.Millisecond // change detection (research R2)
+	tuiLimit     = 500                    // rows loaded in the history and the DLQ (R3)
+	tuiMinWidth  = 80
+	tuiMinHeight = 24
+	tuiChrome    = 6 // lines around the rows: header, counters, separators, column titles, status
+
+	tuiNeedsTerminal = "bsms tui demande un terminal interactif : utilise bsms queue list, bsms queue history ou bsms queue dlq"
+)
+
+var tuiViewTitles = map[string]string{viewQueue: "file", viewHistory: "historique", viewDLQ: "DLQ"}
+
+func newTUICmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "tui",
+		Short: "Console plein écran pour suivre et gérer la file (façon k9s)",
+		Long: "Ouvre une console plein écran sur la file de la base (BSMS_DB) : la file en attente,\n" +
+			"l'historique et la DLQ, mis à jour seuls dès qu'un SMS change.\n\n" +
+			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq. Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G,\n" +
+			"Entrée (détail), Échap (retour), / (filtre sur numéro, alias, groupe), ? (aide).\n" +
+			"Actions, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Ctrl-D effacer\n" +
+			"(historique, DLQ), p lancer une passe. q ou Ctrl-C quittent.\n\n" +
+			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
+			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
+			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.",
+		Args:        usageArgs(cobra.NoArgs),
+		Annotations: map[string]string{stepTimeout: "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch {
+			case a.opts.verbose:
+				return usagef("--verbose n'est pas disponible avec bsms tui : la trace brouillerait l'écran")
+			case a.opts.json || !tuiTerminal(a.stdin, a.stdout):
+				return usagef(tuiNeedsTerminal)
+			}
+			return a.withStore(func(st *store) error { return a.runTUI(cmd.Context(), st) })
+		},
+	}
+}
+
+// runTUI runs the console until q, Ctrl-C or the end of ctx (SIGTERM).
+func (a *app) runTUI(ctx context.Context, st *store) error {
+	// The background is asked through the program, so that waiting for the
+	// terminal's reply cannot swallow keys.
+	m, err := newTUIModel(a, st, ctx, newStyles(true))
+	if err != nil {
+		return err
+	}
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(a.stdin), tea.WithOutput(a.stdout))
+	m.send = p.Send
+	_, err = p.Run()
+	m.stopPass()
+	if err != nil && ctx.Err() == nil {
+		return fmt.Errorf("terminal : %w", err)
+	}
+	return nil
+}
+
+// tuiView is one list of the console (data-model.md, tuiView).
+type tuiView struct {
+	kind    string
+	rows    []queuedSMS
+	headers []string   // column titles, without the columns empty in every row
+	cells   [][]string // rendered rows, sanitized
+	widths  []int      // widest cell of each column, 0 for an empty column
+	total   int
+	filter  string
+	cursor  int
+	offset  int
+}
+
+// tuiHeader is what the banner shows besides the view (data-model.md, tuiHeader).
+type tuiHeader struct {
+	serve   serveState
+	serveOK bool
+	counts  map[string]int
+}
+
+// tuiAction is an action waiting for its confirmation (data-model.md, tuiAction).
+type tuiAction struct {
+	kind       string // cancel, priority, replay, delete
+	sms        queuedSMS
+	name       *string // contact name, while the contact still has this number
+	priority   priority
+	reinforced bool
+	input      string
+}
+
+// tuiPass is the pass run by the console (data-model.md, tuiPass).
+type tuiPass struct {
+	running bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+	status  liveStatus
+}
+
+type tuiOverlay int
+
+const (
+	overlayNone tuiOverlay = iota
+	overlayFilter
+	overlayCommand
+	overlayHelp
+	overlayPriority
+	overlayConfirm
+	overlayQuit
+)
+
+type (
+	tuiTickMsg    struct{}
+	passStatusMsg liveStatus
+	passEventMsg  event
+	passDoneMsg   struct {
+		sum passSummary
+		err error
+	}
+)
+
+type tuiModel struct {
+	a      *app
+	st     *store
+	ctx    context.Context
+	send   func(tea.Msg) // delivers the pass messages to the program
+	styles styles
+
+	views map[string]*tuiView
+	cur   string
+
+	detail     *queuedSMS // detail screen of this SMS, nil for the list
+	detailMsg  *string
+	detailName *string
+
+	header  tuiHeader
+	version int64
+
+	width, height int
+	overlay       tuiOverlay
+	input         string
+	status        string
+	action        *tuiAction
+	pass          tuiPass
+	quitting      bool
+}
+
+func newTUIModel(a *app, st *store, ctx context.Context, s styles) (*tuiModel, error) {
+	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, send: func(tea.Msg) {}, cur: viewQueue, views: map[string]*tuiView{}}
+	for kind := range tuiViewTitles {
+		m.views[kind] = &tuiView{kind: kind}
+	}
+	var err error
+	if m.version, err = st.dataVersion(); err != nil {
+		return nil, err
+	}
+	m.header.serve, m.header.serveOK = readServeState(st.path)
+	return m, m.reload()
+}
+
+func (m *tuiModel) view() *tuiView { return m.views[m.cur] }
+
+func (m *tuiModel) pageSize() int { return max(m.height-tuiChrome, 1) }
+
+// reload reads the current view, the counters and the detail again; the
+// selection follows its SMS.
+func (m *tuiModel) reload() error {
+	v := m.view()
+	var selected int64
+	if v.cursor < len(v.rows) {
+		selected = v.rows[v.cursor].ID
+	}
+	rows, total, err := m.st.queueView(v.kind, v.filter, tuiLimit)
+	if err != nil {
+		return err
+	}
+	v.rows, v.total = rows, total
+	m.renderCells(v)
+	if i := slices.IndexFunc(rows, func(r queuedSMS) bool { return r.ID == selected }); i >= 0 {
+		v.cursor = i
+	}
+	v.cursor = max(min(v.cursor, len(rows)-1), 0)
+	v.scroll(m.pageSize())
+	if m.header.counts, err = m.st.stateCounts(); err != nil {
+		return err
+	}
+	if m.detail != nil {
+		return m.loadDetail(m.detail.ID)
+	}
+	return nil
+}
+
+func (m *tuiModel) reloadOrReport() {
+	if err := m.reload(); err != nil {
+		m.status = "lecture de la base : " + err.Error()
+	}
+}
+
+func (m *tuiModel) loadDetail(id int64) error {
+	d, err := m.st.get(id)
+	if err != nil {
+		m.detail = nil
+		m.status = fmt.Sprintf("#%d n'existe plus", id)
+		return nil
+	}
+	m.detail = &d
+	if m.detailMsg, err = m.st.messageIDOf(id); err != nil {
+		return err
+	}
+	m.detailName = m.contactName(d)
+	return nil
+}
+
+// contactName is the name of the SMS's contact, if it still has this number.
+func (m *tuiModel) contactName(s queuedSMS) *string {
+	if s.Alias == nil {
+		return nil
+	}
+	if c, err := m.st.getContact(*s.Alias); err == nil && c.Number == s.Number {
+		return c.Name
+	}
+	return nil
+}
+
+// scroll keeps the selection visible (data-model.md, tuiView.offset).
+func (v *tuiView) scroll(page int) {
+	if v.cursor < v.offset {
+		v.offset = v.cursor
+	}
+	if v.cursor >= v.offset+page {
+		v.offset = v.cursor - page + 1
+	}
+	v.offset = max(min(v.offset, len(v.rows)-page), 0)
+}
+
+// refresh reloads when another process changed the database or when serve
+// started or stopped.
+func (m *tuiModel) refresh() {
+	version, err := m.st.dataVersion()
+	if err != nil {
+		m.status = "lecture de la base : " + err.Error()
+		return
+	}
+	s, ok := readServeState(m.st.path)
+	if version == m.version && s == m.header.serve && ok == m.header.serveOK {
+		return
+	}
+	m.version, m.header.serve, m.header.serveOK = version, s, ok
+	m.reloadOrReport()
+}
+
+func (m *tuiModel) tick() tea.Cmd {
+	return tea.Tick(tuiTick, func(time.Time) tea.Msg { return tuiTickMsg{} })
+}
+
+func (m *tuiModel) Init() tea.Cmd { return tea.Batch(m.tick(), tea.RequestBackgroundColor) }
+
+func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.view().scroll(m.pageSize())
+	case tea.BackgroundColorMsg:
+		m.styles = newStyles(msg.IsDark())
+		m.reloadOrReport()
+	case tuiTickMsg:
+		m.refresh()
+		return m, m.tick()
+	case passStatusMsg:
+		// The pass writes through the console's own connection, which
+		// data_version does not see: claims and connection failures show here.
+		m.pass.status = liveStatus(msg)
+		m.reloadOrReport()
+	case passEventMsg:
+		m.reloadOrReport()
+	case passDoneMsg:
+		return m, m.passDone(msg)
+	case tea.KeyPressMsg:
+		return m, m.key(msg)
+	}
+	return m, nil
+}
+
+func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
+	key := k.String()
+	switch m.overlay {
+	case overlayFilter, overlayCommand:
+		return m.inputKey(k)
+	case overlayHelp:
+		m.overlay = overlayNone
+		if key == "q" || key == "ctrl+c" {
+			return m.quit()
+		}
+		return nil
+	case overlayPriority:
+		if key == "ctrl+c" {
+			m.abandon()
+			return m.quit()
+		}
+		m.priorityKey(key)
+		return nil
+	case overlayConfirm:
+		if key == "ctrl+c" {
+			m.abandon()
+			return m.quit()
+		}
+		return m.confirmKey(k)
+	case overlayQuit:
+		m.overlay = overlayNone
+		if key == "o" || key == "ctrl+c" {
+			if !m.pass.running {
+				return tea.Quit
+			}
+			m.quitting = true
+			m.pass.cancel()
+			m.status = "arrêt de la passe…"
+		} else {
+			m.status = "la passe continue"
+		}
+		return nil
+	}
+	switch key {
+	case "q", "ctrl+c":
+		return m.quit()
+	case ":":
+		m.overlay, m.input = overlayCommand, ""
+		return nil
+	case "?":
+		m.overlay = overlayHelp
+		return nil
+	case "p":
+		m.startPass(false)
+		return nil
+	case "c":
+		m.ask("cancel")
+		return nil
+	case "o":
+		m.ask("priority")
+		return nil
+	case "r":
+		m.ask("replay")
+		return nil
+	case "ctrl+d":
+		m.ask("delete")
+		return nil
+	}
+	if m.detail != nil {
+		if key == "esc" {
+			m.detail = nil
+		}
+		return nil
+	}
+	v := m.view()
+	switch key {
+	case "1":
+		m.switchView(viewQueue)
+	case "2":
+		m.switchView(viewHistory)
+	case "3":
+		m.switchView(viewDLQ)
+	case "j", "down":
+		v.cursor++
+	case "k", "up":
+		v.cursor--
+	case "pgdown":
+		v.cursor += m.pageSize()
+	case "pgup":
+		v.cursor -= m.pageSize()
+	case "g", "home":
+		v.cursor = 0
+	case "G", "end":
+		v.cursor = len(v.rows) - 1
+	case "enter":
+		if len(v.rows) > 0 {
+			if err := m.loadDetail(v.rows[v.cursor].ID); err != nil {
+				m.status = "lecture de la base : " + err.Error()
+			}
+		}
+	case "esc":
+		if v.filter != "" {
+			m.setFilter("")
+		}
+	case "/":
+		m.overlay, m.input = overlayFilter, v.filter
+	}
+	v.cursor = max(min(v.cursor, len(v.rows)-1), 0)
+	v.scroll(m.pageSize())
+	return nil
+}
+
+// quit leaves at once, or asks first while a pass runs.
+func (m *tuiModel) quit() tea.Cmd {
+	if !m.pass.running {
+		return tea.Quit
+	}
+	m.overlay = overlayQuit
+	return nil
+}
+
+func (m *tuiModel) inputKey(k tea.KeyPressMsg) tea.Cmd {
+	switch k.String() {
+	case "esc":
+		m.overlay = overlayNone
+	case "ctrl+c":
+		m.overlay = overlayNone
+		return m.quit()
+	case "enter":
+		text := strings.TrimSpace(m.input)
+		filter := m.overlay == overlayFilter
+		m.overlay = overlayNone
+		if filter {
+			m.setFilter(text)
+			return nil
+		}
+		return m.command(text)
+	case "backspace":
+		if r := []rune(m.input); len(r) > 0 {
+			m.input = string(r[:len(r)-1])
+		}
+	default:
+		m.input += cleanText(k.Text, false)
+	}
+	return nil
+}
+
+func (m *tuiModel) command(text string) tea.Cmd {
+	switch text {
+	case "":
+	case "file", "queue":
+		m.switchView(viewQueue)
+	case "history", "hist":
+		m.switchView(viewHistory)
+	case "dlq":
+		m.switchView(viewDLQ)
+	case "q", "quit":
+		return m.quit()
+	default:
+		m.status = fmt.Sprintf("commande inconnue : :%s (:file, :history, :dlq, :q)", text)
+	}
+	return nil
+}
+
+func (m *tuiModel) switchView(kind string) {
+	m.cur, m.detail = kind, nil
+	m.reloadOrReport()
+}
+
+// setFilter filters the current view (data-model.md, tuiView.filter); each
+// view keeps its own.
+func (m *tuiModel) setFilter(filter string) {
+	v := m.view()
+	v.filter, v.cursor, v.offset = filter, 0, 0
+	m.reloadOrReport()
+}
+
+// selected is the SMS the actions apply to: the detail, or the list's selection.
+func (m *tuiModel) selected() (queuedSMS, bool) {
+	if m.detail != nil {
+		return *m.detail, true
+	}
+	v := m.view()
+	if len(v.rows) == 0 {
+		return queuedSMS{}, false
+	}
+	return v.rows[v.cursor], true
+}
+
+var actionNames = map[string]string{"cancel": "annuler", "priority": "priorité", "replay": "rejouer", "delete": "effacer"}
+
+// refusal explains why an action is not available here, from the shown
+// state; the store judges the real state when the action runs.
+func (m *tuiModel) refusal(kind string, s queuedSMS) string {
+	inList := m.detail == nil
+	switch kind {
+	case "cancel", "priority":
+		if inList && m.cur != viewQueue {
+			return actionNames[kind] + " : seulement depuis la file (1)"
+		}
+		if s.State != statePending {
+			return fmt.Sprintf("#%d n'est pas en attente (état : %s)", s.ID, stateLabels[s.State])
+		}
+	case "replay":
+		if inList && m.cur != viewDLQ {
+			return "rejouer : seulement depuis la DLQ (3)"
+		}
+		if !slices.Contains(dlqStates, s.State) {
+			return fmt.Sprintf("#%d n'est pas dans la DLQ (état : %s)", s.ID, stateLabels[s.State])
+		}
+	case "delete":
+		if inList && m.cur == viewQueue {
+			return "effacer : seulement depuis l'historique (2) ou la DLQ (3) ; annule d'abord un SMS en attente"
+		}
+		if s.State == statePending || s.State == stateSending {
+			return fmt.Sprintf("#%d n'est pas terminé (état : %s)", s.ID, stateLabels[s.State])
+		}
+	}
+	return ""
+}
+
+// ask opens the confirmation of an action on the selected SMS.
+func (m *tuiModel) ask(kind string) {
+	s, ok := m.selected()
+	if !ok {
+		m.status = actionNames[kind] + " : aucun SMS sélectionné"
+		return
+	}
+	if reason := m.refusal(kind, s); reason != "" {
+		m.status = reason
+		return
+	}
+	m.action = &tuiAction{kind: kind, sms: s, name: m.contactName(s),
+		reinforced: kind == "replay" && s.State == stateUnknown}
+	m.overlay = overlayConfirm
+	if kind == "priority" {
+		m.overlay = overlayPriority
+	}
+}
+
+func (m *tuiModel) abandon() {
+	m.overlay, m.action, m.status = overlayNone, nil, "abandonné"
+}
+
+func (m *tuiModel) priorityKey(key string) {
+	p, ok := map[string]priority{"l": low, "h": high, "u": urgent}[key]
+	if !ok {
+		m.abandon()
+		return
+	}
+	m.action.priority = p
+	m.overlay = overlayConfirm
+}
+
+// confirmKey: o confirms, any other key abandons; a reinforced confirmation
+// needs "oui" then Enter (data-model.md, tuiAction.reinforced, tuiAction.input).
+func (m *tuiModel) confirmKey(k tea.KeyPressMsg) tea.Cmd {
+	act := m.action
+	if !act.reinforced {
+		if k.String() == "o" {
+			return m.execute()
+		}
+		m.abandon()
+		return nil
+	}
+	switch k.String() {
+	case "esc":
+		m.abandon()
+	case "enter":
+		if act.input == "oui" {
+			return m.execute()
+		}
+		act.input = ""
+		m.status = "tape « oui » puis Entrée pour confirmer, Échap pour abandonner"
+	case "backspace":
+		if r := []rune(act.input); len(r) > 0 {
+			act.input = string(r[:len(r)-1])
+		}
+	default:
+		act.input += cleanText(k.Text, false)
+	}
+	return nil
+}
+
+// execute runs the confirmed action through the store, whose conditional
+// writes refuse a state that changed meanwhile (research R4).
+func (m *tuiModel) execute() tea.Cmd {
+	act := m.action
+	m.overlay, m.action = overlayNone, nil
+	id := act.sms.ID
+	switch act.kind {
+	case "cancel":
+		m.status = fmt.Sprintf("#%d annulé", id)
+		if _, err := m.st.cancel(id); err != nil {
+			m.status = err.Error()
+		}
+	case "priority":
+		m.status = fmt.Sprintf("#%d : priorité %s", id, act.priority)
+		if _, err := m.st.setPriority(id, act.priority); err != nil {
+			m.status = err.Error()
+		}
+	case "replay":
+		deadline, _ := parseTTL("", m.st.now())
+		n, err := m.st.replay(id, nil, deadline)
+		if err != nil {
+			m.status = err.Error()
+			break
+		}
+		m.status = fmt.Sprintf("#%d rejoué en #%d (priorité %s, échéance %s)", id, n.ID, n.Priority,
+			n.Deadline.Local().Format("2006-01-02 15:04"))
+		m.passAfterReplay()
+	case "delete":
+		rep, err := m.st.deleteSMS([]int64{id})
+		switch {
+		case err != nil:
+			m.status = err.Error()
+		case len(rep.Failed) > 0:
+			m.status = rep.Failed[0].Error
+		default:
+			m.status = fmt.Sprintf("#%d effacé", id)
+			if m.detail != nil && m.detail.ID == id {
+				m.detail = nil
+			}
+		}
+	}
+	m.reloadOrReport()
+	return nil
+}
+
+// serveSends tells whether a bsms serve sends this database's queue.
+func (m *tuiModel) serveSends() bool {
+	s, ok := readServeState(m.st.path)
+	return ok && s.Poll
+}
+
+// passAfterReplay sends the replayed SMS at once when nobody else will
+// (research R6, FR-012).
+func (m *tuiModel) passAfterReplay() {
+	switch {
+	case m.serveSends():
+		m.status += " · bsms serve va l'envoyer"
+	case m.pass.running:
+		m.status += " · la passe en cours va l'envoyer"
+	default:
+		m.status += " · " + m.startPass(true)
+	}
+}
+
+// startPass runs one pass in the background (data-model.md, tuiPass.running,
+// tuiPass.cancel, tuiPass.status) and returns what the status line says.
+func (m *tuiModel) startPass(afterReplay bool) string {
+	switch {
+	case m.pass.running:
+		m.status = "une passe est déjà en cours"
+		return m.status
+	case m.serveSends():
+		m.status = "bsms serve envoie déjà la file : pas de passe depuis la console"
+		return m.status
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	done := make(chan struct{})
+	m.pass = tuiPass{running: true, cancel: cancel, done: done}
+	ps := m.a.newPass(m.st, m.a.opts.timeout)
+	ps.verbose = nil
+	send := m.send
+	ps.status = func(s liveStatus) { send(passStatusMsg(s)) }
+	ps.log = func(e event) { send(passEventMsg(e)) }
+	go func() {
+		defer close(done)
+		sum, err := ps.run(ctx)
+		send(passDoneMsg{sum, err})
+	}()
+	if !afterReplay {
+		m.status = "passe lancée"
+	}
+	return "passe lancée"
+}
+
+func (m *tuiModel) passDone(msg passDoneMsg) tea.Cmd {
+	m.pass.running = false
+	m.pass.cancel()
+	if m.overlay == overlayQuit {
+		m.overlay = overlayNone
+	}
+	m.status = passResult(msg.sum, msg.err)
+	m.reloadOrReport()
+	if m.quitting {
+		return tea.Quit
+	}
+	return nil
+}
+
+// stopPass interrupts the pass still running when the console closes, and
+// waits for it.
+func (m *tuiModel) stopPass() {
+	if m.pass.done == nil {
+		return
+	}
+	m.pass.cancel()
+	<-m.pass.done
+}
+
+// passResult is the status line at the end of a pass (data-model.md,
+// tuiPass.summary).
+func passResult(sum passSummary, err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "passe interrompue"
+	case err != nil:
+		return "passe : " + err.Error()
+	case sum.pickErr != nil:
+		return "passe : " + sum.pickErr.Error()
+	}
+	s := fmt.Sprintf("passe terminée : envoyés %d · rejetés %d · inconnus %d · expirés %d · en attente %d",
+		sum.Sent, sum.Rejected, sum.Unknown, sum.Expired, sum.Pending)
+	switch {
+	case sum.busy:
+		s += " (" + errTransferBusy.Error() + ")"
+	case sum.connectErr != nil:
+		s += " (" + causeOf(sum.connectErr) + ")"
+	}
+	return s
+}
+
+// cleanText turns control characters into spaces so that a text cannot move
+// the cursor nor change the terminal; keepNewlines keeps the line breaks.
+func cleanText(s string, keepNewlines bool) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' && keepNewlines:
+			return r
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r), r == '\u2028', r == '\u2029':
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// displaySMS is s with its free texts cleaned for the screen.
+func displaySMS(s queuedSMS, keepNewlines bool) queuedSMS {
+	clean := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		c := cleanText(*p, false)
+		return &c
+	}
+	s.Text = cleanText(s.Text, keepNewlines)
+	s.Number = cleanText(s.Number, false)
+	s.Alias, s.Group, s.LastError, s.Device = clean(s.Alias), clean(s.Group), clean(s.LastError), clean(s.Device)
+	return s
+}

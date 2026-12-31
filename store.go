@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 const (
@@ -552,6 +553,89 @@ func (st *store) dlq(state string, limit int) ([]queuedSMS, error) {
 	return st.finished(dlqStates, state, limit)
 }
 
+// Views of bsms tui.
+const (
+	viewQueue   = "file"
+	viewHistory = "history"
+	viewDLQ     = "dlq"
+)
+
+// queueView returns the rows of a bsms tui view and the number of matching
+// SMS. The queue view lists the active SMS in send order, without limit; the
+// history and the DLQ list the most recent first, at most limit. A non-empty
+// filter keeps the SMS whose number, alias or group contains it, ignoring case.
+func (st *store) queueView(kind, filter string, limit int) ([]queuedSMS, int, error) {
+	var states []string
+	order := ` ORDER BY finished_at DESC, id DESC LIMIT ?`
+	switch kind {
+	case viewQueue:
+		states, order = []string{statePending, stateSending}, ` ORDER BY state = 'sending' DESC, priority DESC, enqueued_at, id`
+	case viewHistory:
+		states = finalStates
+	case viewDLQ:
+		states = dlqStates
+	default:
+		return nil, 0, fmt.Errorf("vue inconnue : %q", kind)
+	}
+	where := ` FROM sms WHERE queue = ? AND state IN (?` + strings.Repeat(", ?", len(states)-1) + `)`
+	args := []any{st.queue}
+	for _, s := range states {
+		args = append(args, s)
+	}
+	if filter != "" {
+		key := aliasKey(filter)
+		where += ` AND (instr(bsms_fold(number), ?) > 0 OR instr(bsms_fold(alias), ?) > 0
+			OR instr(bsms_fold(group_name), ?) > 0)`
+		args = append(args, key, key, key)
+	}
+	var total int
+	if err := st.db.QueryRow(`SELECT count(*)`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if kind != viewQueue {
+		args = append(args, limit)
+	}
+	rows, err := st.query(`SELECT `+smsColumns+where+order, args...)
+	return rows, total, err
+}
+
+// stateCounts counts the SMS of the queue by state.
+func (st *store) stateCounts() (map[string]int, error) {
+	counts := map[string]int{}
+	rows, err := st.db.Query(`SELECT state, count(*) FROM sms WHERE queue = ? GROUP BY state`, st.queue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s string
+		var n int
+		if err := rows.Scan(&s, &n); err != nil {
+			return nil, err
+		}
+		counts[s] = n
+	}
+	return counts, rows.Err()
+}
+
+// messageIDOf returns the API message an SMS comes from, nil for the CLI.
+func (st *store) messageIDOf(id int64) (*string, error) {
+	var mid sql.NullString
+	err := st.db.QueryRow(`SELECT message_id FROM sms WHERE id = ? AND queue = ?`, id, st.queue).Scan(&mid)
+	if err != nil || !mid.Valid {
+		return nil, err
+	}
+	return &mid.String, nil
+}
+
+// dataVersion changes whenever another connection commits to the database.
+// The store has a single connection, so its own writes leave it unchanged.
+func (st *store) dataVersion() (int64, error) {
+	var v int64
+	err := st.db.QueryRow(`PRAGMA data_version`).Scan(&v)
+	return v, err
+}
+
 // dlqTotals counts the SMS of the dead letter queue by state.
 func (st *store) dlqTotals() (map[string]int, error) {
 	totals := map[string]int{stateRejected: 0, stateUnknown: 0, stateExpired: 0}
@@ -941,4 +1025,14 @@ func (st *store) cancelMessage(id string) (apiMessageRow, error) {
 		return apiMessageRow{}, err
 	}
 	return st.getMessage(id)
+}
+
+// bsms_fold is aliasKey in SQL: SQLite's lower() only folds ASCII, so an
+// alias like « Élodie » would never match « élo ».
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("bsms_fold", 1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			s, _ := args[0].(string)
+			return aliasKey(s), nil
+		})
 }

@@ -93,7 +93,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func() (*store
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
-		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a))
+		newContactCmd(a), newGroupCmd(a), newConfigCmd(a), newServeCmd(a), newTUICmd(a))
 	return root
 }
 

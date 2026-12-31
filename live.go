@@ -60,6 +60,10 @@ var (
 	}
 )
 
+// tuiTerminal tells whether bsms tui can run: stdin and stdout are both
+// terminals. Replaced by the tests.
+var tuiTerminal = func(stdin io.Reader, stdout io.Writer) bool { return isTerminal(stdin) && isTerminal(stdout) }
+
 // liveEnabled tells whether queue poll animates its progress on stderr.
 func liveEnabled(stderr io.Writer, jsonMode, plain bool) bool {
 	return !jsonMode && !plain && os.Getenv("TERM") != "dumb" && isTTY(stderr)
@@ -138,25 +142,29 @@ func (d *liveDisplay) draw() {
 
 // line renders the status line, without the control sequences.
 func (d *liveDisplay) line() string {
-	s := d.status
-	now := d.now()
-	var text string
-	switch s.Phase {
-	case phaseConnecting:
-		text = "connexion au téléphone…  " + elapsed(now.Sub(s.Since))
-	case phaseSending:
-		text = fmt.Sprintf("envoi #%d (%s)  %d/%d  %s", s.ID, s.Priority, s.Done+1, max(s.Total, s.Done+1), elapsed(now.Sub(s.Since)))
-	case phaseWaiting:
-		text = "en attente de SMS  depuis " + elapsed(now.Sub(s.Since))
-	case phaseRetrying:
-		left := int(math.Ceil(s.RetryAt.Sub(now).Seconds()))
-		text = fmt.Sprintf("téléphone injoignable, nouvel essai dans %d s", max(left, 0))
-	case phaseStopping:
-		text = "arrêt…"
-	default:
+	text := statusText(d.status, d.now())
+	if text == "" {
 		return ""
 	}
 	return d.st.key.Render(spinnerFrames[d.frame]) + " " + text
+}
+
+// statusText describes the progress of a pass; "" before it starts.
+func statusText(s liveStatus, now time.Time) string {
+	switch s.Phase {
+	case phaseConnecting:
+		return "connexion au téléphone…  " + elapsed(now.Sub(s.Since))
+	case phaseSending:
+		return fmt.Sprintf("envoi #%d (%s)  %d/%d  %s", s.ID, s.Priority, s.Done+1, max(s.Total, s.Done+1), elapsed(now.Sub(s.Since)))
+	case phaseWaiting:
+		return "en attente de SMS  depuis " + elapsed(now.Sub(s.Since))
+	case phaseRetrying:
+		left := int(math.Ceil(s.RetryAt.Sub(now).Seconds()))
+		return fmt.Sprintf("téléphone injoignable, nouvel essai dans %d s", max(left, 0))
+	case phaseStopping:
+		return "arrêt…"
+	}
+	return ""
 }
 
 // Println prints a definitive line above the status line.

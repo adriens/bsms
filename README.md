@@ -203,6 +203,7 @@ bsms queue history --state sent --limit 5
 bsms queue cancel 12               # « 12 » ou « #12 »
 bsms queue priority 12 urgent
 bsms queue delete 12               # efface définitivement (voir plus bas)
+bsms tui                           # console plein écran (voir plus bas)
 ```
 
 - **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
@@ -312,6 +313,46 @@ WantedBy=default.target
 systemctl --user enable --now bsms-queue
 journalctl --user -u bsms-queue -f
 ```
+
+### Console (`bsms tui`)
+
+Une console plein écran, façon k9s, pour suivre et gérer la file sans retaper
+de commandes. Elle lit la même base que la CLI et `bsms serve`, et se met à jour
+seule (moins d'une seconde) dès qu'un SMS est ajouté, envoyé ou annulé ailleurs.
+
+```text
+bsms · base ~/.config/bsms/bsms.db · file default · traitement : serve (envoi)
+en attente 2 · en cours 1 · envoyés 42 · DLQ 2                    filtre : famille
+─ file ──────────────────────────────────────────────────────────────────── 1/3 ─
+  SMS  PRIORITÉ  DESTINATAIRE                TEXTE                    ÉTAT
+> #18  urgent    famille/maman (+687000001)  « Rappel rendez-vous… »  en cours
+  #19  high      famille/papa (+687000002)   « Bonjour »
+─────────────────────────────────────────────────────────────────────────────────
+#17 annulé                                       ?:aide  :vue  /:filtre  q:quitter
+```
+
+| Touche | Effet |
+|--------|-------|
+| `1` `2` `3`, `:file` `:history` `:dlq` | file en attente, historique (500 plus récents), DLQ |
+| `↑`/`k` `↓`/`j`, `PgUp`/`PgDn`, `g`/`G` | se déplacer |
+| `Entrée` / `Échap` | détail du SMS (texte complet, contact, message API, rejeu) / retour |
+| `/` | filtrer sur numéro, alias ou groupe (`Échap` efface le filtre) |
+| `c`, `o` | annuler, changer la priorité (`l`, `h`, `u`) d'un SMS en attente |
+| `r` | rejouer un SMS de la DLQ |
+| `Ctrl-D` | effacer définitivement un SMS terminé (historique, DLQ) |
+| `p` | lancer une passe d'envoi |
+| `?`, `q` / `Ctrl-C` / `:q` | aide, quitter |
+
+- Chaque action demande une confirmation (`o` : oui, toute autre touche : non) ;
+  rejouer un **résultat inconnu** demande de taper `oui` puis Entrée, car le
+  téléphone l'a peut-être déjà envoyé. L'action est jugée sur l'état réel en
+  base : un SMS parti entre-temps est refusé, avec la raison.
+- Après un rejeu, si aucun `bsms serve` n'envoie la file, la console lance une
+  passe et affiche sa progression dans le bandeau. `p` est refusé quand `serve`
+  envoie ou qu'une passe tourne ; quitter pendant une passe demande confirmation.
+  `--timeout` borne chaque étape de ces passes, pas la durée de la console.
+- Demande un terminal d'au moins 80×24 ; hors terminal (ou avec `--json`),
+  utilisez `bsms queue list`, `history` ou `dlq` (code 2). `--verbose` est refusé.
 
 ## API HTTP locale (`bsms serve`)
 

@@ -95,7 +95,7 @@ coche ou décoche ses membres dans la liste des contacts.
 en ligne de commande est fastidieux.
 
 **Independent Test**: créer un groupe, y cocher 2 contacts, en décocher 1, puis vérifier avec
-`bsms contact group show`.
+`bsms group show`.
 
 **Acceptance Scenarios**:
 
@@ -112,7 +112,7 @@ en ligne de commande est fastidieux.
 ### Edge Cases
 
 - Hors terminal (sortie redirigée, cron), la commande refuse avec le code 2 et cite les commandes
-  `bsms contact add`, `edit`, `rm` et `group` équivalentes.
+  `bsms contact add`, `edit`, `rm` et `bsms group` équivalentes.
 - `--json` n'a pas de sens pour une console : il est refusé (code 2), comme pour `bsms console`.
 - Une base inaccessible ou verrouillée : message clair, code 1, rien n'est modifié.
 - Le carnet change pendant que la console est ouverte (autre commande, import) : la liste se met
@@ -148,7 +148,7 @@ en ligne de commande est fastidieux.
 - **FR-008**: Supprimer un contact MUST demander confirmation en rappelant son alias, son numéro
   et ses groupes.
 - **FR-009**: Un onglet groupes MUST permettre de créer, renommer et supprimer un groupe, et
-  d'en cocher ou décocher les membres, avec les mêmes règles que `bsms contact group`.
+  d'en cocher ou décocher les membres, avec les mêmes règles que `bsms group`.
 - **FR-010**: Toute modification MUST être enregistrée immédiatement dans la base, de sorte
   qu'une commande lancée en parallèle la voie aussitôt ; la console MUST refléter les
   modifications faites ailleurs en moins de 2 secondes.

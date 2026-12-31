@@ -3,6 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
+[![Spec Kit](https://img.shields.io/badge/Spec%20Kit-spec--driven-6E40C9?logo=github&logoColor=white)](https://github.com/github/spec-kit)
 
 [![Linux](https://img.shields.io/badge/Linux-uniquement-FCC624?logo=linux&logoColor=black)](#installation)
 [![BlueZ](https://img.shields.io/badge/BlueZ-requis-0082FC?logo=bluetooth&logoColor=white)](https://github.com/bluez/bluez)

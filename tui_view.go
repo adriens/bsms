@@ -32,6 +32,9 @@ func (m *tuiModel) renderCells(v *tuiView) {
 	var headers []string
 	var row func(queuedSMS) []string
 	switch v.kind {
+	case viewContacts, viewGroups:
+		m.renderBookCells(v)
+		return
 	case viewQueue:
 		headers, row = pendingHeaders, r.pendingRow
 	case viewHistory:
@@ -50,6 +53,11 @@ func (m *tuiModel) renderCells(v *tuiView) {
 	if v.kind == viewQueue {
 		headers = append([]string{"RANG"}, headers...)
 	}
+	v.setCells(headers, cells)
+}
+
+// setCells keeps the non-empty columns and measures them.
+func (v *tuiView) setCells(headers []string, cells [][]string) {
 	if len(cells) > 0 {
 		headers, cells = dropEmptyColumns(headers, cells)
 	}
@@ -95,6 +103,7 @@ func (m *tuiModel) screen() string {
 	page := m.pageSize()
 	lines := append(m.headerLines(), m.separator(m.titleLeft(), m.titleRight()))
 	var body []string
+	list := false
 	switch {
 	case m.overlay == overlayHelp:
 		body = m.helpLines()
@@ -102,13 +111,18 @@ func (m *tuiModel) screen() string {
 		body = m.confirmLines()
 	case m.overlay == overlayQuit:
 		body = []string{"Une passe est en cours : quitter l'interrompt.", "", "o : oui · autre touche : non"}
+	case m.form != nil:
+		body = m.formLines(page)
 	case m.detail != nil:
 		body = m.detailLines()
+	case m.card != nil:
+		body = m.cardLines()
+	case m.members != nil:
+		body = m.membersLines(page)
 	default:
-		body = m.listLines(page)
+		body, list = m.listLines(page), true
 	}
-	if m.detail == nil && m.overlay != overlayHelp && m.overlay != overlayQuit &&
-		m.overlay != overlayPriority && m.overlay != overlayConfirm {
+	if list {
 		lines = append(lines, "  "+m.styles.header.Render(m.view().line(m.view().headers)))
 	} else {
 		lines = append(lines, "")
@@ -153,7 +167,7 @@ func (m *tuiModel) headerLines() []string {
 func (m *tuiModel) tabsLine() string {
 	active := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(animPurple)
 	var b strings.Builder
-	for i, kind := range []string{viewQueue, viewHistory, viewDLQ} {
+	for i, kind := range tuiViewOrder {
 		tab := fmt.Sprintf(" %d %s ", i+1, tuiViewTitles[kind])
 		if kind == m.cur {
 			tab = active.Render(tab)
@@ -162,7 +176,11 @@ func (m *tuiModel) tabsLine() string {
 		}
 		b.WriteString(tab + " ")
 	}
-	if f := m.view().filter; f != "" {
+	f := m.view().filter
+	if m.members != nil {
+		f = m.members.filter
+	}
+	if f != "" {
 		return spread(b.String(), "filtre : "+cleanText(f, false), m.width)
 	}
 	return b.String()
@@ -197,6 +215,10 @@ func shortPath(p string) string {
 // countsLine shows the counters of every state (data-model.md,
 // tuiHeader.compteurs).
 func (m *tuiModel) countsLine() string {
+	if m.isBook() {
+		b := m.book
+		return fmt.Sprintf("%s · %d refus · %s", plural(b.contacts, "contact"), b.optedOut, plural(b.groups, "groupe"))
+	}
 	c := m.header.counts
 	dlq := 0
 	for _, s := range dlqStates {
@@ -207,6 +229,14 @@ func (m *tuiModel) countsLine() string {
 }
 
 func (m *tuiModel) titleLeft() string {
+	switch {
+	case m.form != nil:
+		return m.form.title
+	case m.card != nil:
+		return "contacts › " + cleanText(m.card.Alias, false)
+	case m.members != nil:
+		return "groupes › " + cleanText(m.members.group.Name, false) + " · membres"
+	}
 	if m.detail != nil {
 		return fmt.Sprintf("%s › #%d", tuiViewTitles[m.cur], m.detail.ID)
 	}
@@ -219,12 +249,19 @@ func (m *tuiModel) titleLeft() string {
 // titleRight is "selection/count", with "(500 sur N)" when the view is cut.
 func (m *tuiModel) titleRight() string {
 	v := m.view()
-	if m.detail != nil {
+	switch {
+	case m.form != nil:
+		return "Tab/Maj-Tab : champ · Ctrl-S : enregistrer · Échap : annuler"
+	case m.detail != nil, m.card != nil:
 		return ""
+	case m.members != nil:
+		ms := m.members
+		return fmt.Sprintf("%d/%d · %s", min(ms.cursor+1, len(ms.contacts)), len(ms.contacts),
+			plural(len(ms.group.Members), "membre"))
 	}
-	s := fmt.Sprintf("%d/%d", min(v.cursor+1, len(v.rows)), len(v.rows))
-	if v.total > len(v.rows) {
-		s += fmt.Sprintf(" (%d sur %d)", len(v.rows), v.total)
+	s := fmt.Sprintf("%d/%d", min(v.cursor+1, v.len()), v.len())
+	if v.total > v.len() {
+		s += fmt.Sprintf(" (%d sur %d)", v.len(), v.total)
 	}
 	return s
 }
@@ -257,20 +294,29 @@ func (m *tuiModel) statusLine() string {
 	case overlayFilter:
 		return "/" + m.input + "▏  (Entrée : filtrer · Échap : annuler)"
 	case overlayCommand:
-		return ":" + m.input + "▏  (:file, :history, :dlq, :q)"
+		return ":" + m.input + "▏  (" + tuiCommands + ")"
 	}
 	return spread(cleanText(m.status, false), m.styles.key.Render(tuiHints), m.width)
 }
 
 func (m *tuiModel) listLines(page int) []string {
 	v := m.view()
-	if len(v.rows) == 0 {
-		if v.filter != "" {
-			return []string{"  aucun SMS ne correspond au filtre (Échap : l'effacer)"}
+	if v.len() == 0 {
+		what := map[string]string{viewContacts: "aucun contact", viewGroups: "aucun groupe"}[v.kind]
+		if what == "" {
+			what = "aucun SMS"
 		}
-		return []string{"  aucun SMS"}
+		switch {
+		case v.filter != "":
+			return []string{"  " + what + " ne correspond au filtre (Échap : l'effacer)"}
+		case v.kind == viewContacts:
+			return []string{"  carnet vide : a ajoute un contact, ou bsms contact import <fichier.vcf>"}
+		case v.kind == viewGroups:
+			return []string{"  aucun groupe : a en crée un"}
+		}
+		return []string{"  " + what}
 	}
-	end := min(v.offset+page, len(v.rows))
+	end := min(v.offset+page, v.len())
 	lines := make([]string, 0, end-v.offset)
 	for i := v.offset; i < end; i++ {
 		l := v.line(v.cells[i])
@@ -361,6 +407,9 @@ func recipientLine(s queuedSMS, name *string) string {
 // (data-model.md, tuiAction).
 func (m *tuiModel) confirmLines() []string {
 	act := m.action
+	if lines := m.bookConfirmLines(act); lines != nil {
+		return lines
+	}
 	s := act.sms
 	if act.reinforced {
 		return []string{
@@ -388,24 +437,58 @@ func (m *tuiModel) confirmLines() []string {
 	return append(lines, "o : oui · autre touche : non")
 }
 
-// helpLines lists the keys of the current view (FR-016).
+// helpLines lists the keys of the current view (FR-016), of the form when
+// open, then the global keys.
 func (m *tuiModel) helpLines() []string {
-	lines := []string{
-		m.styles.header.Render("Aide — " + tuiViewTitles[m.cur]),
-		"  1 2 3, :file :history :dlq    changer de vue",
-		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
-		"  Entrée / Échap                 détail / retour (Échap efface aussi le filtre)",
-		"  /                              filtrer sur numéro, alias ou groupe",
+	lines := []string{m.styles.header.Render("Aide — " + tuiViewTitles[m.cur])}
+	switch {
+	case m.form != nil:
+		return append(lines,
+			"  Tab, ↓, Entrée / Maj-Tab, ↑     champ suivant / précédent",
+			"  ←/→  Début/Fin  Ctrl-A/Ctrl-E    se déplacer dans le champ",
+			"  Retour arrière, Suppr, Ctrl-U   effacer un caractère, le champ",
+			"  Espace                          cocher la case « refuse les SMS »",
+			"  Ctrl-S                          enregistrer (refusé tant qu'un champ est signalé)",
+			"  Échap, Ctrl-C                   abandonner (confirmation si modifié), quitter",
+			"  F1                              cette aide",
+			"",
+			m.styles.disconnected.Render("une touche pour fermer l'aide"))
+	case m.members != nil:
+		lines = append(lines,
+			"  Espace                         cocher ou décocher le contact (enregistré aussitôt)",
+			"  /                              filtrer les contacts",
+			"  Échap                          retour aux groupes")
+	case m.cur == viewContacts:
+		lines = append(lines,
+			"  Entrée / Échap                 fiche du contact / retour",
+			"  /                              filtrer sur alias, nom, organisation, numéro, client",
+			"  a                              ajouter un contact (formulaire)",
+			"  e                              modifier le contact sélectionné",
+			"  x                              marquer ou lever le refus des SMS",
+			"  Suppr, Ctrl-D                  supprimer le contact sélectionné")
+	case m.cur == viewGroups:
+		lines = append(lines,
+			"  Entrée                         membres du groupe (Espace coche ou décoche)",
+			"  /                              filtrer sur nom ou description",
+			"  a                              créer un groupe",
+			"  e                              renommer le groupe sélectionné",
+			"  Suppr, Ctrl-D                  supprimer le groupe (ses contacts sont conservés)")
+	default:
+		lines = append(lines,
+			"  Entrée / Échap                 détail / retour (Échap efface aussi le filtre)",
+			"  /                              filtrer sur numéro, alias ou groupe")
+		switch m.cur {
+		case viewQueue:
+			lines = append(lines, "  c                              annuler le SMS sélectionné (trace gardée)",
+				"  o                              changer sa priorité (l, h, u)")
+		case viewDLQ:
+			lines = append(lines, "  r                              rejouer le SMS sélectionné (lance une passe si serve n'envoie pas)")
+		}
+		lines = append(lines, "  Suppr, Ctrl-D                  effacer définitivement le SMS sélectionné")
 	}
-	switch m.cur {
-	case viewQueue:
-		lines = append(lines, "  c                              annuler le SMS sélectionné (trace gardée)",
-			"  o                              changer sa priorité (l, h, u)")
-	case viewDLQ:
-		lines = append(lines, "  r                              rejouer le SMS sélectionné (lance une passe si serve n'envoie pas)")
-	}
-	lines = append(lines, "  Suppr, Ctrl-D                  effacer définitivement le SMS sélectionné")
 	return append(lines,
+		"  1 2 3 4 5, :file :history :dlq :contacts :groups   changer de vue",
+		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
 		"  p                              lancer une passe d'envoi",
 		"  q, Ctrl-C, :q                  quitter",
 		"",

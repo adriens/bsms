@@ -253,6 +253,7 @@ bsms queue cancel 12               # « 12 » ou « #12 »
 bsms queue priority 12 urgent
 bsms queue delete 12               # efface définitivement (voir plus bas)
 bsms console                       # console plein écran (voir plus bas)
+bsms contact console               # la même, sur l'onglet du carnet
 ```
 
 - **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
@@ -424,6 +425,41 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
   `--timeout` borne chaque étape de ces passes, pas la durée de la console.
 - Demande un terminal d'au moins 80×24 ; hors terminal (ou avec `--json`),
   utilisez `bsms queue list`, `history` ou `dlq` (code 2). `--verbose` est refusé.
+
+#### Carnet et groupes dans la console
+
+Les onglets `4` (`:contacts`) et `5` (`:groups`) éditent le carnet sans retenir
+d'options : `bsms contact console` (ou `bsms contact tui`) ouvre directement
+l'onglet contacts. Le bandeau compte alors contacts, refus et groupes.
+
+```text
+─ contacts ───────────────────────────────────────────────────────────── 1/3 ─
+  NOM              ALIAS      NUMÉRO      CLIENT    GROUPES  REFUS
+> Jeanne Fictive   jeanne     +687000001  CRM-0001  famille
+  Jean Exemple     jean       +687000002                      refus
+```
+
+| Onglet | Touche | Effet |
+|--------|--------|-------|
+| contacts | `Entrée` / `Échap` | fiche complète du contact / retour |
+| contacts | `/` | filtrer comme `bsms contact list` (alias, nom, organisation, numéro, identifiant client) |
+| contacts | `a`, `e` | ajouter, modifier (depuis la liste ou la fiche) dans un formulaire |
+| contacts | `x` | marquer ou lever le refus des SMS (confirmation) |
+| contacts | `Suppr` (ou `Ctrl-D`) | supprimer le contact (confirmation ; il quitte ses groupes) |
+| groupes | `a`, `e`, `Suppr` | créer, renommer, supprimer un groupe (ses contacts sont conservés) |
+| groupes | `Entrée` | membres : tous les contacts cochés `[x]` ou non, `Espace` coche ou décoche (enregistré aussitôt), `/` filtre |
+
+- Le **formulaire** reprend tous les champs de `bsms contact add` : alias,
+  numéro, prénom, nom, nom affiché, e-mail, identifiant client, puis organisation,
+  fonction, anniversaire, langue, refus des SMS (`Espace`) et note. Chaque champ
+  est validé à la frappe avec les messages de la CLI ; le numéro montre sa forme
+  internationale (`→ +687000001`) et le nom affiché celui qui sera calculé.
+- `Tab`/`↓`/`Entrée` et `Maj-Tab`/`↑` changent de champ, `Ctrl-S` enregistre
+  (refusé tant qu'un champ est signalé), `Échap` abandonne (confirmation si la
+  saisie a changé), `F1` affiche l'aide. Une édition n'écrit que les champs
+  modifiés : une note posée ailleurs entre-temps est conservée.
+- Les onglets contacts et groupes n'envoient rien et ne mettent rien en file ;
+  `c`, `o` et `r` y sont sans effet.
 
 ## API HTTP locale (`bsms serve`)
 

@@ -33,6 +33,11 @@ tasks:
       - go vet ./...
       - cmd: test -z "$(gofmt -l .)" || (gofmt -l . && echo "gofmt - fichiers à formater" && exit 1)
 
+  vuln:
+    desc: vulnérabilités connues atteignables (govulncheck, dépendances et bibliothèque standard)
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   install:
     desc: installe bsms dans $GOBIN (ou $GOPATH/bin)
     cmds:

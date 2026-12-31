@@ -33,6 +33,8 @@ part, voir [Appairer le téléphone](#appairer-le-téléphone)) :
 
 ```bash
 brew install adriens/tap/bsms
+brew update && brew upgrade --cask bsms   # mettre à jour
+brew uninstall --cask bsms                # désinstaller (la base ~/.config/bsms reste)
 ```
 
 Image conteneur multi-arch (`bsms serve` par défaut) :

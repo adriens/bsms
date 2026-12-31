@@ -15,8 +15,8 @@ import (
 
 const (
 	repoURL    = "https://github.com/adriens/bsms"
-	tagline    = "Ton téléphone devient une passerelle SMS : envoi, lecture, lots — en CLI ou par API."
-	subline    = "Linux · pur Go · Bluetooth · API compatible SMS Gateway"
+	tagline    = "Un PC Linux, un téléphone : ta passerelle SMS."
+	subline    = "Pur Go · Bluetooth · API compatible SMS Gateway"
 	brewCask   = "adriens/tap/bsms"
 	dockerRepo = "rastadidi/bsms"
 )

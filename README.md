@@ -13,9 +13,9 @@
 [![godbus](https://img.shields.io/badge/godbus%2Fdbus-v5-00ADD8?logo=go&logoColor=white)](https://github.com/godbus/dbus)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](COMPATIBILITE.md)
 
-**Ton téléphone devient une passerelle SMS : envoi, lecture, lots — en CLI ou par API.**
+**Un PC Linux, un téléphone : ta passerelle SMS.**
 
-*Linux · pur Go · Bluetooth · API compatible [SMS Gateway](https://docs.sms-gate.app/)*
+*Pur Go · Bluetooth · API compatible [SMS Gateway](https://docs.sms-gate.app/)*
 
 bsms envoie et lit les SMS d'un téléphone Android appairé en **Bluetooth** :
 ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.

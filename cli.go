@@ -85,7 +85,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	envMask, envMaskErr := parseMask(os.Getenv("BSMS_MASK"))
 	root := &cobra.Command{
 		Use:   "bsms",
-		Short: "Ton téléphone devient une passerelle SMS : envoi, lecture, lots — en CLI ou par API Linux, pur Go.",
+		Short: "Un PC Linux, un téléphone : ta passerelle SMS.",
 		Long: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth (profil MAP),\n" +
 			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue), ou par une API\n" +
 			"HTTP locale compatible SMS Gateway (bsms serve). bsms demo montre tout, sans téléphone\n" +

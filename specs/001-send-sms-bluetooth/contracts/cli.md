@@ -18,7 +18,7 @@ bsms man                           (caché)
 
 | Flux | Contenu |
 |---|---|
-| stdout | résultat (humain coloré si TTY, ou JSON, ou bMessage brut en `--dry-run`) |
+| stdout | résultat (humain coloré si TTY, ou JSON — indenté si TTY, compact sinon ; flux en JSON Lines —, ou bMessage brut en `--dry-run`) |
 | stderr | erreurs (style Fang, hors `--json`), avertissement multi-SMS, trace `--verbose` |
 
 ## Codes de sortie

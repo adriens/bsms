@@ -118,8 +118,13 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   il est refusé (code 2).
 - `--json` : un objet JSON sur stdout, erreurs comprises (ex.
   `{"result":"accepted","device":"…","number":"+687XXXXXX","encoding":"gsm7","segments":1}`).
+  Indenté dans un terminal, sur une ligne quand la sortie est redirigée ; les
+  flux (`queue poll --watch`, `serve`) restent en JSON Lines (un objet par ligne).
 - `--verbose` : étapes et trace D-Bus sur stderr.
-- `--version`, `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
+- `bsms` seul affiche l'aide. `bsms version` (ou `--version`) donne le numéro ;
+  `bsms about` présente version, build et liens, après une courte animation dans
+  un terminal (une touche la passe).
+- `bsms help`, `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
 ## Carnet d'adresses

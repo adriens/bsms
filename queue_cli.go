@@ -323,7 +323,7 @@ var eventLabels = map[string]string{
 // a timestamped human line on stderr otherwise.
 func eventLogger(jsonMode bool, stdout, stderr io.Writer) func(event) {
 	if jsonMode {
-		return func(e event) { printJSON(stdout, e) }
+		return func(e event) { printJSONLine(stdout, e) }
 	}
 	st := humanStyles(stderr)
 	return func(e event) {

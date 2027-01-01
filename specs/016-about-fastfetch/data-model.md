@@ -12,6 +12,7 @@ Tous les champs actuels de `buildInfo` (`name`, `version`, `commit`, `date`, `re
 
 | Champ | Type | Règle |
 |---|---|---|
+| `license` | texte | identifiant SPDX, `AGPL-3.0-only` ; propre à `about` (`bsms version --json` inchangé) |
 | `system` | Part System | toujours présent |
 | `bluetooth` | Part Bluetooth | toujours présent |
 | `obex` | Part Obex | toujours présent |

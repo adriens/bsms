@@ -23,6 +23,7 @@ d'ensemble.
 - Q: Quel logo afficher à gauche ? → A: Un grand symbole Bluetooth en bleu Bluetooth (≈ 12 lignes, à la hauteur des lignes d'information), avec « bsms » en dégradé violet-rose en dessous.
 - Q: La vue d'ensemble est-elle exposée hors de la CLI (API, console, tableau de bord) ? → A: Non : CLI seule (texte et `--json`) ; l'API et le tableau de bord gardent `/health`.
 - Q: Affiche-t-on le niveau de batterie du téléphone ? → A: Oui, seulement si la pile Bluetooth le connaît déjà localement ; sinon la ligne ne le mentionne pas.
+- Q: Affiche-t-on la licence ? → A: Oui : une ligne `licence` avant les liens, « AGPL-3.0-only · © adriens · sans garantie » (mentions légales de l'AGPL) ; le texte complet reste le fichier LICENSE du dépôt, sans nouvelle option ; `--json` ajoute `license`.
 - Q: Affiche-t-on les composants qui permettent de dialoguer en Bluetooth avec le téléphone ? → A: Oui, en un bloc de quatre lignes : `bluetooth` (BlueZ et adaptateur), `obex` (obexd actif, démarrable à la demande ou absent), `d-bus` (bus système et de session, démon et version) et `godbus` (version de la bibliothèque compilée dans bsms).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -41,6 +42,7 @@ L'utilisateur tape `bsms about`. À gauche s'affiche le logo bsms, à droite une
 - reçus (nombre, non lus, relève active ou non) ;
 - service (`serve` en marche ou non, depuis quand) ;
 - journal (nombre d'événements, dernier événement) ;
+- licence (identifiant SPDX, auteur, sans garantie) ;
 - liens (dépôt, brew, docker) ;
 - une palette de couleurs.
 
@@ -192,6 +194,7 @@ texte n'apparaît.
   - reçus (total, non lus, relève activée ou non et son intervalle) ;
   - service (en marche depuis / arrêté depuis) ;
   - journal (nombre d'événements, dernier événement et son âge) ;
+  - licence (`AGPL-3.0-only · © adriens · sans garantie`) ;
   - liens (dépôt, brew, docker) ;
   - puis une palette de couleurs du thème.
 - **FR-003**: `bsms about` MUST NOT contacter le téléphone, ni ouvrir ou joindre un port réseau,

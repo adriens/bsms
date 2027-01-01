@@ -46,7 +46,7 @@ file, reçus, service et journal cohérents avec `devices`, `queue list`, `inbox
 - [ ] T007 [P] [US1] about_snapshot_test.go : système avec `osReleasePaths` remplacé (fichier fictif `PRETTY_NAME`) et sans fichier (data-model.md `System.distro` omis, `System.kernel` présent) ; BlueZ avec un faux `bluetoothd` (script qui affiche `5.85`) et sans binaire (data-model.md `Bluetooth.version` omis)
 - [ ] T008 [P] [US1] about_snapshot_test.go : `probeBuses` remplacé : obexd actif, démarrable à la demande, absent, pas de bus de session (data-model.md `Obex.running`, `Obex.activatable`) ; démon `dbus-daemon` avec un faux binaire de version, démon inconnu (data-model.md `DBus.system_bus`, `DBus.session_bus`, `DBus.daemon`, `DBus.version`) ; `DBus.godbus` lu depuis des `debug.BuildInfo` fictives
 - [ ] T009 [P] [US1] about_snapshot_test.go : service : verrou `serve` tenu par le test (flock partagé) → data-model.md `Serve.running` vrai, `Serve.port` et `Serve.since` depuis le dernier `started` ; verrou présent mais non tenu → `Serve.running` faux, `since` depuis le dernier `stopped` (FR-012)
-- [ ] T010 [P] [US1] about_test.go : rendu sur 80, 60, 200 et 40 colonnes avec un instantané fictif complet : ordre des lignes de contracts/cli.md (en-tête, bsms, système, bluetooth, obex, d-bus, godbus, téléphone, base, file, reçus, service, journal, liens, palette), aucune ligne plus large que le terminal (largeur d'affichage, SC-004), « … » sur une valeur trop longue, logo compact et lignes dessous sous 60 colonnes
+- [ ] T010 [P] [US1] about_test.go : rendu sur 80, 60, 200 et 40 colonnes avec un instantané fictif complet : ordre des lignes de contracts/cli.md (en-tête, bsms, système, bluetooth, obex, d-bus, godbus, téléphone, base, file, reçus, service, journal, licence, liens, palette), aucune ligne plus large que le terminal (largeur d'affichage, SC-004), « … » sur une valeur trop longue, logo compact et lignes dessous sous 60 colonnes
 
 ### Implementation (US1)
 
@@ -88,7 +88,7 @@ file, reçus, service et journal cohérents avec `devices`, `queue list`, `inbox
 
 **Independent Test**: `bsms about --json | jq .version` identique à avant ; `bsms about | cat` sans `\x1b`.
 
-- [ ] T027 [P] [US3] about_test.go : `--json` : tous les champs actuels de `buildInfo` gardent nom et valeur (comparaison avec `currentBuild()`), les sections `system`, `bluetooth`, `obex`, `dbus`, `phone`, `database`, `queue`, `inbox`, `serve`, `journal` sont toujours présentes ; une partie indisponible n'a que `available` et `reason` (SC-005 ; data-model.md « Part (commun) »)
+- [ ] T027 [P] [US3] about_test.go : `--json` : tous les champs actuels de `buildInfo` gardent nom et valeur (comparaison avec `currentBuild()`), les sections `system`, `bluetooth`, `obex`, `dbus`, `phone`, `database`, `queue`, `inbox`, `serve`, `journal` sont toujours présentes, ainsi que `license` = `AGPL-3.0-only` à la racine ; une partie indisponible n'a que `available` et `reason` (SC-005 ; data-model.md « Part (commun) »)
 - [ ] T028 [P] [US3] about_test.go : sortie texte hors terminal : aucune séquence `\x1b`, pas de palette, logo et lignes côte à côte sur 80 colonnes ; `bsms version` inchangé (FR-013)
 - [ ] T029 [US3] about.go : `--json` sérialise l'instantané sans animation ni collecte d'affichage (research.md R10)
 

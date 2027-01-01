@@ -35,6 +35,7 @@ Illustration, avec des données fictives, sur 80 colonnes et sans couleur :
   █▄▄ █▀ █▀▄▀█ █▀       reçus      12 · 2 non lus · relève toutes les 60s
   █▄█ ▄█ █ ▀ █ ▄█       service    en marche · 127.0.0.1:8080 · depuis 2 h
                         journal    2 149 événements · dernier : envoyé il y a 3 min
+                        licence    AGPL-3.0-only · © adriens · sans garantie
                         liens      github.com/adriens/bsms
                                    brew install --cask adriens/tap/bsms
                                    docker pull rastadidi/bsms
@@ -63,6 +64,7 @@ Elles s'affichent dans cet ordre (FR-002). Les clés sont en français, en minus
 | `reçus` | `n · m non lus · relève toutes les <intervalle>` | relève désactivée : `relève désactivée (bsms config set inbox.enabled true)` |
 | `service` | `en marche · 127.0.0.1:<port> · depuis <durée>`, ou `arrêté depuis <durée>`, ou `arrêté` | `—` |
 | `journal` | `n événements · dernier : <libellé> il y a <durée>` | `aucun événement` |
+| `licence` | `AGPL-3.0-only · © adriens · sans garantie` (toujours, même masqué) | — |
 | `liens` | dépôt, brew, docker (une ligne chacun) | — |
 | palette | blocs de couleur | omise sans couleur |
 
@@ -93,7 +95,7 @@ des parties est dans [data-model.md](../data-model.md). Exemple fictif :
 {
   "name": "bsms", "version": "0.20.0", "go": "go1.27.5", "compiler": "gc",
   "os": "linux", "arch": "amd64", "repository": "https://github.com/adriens/bsms",
-  "homebrew": "adriens/tap/bsms", "docker": "rastadidi/bsms",
+  "homebrew": "adriens/tap/bsms", "docker": "rastadidi/bsms", "license": "AGPL-3.0-only",
   "system": {"available": true, "user": "test", "host": "pc", "distro": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-56-generic"},
   "bluetooth": {"available": true, "stack": "BlueZ", "version": "5.85", "adapter": "hci0", "powered": true},
   "obex": {"available": true, "running": true, "activatable": true},

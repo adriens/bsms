@@ -685,7 +685,7 @@ func TestSetupNetwork(t *testing.T) {
 	}
 
 	out, _, code := env().run(withNet(setupPhone(readyBT()), netOK), nil, "setup")
-	if code != 0 || !strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
+	if code != 0 || !strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 3/4)") {
 		t.Errorf("relevé : code %d :\n%s", code, out)
 	}
 
@@ -732,7 +732,7 @@ func TestSetupNetwork(t *testing.T) {
 	out, errOut, code = setupInteractive(t, p, "\n\n")
 	raw, err := os.ReadFile(written)
 	if code != 0 || err != nil || string(raw) != wireplumberConf || *restarts != 1 || reads(p) != 2 ||
-		!strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
+		!strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 3/4)") {
 		t.Errorf("libération : code %d, relances %d, relevés %d, %v :\n%s%s", code, *restarts, reads(p), err, out, errOut)
 	}
 	// The phone does not come back by itself: setup asks for the connection.

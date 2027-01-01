@@ -131,7 +131,7 @@ func TestRenderAbout(t *testing.T) {
 		"obex       obexd démarrable à la demande",
 		"téléphone  Pixel de test · connecté · ▕████░▏╸ 76 % · +1 autres",
 		"numéro     +687 · NCL · +687 00.••.••",
-		"réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min",
+		"réseau     Démo Télécom · ▂▄▆_ 3/4 · il y a 2 min",
 		"audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre",
 		"base       2,1 Mo · schéma 5 · démo · migrée au prochain usage · /srv/bsms/bsms.db",
 		"file       3 en attente · 0 en échec",
@@ -169,10 +169,10 @@ func TestNetworkRow(t *testing.T) {
 		want string
 	}{
 		{networkInfo{Enabled: true, networkState: &networkState{Service: true, Signal: 3, Roaming: true, Operator: "Opérateur", At: at(time.Minute)}},
-			"Opérateur · ▂▄▆_ 3/5 · itinérance · il y a 1 min"},
+			"Opérateur · ▂▄__ 2/4 · itinérance · il y a 1 min"},
 		{networkInfo{Enabled: true, networkState: &networkState{At: at(4 * time.Minute)}}, "pas de réseau · il y a 4 min"},
 		{networkInfo{Enabled: true, Stale: true, networkState: &networkState{Service: true, Signal: 4, Operator: "Opérateur", At: at(3 * time.Hour)}},
-			"Opérateur · ▂▄▆█ 4/5 · ancien : il y a 3 h"},
+			"Opérateur · ▂▄▆_ 3/4 · ancien : il y a 3 h"},
 		{networkInfo{Enabled: true}, "lance bsms serve pour relever le réseau"},
 		{networkInfo{Enabled: true, Reason: netReserved, networkState: &networkState{Service: true, At: at(time.Hour)}},
 			"indisponible : profil mains-libres réservé (bsms setup)"},

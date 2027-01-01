@@ -429,7 +429,7 @@ func (r *setupRun) evaluate(st setupState) []setupCondition {
 	case !r.net.Service:
 		net.detail = "pas de réseau"
 	default:
-		net.detail = strings.TrimPrefix(r.net.Operator+", ", ", ") + strconv.Itoa(r.net.Signal) + "/5"
+		net.detail = strings.TrimPrefix(r.net.Operator+", ", ", ") + strconv.Itoa(signalLevel(r.net.Signal)) + "/4"
 	}
 	seen := false
 	for i := range conds {

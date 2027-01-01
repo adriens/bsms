@@ -710,14 +710,20 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
 ## Réseau du téléphone
 
 `bsms serve` lit le réseau mobile du téléphone toutes les 5 minutes : présence
-du réseau, signal (0 à 5), itinérance, opérateur et batterie. Il ouvre pour
+du réseau, signal (en barres sur 4, comme le téléphone), itinérance, opérateur et batterie. Il ouvre pour
 cela une brève connexion mains-libres (profil HFP), pose quelques questions AT
 en lecture seule puis la referme : **le téléphone ne se déconnecte jamais** et
 l'audio (A2DP) continue. Pendant un envoi, le relevé attend ; pendant un appel,
 il s'interrompt sans rien consigner.
 
+Le signal est celui que le téléphone **annonce en Bluetooth** (indicateur HFP) :
+sa barre d'état peut afficher une barre de plus ou de moins, car certains
+constructeurs (Samsung One UI…) ont leurs propres seuils, et le relevé peut
+dater de quelques minutes. En JSON (`network.signal`), la valeur reste brute,
+de 0 à 5 : 0 sans réseau, sinon les barres Android + 1.
+
 ```text
-réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min
+réseau     Démo Télécom · ▂▄▆_ 3/4 · il y a 2 min
 audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
 ```
 

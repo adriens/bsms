@@ -669,7 +669,7 @@ bsms config set phone.reconnect false   # ne pas redemander la connexion
 Sur la plupart des postes, le service audio (PipeWire avec WirePlumber) réserve
 le profil mains-libres pour faire du PC un kit mains-libres : `about` affiche
 alors `indisponible : profil mains-libres réservé (bsms setup)`. Dans un
-terminal, `bsms setup` propose de le libérer ([o/N]), si WirePlumber 0.5 ou
+terminal, `bsms setup` propose de le libérer ([O/n], Entrée = oui), si WirePlumber 0.5 ou
 plus tourne et qu'aucune configuration personnelle ne fixe déjà ses rôles
 Bluetooth. Il écrit alors, sans `sudo` et quel que soit le bureau (GNOME, KDE,
 XFCE…) ou sans bureau :

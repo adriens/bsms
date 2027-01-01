@@ -45,3 +45,24 @@ func TestTransferLock(t *testing.T) {
 		t.Fatal("le second détenteur n'a pas obtenu le verrou")
 	}
 }
+
+// Two processes never read the network together: BlueZ would refuse the
+// second hands-free profile, taken for the audio service's.
+func TestNetworkLock(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	release, err := acquireNetworkLock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := acquireNetworkLock(ctx); err != errNetworkBusy {
+		t.Fatalf("lecture en cours : %v", err)
+	}
+	release()
+	r, err := acquireNetworkLock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r()
+}

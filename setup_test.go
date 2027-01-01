@@ -718,7 +718,7 @@ func TestSetupNetwork(t *testing.T) {
 	// Declined: nothing written, still complete.
 	p = withNet(setupPhone(readyBT()), netReserve)
 	out, errOut, code := setupInteractive(t, p, "\nn\n")
-	if code != 0 || !strings.Contains(errOut, "Libérer le profil mains-libres ? [o/N]") ||
+	if code != 0 || !strings.Contains(errOut, "Libérer le profil mains-libres ? [O/n]") ||
 		!strings.Contains(out, "! Réseau du téléphone : profil mains-libres réservé") || *restarts != 0 {
 		t.Errorf("refus : code %d, relances %d :\n%s%s", code, *restarts, out, errOut)
 	}
@@ -726,9 +726,9 @@ func TestSetupNetwork(t *testing.T) {
 		t.Errorf("fichier écrit malgré le refus : %v", err)
 	}
 
-	// Accepted: written, WirePlumber restarted, read again.
+	// Enter accepts: written, WirePlumber restarted, read again.
 	p = withNet(setupPhone(readyBT()), netReserve, netOK)
-	out, errOut, code = setupInteractive(t, p, "\no\n")
+	out, errOut, code = setupInteractive(t, p, "\n\n")
 	raw, err := os.ReadFile(written)
 	if code != 0 || err != nil || string(raw) != wireplumberConf || *restarts != 1 || reads(p) != 2 ||
 		!strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
@@ -739,17 +739,28 @@ func TestSetupNetwork(t *testing.T) {
 		t.Errorf("reconnexion non demandée : %q", p.setup.done())
 	}
 
-	// The roles are now set by a user file: no second offer.
+	// bsms's own file is not the user's choice: still reserved, offered again.
+	p = withNet(setupPhone(readyBT()), netReserve)
+	_, errOut, code = setupInteractive(t, p, "\nn\n")
+	if code != 0 || !strings.Contains(errOut, "[O/n]") || strings.Contains(errOut, "fixe déjà") {
+		t.Errorf("fichier de bsms pris pour celui de l'utilisateur : code %d :\n%s", code, errOut)
+	}
+
+	// The roles are set by a user file: no offer.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(written), "60-perso.conf"),
+		[]byte("monitor.bluez.properties = { bluez5.roles = [ a2dp_sink ] }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	p = withNet(setupPhone(readyBT()), netReserve)
 	_, errOut, code = setupInteractive(t, p, "\n")
-	if code != 0 || strings.Contains(errOut, "[o/N]") || !strings.Contains(errOut, "fixe déjà bluez5.roles") || *restarts != 1 {
+	if code != 0 || strings.Contains(errOut, "Libérer") || !strings.Contains(errOut, "fixe déjà bluez5.roles") || *restarts != 1 {
 		t.Errorf("rôles utilisateur : code %d :\n%s", code, errOut)
 	}
 
 	// Refused by the phone: a hint, no offer.
 	p = withNet(setupPhone(readyBT()), netRefuse)
 	out, errOut, code = setupInteractive(t, p, "\n")
-	if code != 0 || strings.Contains(errOut, "[o/N]") || !strings.Contains(out, "le téléphone refuse (Réglages → Bluetooth → appels)") {
+	if code != 0 || strings.Contains(errOut, "Libérer") || !strings.Contains(out, "le téléphone refuse (Réglages → Bluetooth → appels)") {
 		t.Errorf("refus du téléphone : code %d :\n%s%s", code, out, errOut)
 	}
 }

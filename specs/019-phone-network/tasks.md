@@ -116,6 +116,7 @@ temporaire, sans aucun effet réel.
 - [X] T038 Ligne `numéro` de `bsms about` (FR-020) : `numberInfo` et `readNumberInfo` (`about_snapshot.go`), rendu (`about_render.go`), `formatNumber`/`maskFormatted`/`numberCountry` avec `nyaruka/phonenumbers` (`country.go`) ; `TestNumberFormat`, `TestAboutNumber`, `TestRenderAbout`
 - [X] T039 Reconnexion (FR-021) : `reconnectLoop` (`reconnect.go`), `isConnected` (`setup_bluez.go`), réglage `phone.reconnect` (`contacts.go`), réveil de la file, de la relève et du relevé (`serve.go`, `inbox_fetch.go`, `network.go`), `network_state` au retour (`networkWatch.observe`) ; `TestReconnectLoop`, `TestNetworkWatchRules` ; README, aides de `serve` et `config`
 - [X] T040 [P] Date ISO sur chaque ligne de `serve` (`logs.go`) et de `bsms events` (`events_cli.go`) (FR-022), `TestLogSink`
+- [X] T041 Verrou du relevé (`acquireNetworkLock`, `lock.go`, `network_bluez.go`), fichier de bsms ignoré (`userRoles`, `audio.go`), « Libérer » en `[O/n]` (`setup.go`) (FR-023) ; `TestNetworkLock`, `TestSetupNetwork` ; README, aide de `setup`
 
 ---
 

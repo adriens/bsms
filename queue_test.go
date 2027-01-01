@@ -816,8 +816,9 @@ func TestSendQueuePoll(t *testing.T) {
 	e.mustRun(up, nil, "send", "--queue", "--no-poll", "--priority", "urgent", "+687000008", "urgent")
 	out, errOut, code := e.run(up, nil, "send", "--queue", "michele", "secret")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "en file #3 ") ||
-		lines[1] != "file default : 3 envoyés, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente" {
+	if code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], "en file #3 ") ||
+		lines[1] != "file default : 3 envoyés, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente" ||
+		lines[2] != "✓ #3 accepté par le téléphone pour Michèle (+687000001) (livraison non garantie)" {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if want := []string{"+687000008|urgent", "+687000009|ancien", "+687000001|secret"}; !slices.Equal(up.sent, want) {
@@ -882,9 +883,10 @@ func TestSendQueueNoPoll(t *testing.T) {
 	if _, ok := m["poll"]; ok || f.opened != 0 {
 		t.Errorf("%v", m)
 	}
-	if _, errOut, code := e.run(f, nil, "send", "--no-poll", "+687000001", "x"); code != 2 ||
-		!strings.Contains(errOut, "--no-poll n'a de sens qu'avec --queue") || f.opened != 0 {
-		t.Errorf("sans --queue : code %d, %q", code, errOut)
+	// Without --queue too: every send is queued (022).
+	if out, _, code := e.run(f, nil, "send", "--no-poll", "+687000001", "x"); code != 0 || f.opened != 0 ||
+		!strings.HasPrefix(out, "en file #3 ") {
+		t.Errorf("sans --queue : code %d, %q", code, out)
 	}
 }
 

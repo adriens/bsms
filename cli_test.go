@@ -377,22 +377,32 @@ func TestSendRejectedBeforePhone(t *testing.T) {
 
 func TestSendOutcomes(t *testing.T) {
 	for _, tt := range []struct {
-		err    error
-		code   int
-		result string
+		err   error
+		code  int
+		state string
+		line  string
 	}{
-		{errUnknown, 3, "unknown"},
-		{errRefused, 1, "refused"},
+		{errUnknown, 3, "unknown", "? #1 résultat inconnu pour +687123456 : vérifie sur le téléphone avant de relancer"},
+		{errRefused, 1, "rejected", "✗ #1 rejeté par le téléphone pour +687123456"},
 	} {
+		e := newTestEnv(t)
 		f := &fakePhone{devices: onePhone, sendErr: tt.err}
-		if _, _, code := runCLI(t, f, nil, "send", "+687123456", "x"); code != tt.code {
-			t.Errorf("%v : code %d", tt.err, code)
+		if out, _, code := e.run(f, nil, "send", "+687123456", "x"); code != tt.code || !strings.Contains(out, tt.line) {
+			t.Errorf("%v : code %d, %q", tt.err, code, out)
 		}
-		out, _, code := runCLI(t, f, nil, "send", "+687123456", "x", "--json")
+		if m, _ := e.open().get(1); m.State != tt.state {
+			t.Errorf("%v : état %q", tt.err, m.State)
+		}
+		out, _, code := e.run(f, nil, "send", "+687123456", "x", "--json")
 		m := decode(t, out)
-		if code != tt.code || m["result"] != tt.result || m["code"] != float64(tt.code) ||
-			m["device"] != "AA:BB:CC:DD:EE:FF" || m["number"] != "+687123456" || m["segments"] != 1.0 {
+		sms, _ := m["sms"].(map[string]any)
+		poll, _ := m["poll"].(map[string]any)
+		if code != tt.code || m["code"] != float64(tt.code) || sms["number"] != "+687123456" || sms["segments"] != 1.0 ||
+			poll["device"] != "AA:BB:CC:DD:EE:FF" || poll[tt.state] != 1.0 {
 			t.Errorf("%v : code %d, JSON %v", tt.err, code, m)
+		}
+		if len(f.sent) != 2 {
+			t.Errorf("%v : renvoyé automatiquement : %q", tt.err, f.sent)
 		}
 	}
 }
@@ -412,8 +422,11 @@ func TestSendDryRun(t *testing.T) {
 
 func TestSendJSON(t *testing.T) {
 	out, errOut, code := runCLI(t, &fakePhone{devices: onePhone}, nil, "send", "--json", "+687123456", "hello")
-	want := `{"result":"accepted","device":"AA:BB:CC:DD:EE:FF","number":"+687123456","encoding":"gsm7","segments":1}` + "\n"
-	if code != 0 || out != want || errOut != "" {
+	m := decode(t, out)
+	sms, _ := m["sms"].(map[string]any)
+	poll, _ := m["poll"].(map[string]any)
+	if code != 0 || errOut != "" || m["queued"] != true || sms["number"] != "+687123456" || sms["encoding"] != "gsm7" ||
+		sms["priority"] != "low" || poll["sent"] != 1.0 || poll["device"] != "AA:BB:CC:DD:EE:FF" {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
@@ -495,8 +508,9 @@ func TestSendQueue(t *testing.T) {
 		{"send", "--queue", "--no-poll", "12+34", "x"},
 		{"send", "--queue", "--no-poll", "+687000001", strings.Repeat("a", 460)},
 		{"send", "--queue", "--no-poll", "--dry-run", "+687000001", "x"},
-		{"send", "--ttl", "1h", "+687000001", "x"},
-		{"send", "--priority", "high", "+687000001", "x"},
+		{"send", "--dry-run", "--ttl", "1h", "+687000001", "x"},
+		{"send", "--dry-run", "--priority", "high", "+687000001", "x"},
+		{"send", "--dry-run", "--no-poll", "+687000001", "x"},
 		{"send", "--queue", "--no-poll", "--priority", "max", "+687000001", "x"},
 		{"send", "--queue", "--no-poll", "--ttl", "-1h", "+687000001", "x"},
 	} {
@@ -554,8 +568,9 @@ func TestTransferLockCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakePhone{devices: onePhone}
-	if _, errOut, code := e.run(f, nil, "send", "--timeout", "300ms", "+687000001", "x"); code != 1 || f.opened != 0 ||
-		!strings.Contains(errOut, "un autre transfert Bluetooth est en cours") {
+	// The SMS stays queued (code 4), sent by a later pass.
+	if _, errOut, code := e.run(f, nil, "send", "--timeout", "300ms", "+687000001", "x"); code != 4 || f.opened != 0 ||
+		!strings.Contains(errOut, "un autre transfert Bluetooth est en cours") || !strings.Contains(errOut, "le SMS reste en file") {
 		t.Errorf("send : code %d, stderr %q", code, errOut)
 	}
 	release()
@@ -573,7 +588,7 @@ func TestTransferLockCLI(t *testing.T) {
 	}
 	wg.Go(func() { e.run(f, nil, "send", "+687000002", "y") })
 	wg.Wait()
-	if f.maxActive != 1 || len(f.sent) != 41 {
+	if f.maxActive != 1 || len(f.sent) != 42 {
 		t.Errorf("%d sessions simultanées, %d envois", f.maxActive, len(f.sent))
 	}
 }
@@ -703,8 +718,8 @@ func TestSendAlias(t *testing.T) {
 		t.Errorf("--verbose : %q", errOut)
 	}
 	out, _, _ = e.run(&fakePhone{devices: onePhone}, nil, "send", "michele", "Bonjour", "--json")
-	if m := decode(t, out); m["alias"] != "michele" || m["name"] != "Michèle" || m["number"] != "+687000001" || m["result"] != "accepted" {
-		t.Errorf("JSON : %v", m)
+	if sms, _ := decode(t, out)["sms"].(map[string]any); sms["alias"] != "michele" || sms["number"] != "+687000001" || sms["state"] != "pending" {
+		t.Errorf("JSON : %s", out)
 	}
 	f = &fakePhone{devices: onePhone}
 	_, errOut, code = e.run(f, nil, "send", "michel", "Bonjour")
@@ -717,14 +732,14 @@ func TestSendAlias(t *testing.T) {
 		t.Errorf("dry-run : %q", errOut)
 	}
 
-	// A literal number does not create a missing database.
+	// A literal number goes through the queue too: the database keeps it (022).
 	e2 := newTestEnv(t)
 	f = &fakePhone{devices: onePhone}
 	if _, errOut, code := e2.run(f, nil, "send", "+687000001", "Bonjour"); code != 0 {
 		t.Errorf("numéro littéral : %d %q", code, errOut)
 	}
-	if !storeMissing(e2.db) {
-		t.Error("base créée par un envoi direct")
+	if m, err := e2.open().get(1); err != nil || m.State != stateSent || m.Priority != low {
+		t.Errorf("numéro littéral en base : %+v, %v", m, err)
 	}
 	// An unreadable database blocks every send: opt-outs cannot be checked.
 	e2.db = t.TempDir()
@@ -769,8 +784,9 @@ func TestSendGroup(t *testing.T) {
 		}
 	}
 	out, _, code = e.run(f, strings.NewReader("o\n"), "send", "famille", "Repas")
-	if code != 0 || f.opened != 1 || len(f.sent) != 4 || !strings.Contains(out, "✓ lea (+687000004) accepté") ||
-		!strings.Contains(out, "4 acceptés, 0 rejeté, 0 inconnu, 0 non envoyé") {
+	if code != 0 || f.opened != 1 || len(f.sent) != 4 || !strings.Contains(out, "4 SMS mis en file pour le groupe famille") ||
+		!strings.Contains(out, "✓ #1 accepté par le téléphone pour lea (+687000004) (livraison non garantie)") ||
+		!strings.Contains(out, "file default : 4 envoyés, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente") {
 		t.Errorf("confirmé : %d %q %v", code, out, f.sent)
 	}
 
@@ -783,7 +799,14 @@ func TestSendGroup(t *testing.T) {
 		t.Errorf("queue list : %q", out)
 	}
 
-	// Rejected for the 2nd: go on; unknown for the 3rd: stop.
+	// Rejected for the 2nd: go on; unknown for the 3rd: the pass stops and
+	// the 4th stays queued. A fresh base: no SMS left over from above.
+	fresh := func() *testEnv {
+		e := newTestEnv(t)
+		addressBook(e)
+		return e
+	}
+	e = fresh()
 	f = &fakePhone{devices: onePhone, onSend: func(_ context.Context, number, _ string) error {
 		switch number {
 		case "+687000001":
@@ -794,20 +817,24 @@ func TestSendGroup(t *testing.T) {
 		return nil
 	}}
 	out, _, code = e.run(f, nil, "send", "--force", "--verbose", "famille", "Repas")
-	if code != 3 || f.opened != 1 || len(f.sent) != 3 || !strings.Contains(out, "✗ michele (+687000001) rejeté") ||
-		!strings.Contains(out, "? paul (+687000002) résultat inconnu") || !strings.Contains(out, "- zoe (+687000003) non envoyé") {
+	if code != 3 || f.opened != 1 || len(f.sent) != 3 || !strings.Contains(out, "✓ #1 accepté par le téléphone pour lea (+687000004)") ||
+		!strings.Contains(out, "✗ #2 rejeté par le téléphone pour Michèle (+687000001)") ||
+		!strings.Contains(out, "? #3 résultat inconnu pour paul (+687000002)") || !strings.Contains(out, "… #4 en attente pour zoe (+687000003)") {
 		t.Errorf("immédiat : %d %q %v", code, out, f.sent)
 	}
+	e = fresh()
 	f.sent, f.opened = nil, 0
 	out, errOut, code := e.run(f, nil, "send", "--force", "--json", "--verbose", "famille", "Repas")
 	m := decode(t, out)
-	if code != 3 || m["code"] != 3.0 || m["sent"] != 1.0 || m["rejected"] != 1.0 || m["unknown"] != 1.0 || m["not_sent"] != 1.0 ||
-		len(m["results"].([]any)) != 4 {
+	poll, _ := m["poll"].(map[string]any)
+	if code != 3 || m["code"] != 3.0 || m["group"] != "famille" || poll["sent"] != 1.0 || poll["rejected"] != 1.0 ||
+		poll["unknown"] != 1.0 || poll["pending"] != 1.0 || len(m["sms"].([]any)) != 4 {
 		t.Errorf("JSON : %d %v", code, m)
 	}
-	if !strings.Contains(errOut, "destinataire 2/4") || strings.Contains(errOut, "687000") || strings.Contains(errOut, "michele") {
+	if !strings.Contains(errOut, "#2 : rejeté") || strings.Contains(errOut, "687000") || strings.Contains(errOut, "michele") {
 		t.Errorf("--verbose : %q", errOut)
 	}
+	e = fresh()
 	f = &fakePhone{devices: onePhone, sendErr: errRefused}
 	if _, _, code := e.run(f, nil, "send", "--force", "famille", "Repas"); code != 1 || len(f.sent) != 4 {
 		t.Errorf("tous rejetés : %d %v", code, f.sent)
@@ -822,6 +849,7 @@ func TestSendGroup(t *testing.T) {
 			return errUnknown
 		}
 	}}
+	e = fresh()
 	if out, _, code := e.run(f, nil, "send", "--force", "--timeout", "400ms", "famille", "Repas"); code != 0 || len(f.sent) != 4 {
 		t.Errorf("délai par SMS : %d %q", code, out)
 	}
@@ -916,8 +944,8 @@ func TestSendSelf(t *testing.T) {
 	}
 	f = &fakePhone{devices: onePhone}
 	out, errOut, code = e.run(f, nil, "send", "--json", "Test")
-	if m := decode(t, out); code != 0 || m["number"] != "+687000009" || strings.Contains(errOut, "→") {
-		t.Errorf("--json : code %d, %v, %q", code, m, errOut)
+	if sms, _ := decode(t, out)["sms"].(map[string]any); code != 0 || sms["number"] != "+687000009" || strings.Contains(errOut, "→") {
+		t.Errorf("--json : code %d, %s, %q", code, out, errOut)
 	}
 	_, errOut, _ = e.run(&fakePhone{devices: onePhone}, nil, "send", "--mask", "Test")
 	if !strings.Contains(errOut, "→ à toi-même (") || strings.Contains(errOut, "00.00.09") {
@@ -955,5 +983,105 @@ func TestSendSelf(t *testing.T) {
 	if _, errOut, code := e2.run(&fakePhone{devices: onePhone}, nil, "send", "Réunion"); code != 2 ||
 		!strings.Contains(errOut, "bsms config set phone.number <numéro>") || !storeMissing(e2.db) {
 		t.Errorf("sans base : code %d, %q", code, errOut)
+	}
+}
+
+// Every bsms send goes through the queue, then a pass sends it at once:
+// the SMS, its events and its result stay in the database (022).
+func TestSendQueuesByDefault(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	out, errOut, code := e.run(f, nil, "send", "+687000001", "Bonjour")
+	want := "✓ #1 accepté par le téléphone pour +687000001 (livraison non garantie)"
+	if code != 0 || !strings.HasPrefix(out, "en file #1 (file default, priorité low) pour +687000001") ||
+		!strings.Contains(out, want) || strings.Join(f.sent, ";") != "+687000001|Bonjour" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if m, _ := e.open().get(1); m.State != stateSent || m.Priority != low {
+		t.Errorf("en base : %+v", m)
+	}
+	var doc struct{ Events []event }
+	if err := json.Unmarshal([]byte(e.mustRun(f, nil, "events", "--sms", "1", "--json")), &doc); err != nil ||
+		journalNames(doc.Events) != "sent/cli enqueued/cli" {
+		t.Errorf("événements : %v %v", journalNames(doc.Events), err)
+	}
+
+	// US2: --queue gives the same output, SMS number aside.
+	out2, _, code := e.run(f, nil, "send", "--queue", "+687000001", "Bonjour")
+	if code != 0 || strings.ReplaceAll(out2, "#2", "#1") != out {
+		t.Errorf("--queue : %d %q", code, out2)
+	}
+
+	// Unreachable phone: kept in the queue, exit code 4.
+	down := &fakePhone{devices: onePhone, openErr: errors.New("hôte injoignable")}
+	out, errOut, code = e.run(down, nil, "send", "+687000002", "x")
+	if code != 4 || !strings.Contains(out, "… #3 en attente pour +687000002") || !strings.Contains(errOut, stillQueuedHint) {
+		t.Errorf("injoignable : %d %q %q", code, out, errOut)
+	}
+	if m, _ := e.open().get(3); m.State != statePending {
+		t.Errorf("injoignable : %+v", m)
+	}
+	e.mustRun(f, nil, "queue", "poll")
+
+	// Queue options without --queue; refused with --dry-run, which queues nothing.
+	if _, errOut, code := e.run(f, nil, "send", "--priority", "urgent", "--ttl", "2h", "--no-poll", "+687000003", "x"); code != 0 {
+		t.Errorf("options : %d %q", code, errOut)
+	}
+	if m, _ := e.open().get(4); m.Priority != urgent || m.State != statePending {
+		t.Errorf("options : %+v", m)
+	}
+	for _, args := range [][]string{
+		{"send", "--dry-run", "--queue", "+687000001", "x"},
+		{"send", "--dry-run", "--priority", "urgent", "+687000001", "x"},
+	} {
+		if _, _, code := e.run(f, nil, args...); code != 2 {
+			t.Errorf("%q : code %d", args, code)
+		}
+	}
+	e.mustRun(f, nil, "send", "--dry-run", "+687000001", "x")
+	if n, _ := countSMS(e.open()); n != 4 {
+		t.Errorf("--dry-run a mis en file : %d SMS", n)
+	}
+}
+
+// uptime | bsms send: without a recipient, the piped text goes to
+// phone.number (022 US3).
+func TestSendNoArgs(t *testing.T) {
+	setStdinTerminal(t, false)
+	const line = "→ à toi-même (+687 00.00.09)"
+
+	// Without phone.number: a hint, nothing queued, no database created.
+	e := newTestEnv(t)
+	_, errOut, code := e.run(&fakePhone{devices: onePhone}, strings.NewReader("up"), "send")
+	if code != 2 || !strings.Contains(errOut, "bsms config set phone.number") || !storeMissing(e.db) {
+		t.Errorf("sans phone.number : %d %q", code, errOut)
+	}
+
+	e.mustRun(&fakePhone{}, nil, "config", "set", phoneNumberS, "+687000009")
+	f := &fakePhone{devices: onePhone}
+	out, errOut, code := e.run(f, strings.NewReader("up 3 days"), "send")
+	if code != 0 || !strings.Contains(errOut, line) || strings.Join(f.sent, ";") != "+687000009|up 3 days" ||
+		!strings.Contains(out, "en file #1") {
+		t.Errorf("pipe : %d %q %q %v", code, out, errOut, f.sent)
+	}
+	out, errOut, _ = e.run(&fakePhone{devices: onePhone}, strings.NewReader("x"), "send", "--json")
+	if sms, _ := decode(t, out)["sms"].(map[string]any); sms["number"] != "+687000009" || strings.Contains(errOut, "→") {
+		t.Errorf("--json : %q %q", out, errOut)
+	}
+	_, errOut, _ = e.run(&fakePhone{devices: onePhone}, strings.NewReader("x"), "send", "--mask")
+	if !strings.Contains(errOut, "→ à toi-même (") || strings.Contains(errOut, "00.00.09") {
+		t.Errorf("--mask : %q", errOut)
+	}
+	if out, _, code := e.run(&fakePhone{}, strings.NewReader("Test"), "send", "--dry-run"); code != 0 || out != bmessage("+687000009", "Test") {
+		t.Errorf("--dry-run : %d %q", code, out)
+	}
+	if _, errOut, code := e.run(&fakePhone{devices: onePhone}, strings.NewReader(""), "send"); code != 2 || !strings.Contains(errOut, "texte vide") {
+		t.Errorf("entrée vide : %d %q", code, errOut)
+	}
+
+	setStdinTerminal(t, true)
+	_, errOut, code = e.run(&fakePhone{devices: onePhone}, nil, "send")
+	if code != 2 || !strings.Contains(errOut, "destinataire manquant") || strings.Contains(errOut, "arg(s)") {
+		t.Errorf("terminal : %d %q", code, errOut)
 	}
 }

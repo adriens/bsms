@@ -1,4 +1,4 @@
-# Feature Specification: Un numéro, un seul contact
+# Feature Specification: Un numéro, un seul contact (alias, numéro et e-mail uniques)
 
 **Feature Branch**: `026-unique-contact-number`
 
@@ -13,6 +13,8 @@
 ### Session 2027-01-01
 
 - Q: Où appliquer la règle « un numéro, un seul contact » ? → A: Dans le schéma de la base (contrainte d'unicité sur le numéro), pas seulement dans le code. À la mise à jour, les doublons existants sont fusionnés automatiquement, puis la contrainte est posée.
+- Q: Quels champs sont uniques ? → A: Alias (déjà le cas), numéro et e-mail. L'e-mail est facultatif : seuls les e-mails renseignés sont concernés, sans tenir compte de la casse.
+- Q: Deux contacts de numéros différents ont le même e-mail : que fait la mise à jour ? → A: Le plus ancien garde l'e-mail ; il est retiré des autres et listé dans les valeurs abandonnées du compte rendu.
 
 ## Contexte
 
@@ -43,7 +45,8 @@ L'utilisateur ajoute ou modifie un contact avec un numéro déjà porté par un 
 4. **Given** `maman` au +687000001, **When** `bsms contact edit maman --number +687000001` (même numéro) ou une modification d'un autre champ, **Then** c'est accepté.
 5. **Given** la console (`bsms console`, fiche de contact), **When** on saisit un numéro déjà pris, **Then** le formulaire affiche le même refus et ne ferme pas.
 6. **Given** `--json`, **When** le refus se produit, **Then** la sortie JSON porte l'erreur, le code 2 et l'alias du contact qui a le numéro.
-7. **Given** une écriture qui passerait à côté de ces contrôles (deux ajouts simultanés, futur chemin d'écriture), **When** elle créerait un doublon, **Then** la base la refuse quand même et bsms affiche le même message, sans jamais afficher d'erreur technique brute.
+7. **Given** `maman` avec l'e-mail `maman@exemple.nc`, **When** on donne `Maman@Exemple.nc` à un autre contact (ajout, modification ou import vCard), **Then** c'est refusé de la même façon (code 2, message qui nomme `maman`) ; à l'import, la fiche est ignorée avec « e-mail déjà présent ».
+8. **Given** une écriture qui passerait à côté de ces contrôles (deux ajouts simultanés, futur chemin d'écriture), **When** elle créerait un doublon, **Then** la base la refuse quand même et bsms affiche le même message, sans jamais afficher d'erreur technique brute.
 
 ---
 
@@ -63,7 +66,8 @@ Une base créée avant cette version peut contenir des doublons. À la première
 4. **Given** des doublons, **When** la mise à jour les fusionne, **Then** une copie de la base d'avant est conservée à côté d'elle, et le message en donne le chemin.
 5. **Given** une base sans doublon, **When** elle est mise à jour, **Then** aucune copie n'est faite, aucun message n'est affiché et aucun contact ne change.
 6. **Given** des SMS déjà envoyés ou reçus, ou en file, **When** on fusionne, **Then** l'historique et la file restent intacts.
-7. **Given** une erreur pendant la mise à jour, **When** elle se produit, **Then** la base reste dans son état d'avant (rien de fusionné, pas de contrainte) et bsms le dit.
+7. **Given** deux contacts de numéros différents avec le même e-mail (casse comprise), **When** la base est mise à jour, **Then** le plus ancien garde l'e-mail, il est retiré des autres, et le compte rendu le liste comme valeur abandonnée. Les deux contacts restent.
+8. **Given** une erreur pendant la mise à jour, **When** elle se produit, **Then** la base reste dans son état d'avant (rien de fusionné, pas de contrainte) et bsms le dit.
 
 ---
 
@@ -90,6 +94,7 @@ Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus
 - Identifiant client (unique) présent sur plusieurs contacts fusionnés : celui du gardé reste, les autres sont listés comme abandonnés. Présent seulement sur un doublon : repris.
 - Alias d'un contact supprimé : il n'existe plus. Une commande qui l'utilise reçoit « contact inconnu » comme pour tout alias inexistant ; le message de mise à jour l'a nommé.
 - Message de mise à jour : affiché une fois, sur la sortie d'erreur, quelle que soit la commande qui ouvre la base (y compris `bsms serve`, où il va aussi dans ses logs). Il respecte `--mask`.
+- E-mail vidé sur un contact : plusieurs contacts peuvent rester sans e-mail.
 - Base de démo : aucun doublon dans les données fournies.
 - Journal : un événement signale la fusion à la mise à jour, avec le nombre de contacts fusionnés, sans nom ni numéro.
 
@@ -97,18 +102,20 @@ Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus
 
 ### Functional Requirements
 
-- **FR-001**: La base MUST garantir qu'aucun numéro n'est porté par deux contacts : toute écriture qui créerait un doublon est rejetée par la base elle-même.
+- **FR-001**: La base MUST garantir qu'aucun alias, aucun numéro et aucun e-mail renseigné (sans tenir compte de la casse) n'est porté par deux contacts : toute écriture qui créerait un doublon est rejetée par la base elle-même.
 - **FR-002**: L'ajout d'un contact MUST être refusé (code 2) si son numéro normalisé est déjà celui d'un autre contact. Le message nomme ce contact et propose les commandes utiles.
-- **FR-003**: La modification du numéro d'un contact MUST être refusée de la même façon. Une modification qui ne change pas le numéro reste possible.
-- **FR-004**: Les mêmes refus MUST s'appliquer partout où un contact est créé ou modifié : ligne de commande, console, import vCard (déjà le cas). Un rejet venu de la base MUST être traduit dans le même message, jamais montré brut.
+- **FR-003**: La modification du numéro d'un contact MUST être refusée de la même façon. Une modification qui ne change pas le numéro reste possible. Les mêmes règles MUST valoir pour l'e-mail, comparé sans tenir compte de la casse.
+- **FR-004**: Les mêmes refus MUST s'appliquer partout où un contact est créé ou modifié : ligne de commande, console, import vCard (déjà le cas pour le numéro ; une fiche dont l'e-mail est déjà pris est ignorée avec « e-mail déjà présent »). Un rejet venu de la base MUST être traduit dans le même message, jamais montré brut.
 - **FR-005**: À la mise à jour, si des doublons existent, bsms MUST les fusionner avant de poser la contrainte, d'un seul bloc, pour chaque numéro partagé :
   - garder le contact le plus ancien (à égalité, le plus petit identifiant interne) ;
   - l'ajouter à tous les groupes des autres ;
   - compléter ses champs vides avec ceux des autres, dans l'ordre d'ancienneté ;
   - garder le refus de SMS s'il existe chez l'un d'eux (date la plus ancienne) ;
   - supprimer les autres.
+
+  Puis, pour chaque e-mail encore porté par plusieurs contacts (numéros différents), le plus ancien le garde et il est retiré des autres.
 - **FR-006**: Avant toute fusion, bsms MUST conserver une copie de la base d'avant, à côté d'elle, et en donner le chemin.
-- **FR-007**: Après une fusion, bsms MUST afficher une fois un compte rendu : contacts gardés et supprimés (alias), valeurs abandonnées, chemin de la copie. Il MUST aussi journaliser l'événement, avec le nombre de contacts fusionnés seulement.
+- **FR-007**: Après une fusion, bsms MUST afficher une fois un compte rendu : contacts gardés et supprimés (alias), e-mails retirés, valeurs abandonnées, chemin de la copie. Il MUST aussi journaliser l'événement, avec le nombre de contacts fusionnés seulement.
 - **FR-008**: Si la mise à jour échoue, la base MUST rester dans son état d'avant, et bsms MUST le dire avec la cause.
 - **FR-009**: L'historique des SMS envoyés et reçus et la file MUST rester inchangés par la fusion.
 - **FR-010**: La notion d'expéditeur « ambigu » MUST disparaître : réception, STOP, boîte de réception et console identifient au plus un contact par numéro.
@@ -116,14 +123,14 @@ Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus
 
 ### Key Entities
 
-- **Contact** : alias unique, numéro unique, champs facultatifs, groupes, refus de SMS.
+- **Contact** : alias unique, numéro unique, e-mail unique s'il est renseigné, champs facultatifs, groupes, refus de SMS.
 - **Compte rendu de fusion** : pour chaque numéro partagé, le contact gardé, les contacts supprimés et les valeurs abandonnées. Affiché une fois, non conservé en base.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: Après la mise à jour, aucun doublon ne peut être créé, quelle que soit l'interface (ligne de commande, console, import, écritures simultanées).
+- **SC-001**: Après la mise à jour, aucun doublon d'alias, de numéro ou d'e-mail ne peut être créé, quelle que soit l'interface (ligne de commande, console, import, écritures simultanées).
 - **SC-002**: Une base avec doublons se met à jour en une seule ouverture, sans action de l'utilisateur, et ne perd aucun groupe ni refus de SMS.
 - **SC-003**: Toute valeur non reprise lors d'une fusion figure dans le compte rendu, et la copie de la base d'avant permet de la retrouver.
 - **SC-004**: Après la mise à jour, 100 % des SMS reçus d'un numéro connu sont attribués à un seul contact.

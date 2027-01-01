@@ -231,6 +231,10 @@ func newSendCmd(a *app) *cobra.Command {
 			"par serve, jusqu'à --timeout.\n" +
 			"Codes : ceux de bsms queue poll (0 envoyé, 4 encore en attente, 1 rejeté, 3 inconnu).\n" +
 			"--no-poll met seulement en file, sans contacter le téléphone.\n\n" +
+			"Priorités (--priority) : low (défaut), high, urgent. La file part par priorité, puis du\n" +
+			"plus ancien au plus récent, et l'ordre est relu avant chaque SMS : un SMS urgent passe\n" +
+			"devant tous ceux en attente, même mis en file avant lui, et, si une passe est en cours,\n" +
+			"part juste après le SMS en cours d'envoi. Avec --no-poll, un rappel s'affiche pour lui.\n\n" +
 			"Le destinataire est un numéro (commence par +, un chiffre ou « ( », envoyé tel quel),\n" +
 			"ou l'alias d'un contact ou d'un groupe du carnet (voir bsms contact, bsms group).\n" +
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
@@ -410,7 +414,7 @@ func newSendCmd(a *app) *cobra.Command {
 	f.BoolVar(&dryRun, "dry-run", false, "affiche le bMessage (ou les destinataires d'un groupe) sans rien envoyer")
 	f.BoolVar(&queued, "queue", false, "met le SMS en file d'attente puis traite la file (voir bsms queue)")
 	f.BoolVar(&noPoll, "no-poll", false, "avec --queue : met seulement en file, sans traiter la file")
-	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (avec --queue)")
+	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (passe devant toute la file) (avec --queue)")
 	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h (avec --queue)")
 	f.BoolVar(&force, "force", false, "envoie à un groupe sans demander confirmation")
 	f.BoolVar(&ignoreOptOut, "ignore-opt-out", false, "passe outre le refus des SMS des destinataires, pour cet envoi seulement")

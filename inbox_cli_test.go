@@ -162,3 +162,46 @@ func TestInboxStop(t *testing.T) {
 		}
 	}
 }
+
+func TestInboxPurge(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{devices: onePhone}
+	for _, args := range [][]string{{}, {"--json"}, {"--older-than", "1h", "--before", "2026-12-01"},
+		{"--older-than", "hier"}, {"--before", "demain"}} {
+		if _, errOut, code := e.run(f, nil, append([]string{"inbox", "purge"}, args...)...); code != 2 {
+			t.Errorf("%v : code %d, %q", args, code, errOut)
+		}
+	}
+	setInteractive(t, true)
+	if _, errOut, code := e.run(f, strings.NewReader("n\n"), "inbox", "purge"); code != 1 ||
+		!strings.Contains(errOut, "Effacer 5 SMS reçus ? [o/N]") || e.receivedCount(t) != 5 {
+		t.Fatalf("refus : code %d, %q", code, errOut)
+	}
+	out, _, code := e.run(f, strings.NewReader("o\n"), "inbox", "purge", "--older-than", "1h")
+	if code != 0 || out != "2 SMS reçus effacés de la base (rien n'est touché sur le téléphone)\n" || e.receivedCount(t) != 3 {
+		t.Fatalf("--older-than : code %d, %q", code, out)
+	}
+	if out := e.mustRun(f, nil, "inbox", "purge", "--older-than", "1h"); out != "aucun SMS reçu à effacer\n" {
+		t.Errorf("rien à effacer : %q", out)
+	}
+	tomorrow := e.clock.now().Add(24 * time.Hour).Format(time.RFC3339)
+	if out := e.mustRun(f, nil, "inbox", "purge", "--before", tomorrow, "--force", "--json"); out != "{\n  \"removed\": 3\n}\n" &&
+		strings.Join(strings.Fields(out), "") != `{"removed":3}` {
+		t.Errorf("--before --json : %q", out)
+	}
+}
+
+// An SMS erased by purge is not fetched again, and the phone is untouched.
+func TestInboxPurgeNotRefetched(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 2)
+	e.mustRun(f, nil, "inbox", "fetch")
+	e.mustRun(f, nil, "inbox", "purge", "--force")
+	if out := e.mustRun(f, nil, "inbox", "fetch"); strings.TrimSpace(out) != "aucun nouveau SMS" || e.receivedCount(t) != 0 {
+		t.Errorf("relevé à nouveau : %q", out)
+	}
+	if len(f.changes) != 0 {
+		t.Errorf("téléphone modifié : %v", f.changes)
+	}
+}

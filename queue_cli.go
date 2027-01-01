@@ -331,6 +331,7 @@ var eventLabels = map[string]string{
 	"inbox_fetched":         "relève",
 	"inbox_failed":          "relève impossible",
 	"inbox_unread_restored": "remis en non lu",
+	"inbox_pruned":          "SMS reçus effacés",
 }
 
 // eventLogger writes one line per event: JSON Lines on stdout with --json,

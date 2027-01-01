@@ -106,4 +106,5 @@ JSON : `{"removed":12}`.
 
 - Relève automatique dans la boucle `serve` (R6) ; `queue poll --watch` ne relève pas (`inbox fetch --watch` pour cela). Événements journal : `inbox_fetched`
   (`count`), `sms_received` (`id`), `inbox_failed` (`cause` sans contenu),
-  `inbox_unread_restored` (`count`). Jamais de numéro ni de texte (FR-017).
+  `inbox_unread_restored` (`count`), `inbox_pruned` (`count`, effacement automatique selon
+  `inbox.retention`, seulement si au moins un SMS effacé). Jamais de numéro ni de texte (FR-017).

@@ -519,17 +519,22 @@ const protectedStop = `(stop_request = 1 AND stop_applied_at IS NULL
 
 // pruneInbox deletes the received SMS and the handles older than
 // inbox.retention (research R5, R9).
-func (st *store) pruneInbox() error {
+func (st *store) pruneInbox() (int, error) {
 	if st.schema < 5 {
-		return nil
+		return 0, nil
 	}
 	c, err := st.inboxConfig()
 	if err != nil || c.Retention == 0 {
-		return err
+		return 0, err
 	}
 	cutoff := ts(st.now().Add(-c.Retention))
-	return st.inTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM inbox WHERE received_at < ? AND NOT `+protectedStop, cutoff); err != nil {
+	var n int64
+	err = st.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM inbox WHERE received_at < ? AND NOT `+protectedStop, cutoff)
+		if err != nil {
+			return err
+		}
+		if n, err = res.RowsAffected(); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM inbox_seen WHERE received_at < ?`, cutoff); err != nil {
@@ -537,6 +542,7 @@ func (st *store) pruneInbox() error {
 		}
 		return detachSeen(tx)
 	})
+	return int(n), err
 }
 
 // detachSeen keeps the handles of the erased SMS, so that they are not

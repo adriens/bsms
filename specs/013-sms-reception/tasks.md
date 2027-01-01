@@ -102,9 +102,9 @@ dépendent toutes les histoires.
 
 **Independent Test**: `inbox.retention 1d` sur une base avec des SMS de 2 jours → supprimés au nettoyage ; `inbox purge --force` vide la table.
 
-- [ ] T028 [P] [US4] inbox_test.go et inbox_cli_test.go : conservation 30 j par défaut, 0 = illimité ; STOP non appliqué d'un contact unique non refusant conservé (R9) ; `inbox_seen` élagué à la même date et jamais par `purge` (un SMS effacé ne revient pas à la relève suivante) ; `inbox purge` : confirmation `[o/N]`, `--force` obligatoire hors terminal et en `--json`, `--older-than`, `--before`, JSON `{"removed":N}` ; téléphone jamais touché
-- [ ] T029 [US4] store.go et inbox.go : nettoyage à l'ouverture et dans `serve` étendu à `inbox` (`received_at` < maintenant − `inbox.retention`, exception R9) et à `inbox_seen` (data-model.md `inbox_seen.received_at`, `inbox_seen.inbox_id` → NULL à l'effacement)
-- [ ] T030 [US4] inbox_cli.go : `inbox purge [--older-than|--before] [--force]` (même règle de confirmation que `queue purge`)
+- [X] T028 [P] [US4] inbox_test.go et inbox_cli_test.go : conservation 30 j par défaut, 0 = illimité ; STOP non appliqué d'un contact unique non refusant conservé (R9) ; `inbox_seen` élagué à la même date et jamais par `purge` (un SMS effacé ne revient pas à la relève suivante) ; `inbox purge` : confirmation `[o/N]`, `--force` obligatoire hors terminal et en `--json`, `--older-than`, `--before`, JSON `{"removed":N}` ; téléphone jamais touché
+- [X] T029 [US4] store.go et inbox.go : nettoyage à l'ouverture et dans `serve` étendu à `inbox` (`received_at` < maintenant − `inbox.retention`, exception R9) et à `inbox_seen` (data-model.md `inbox_seen.received_at`, `inbox_seen.inbox_id` → NULL à l'effacement)
+- [X] T030 [US4] inbox_cli.go : `inbox purge [--older-than|--before] [--force]` (même règle de confirmation que `queue purge`)
 
 ---
 

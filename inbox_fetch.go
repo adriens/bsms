@@ -254,6 +254,14 @@ func (l *inboxLoop) tick(ctx context.Context) {
 	if ctx.Err() != nil || errors.Is(err, errTransferBusy) {
 		return
 	}
+	// serve runs for days: the retention applies without reopening the base.
+	n, perr := l.st.pruneInbox()
+	if perr != nil && err == nil {
+		err = perr
+	}
+	if n > 0 {
+		l.emit("inbox_pruned", func(e *event) { e.Count = n })
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.next = now.Add(c.Interval)

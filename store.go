@@ -610,7 +610,8 @@ func (st *store) purge() error {
 	if err := st.pruneMessages(st.db); err != nil {
 		return err
 	}
-	return st.pruneInbox()
+	_, err := st.pruneInbox()
+	return err
 }
 
 // pruneMessages deletes the API messages left without any SMS.

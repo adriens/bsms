@@ -11,7 +11,7 @@ import (
 func newInboxCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inbox",
-		Short: "Lit les SMS reçus par le téléphone (fetch, list, show, stop)",
+		Short: "Lit les SMS reçus par le téléphone (fetch, list, show, stop, purge)",
 		Long: "Lit les SMS reçus, relevés depuis le téléphone par bsms serve et gardés dans la\n" +
 			"base locale. Rien n'est jamais modifié ni effacé sur le téléphone.\n\n" +
 			"La réception est désactivée par défaut : bsms config set inbox.enabled true. Seuls\n" +
@@ -26,7 +26,8 @@ func newInboxCmd(a *app) *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
-	cmd.AddCommand(newInboxFetchCmd(a), newInboxListCmd(a), newInboxShowCmd(a), newInboxStopCmd(a))
+	cmd.AddCommand(newInboxFetchCmd(a), newInboxListCmd(a), newInboxShowCmd(a), newInboxStopCmd(a),
+		newInboxPurgeCmd(a))
 	return cmd
 }
 
@@ -304,4 +305,69 @@ func newInboxStopCmd(a *app) *cobra.Command {
 			})
 		},
 	}
+}
+
+func newInboxPurgeCmd(a *app) *cobra.Command {
+	var olderThan, before string
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "purge",
+		Short: "Efface des SMS reçus de la base locale (jamais du téléphone)",
+		Long: "Efface définitivement des SMS reçus de la base locale : tous, ceux reçus depuis plus\n" +
+			"de --older-than, ou avant --before. Rien n'est effacé sur le téléphone, et un SMS\n" +
+			"effacé n'est pas relevé à nouveau.\n\n" +
+			"Demande confirmation dans un terminal ; ailleurs, ou avec --json, ajoute --force.\n" +
+			"L'effacement automatique suit inbox.retention (30d par défaut, 0 = illimitée).",
+		Example: "  bsms inbox purge --older-than 7d\n  bsms inbox purge --before 2026-12-01\n" +
+			"  bsms inbox purge --force --json",
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if olderThan != "" && before != "" {
+				return usagef("--older-than et --before s'excluent")
+			}
+			return a.withStore(func(st *store) error {
+				var cutoff time.Time
+				switch {
+				case olderThan != "":
+					d, err := parseDays(olderThan)
+					if err != nil || d <= 0 {
+						return usagef("--older-than invalide : %q (exemples : 7d, 12h)", olderThan)
+					}
+					cutoff = st.now().Add(-d)
+				case before != "":
+					var err error
+					if cutoff, err = parseInstant("--before", before, st.now(), false, false); err != nil {
+						return err
+					}
+				}
+				n, err := st.countReceivedBefore(cutoff)
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					if err := a.confirmErase(cmd.Context(), force, "effacer des SMS reçus hors terminal", nil,
+						fmt.Sprintf("Effacer %d SMS reçu%s ? [o/N] ", n, pluralS(n)), errDeleteRefused); err != nil {
+						return err
+					}
+					if n, err = st.purgeReceived(cutoff); err != nil {
+						return err
+					}
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, map[string]int{"removed": n})
+				}
+				if n == 0 {
+					printHuman(a.stdout, "aucun SMS reçu à effacer")
+					return nil
+				}
+				printHuman(a.stdout, humanStyles(a.stdout).success.Render(fmt.Sprintf(
+					"%d SMS reçu%s effacé%[2]s de la base (rien n'est touché sur le téléphone)", n, pluralS(n))))
+				return nil
+			})
+		},
+	}
+	cmd.Flags().StringVar(&olderThan, "older-than", "", "efface les SMS reçus depuis plus de cette durée (7d, 12h)")
+	cmd.Flags().StringVar(&before, "before", "", "efface les SMS reçus avant cette date (2026-12-01 ou RFC 3339)")
+	cmd.Flags().BoolVar(&force, "force", false, "ne demande pas confirmation (obligatoire hors terminal et avec --json)")
+	return cmd
 }

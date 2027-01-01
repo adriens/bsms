@@ -571,3 +571,25 @@ func TestInboxConfigCLI(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// serve applies inbox.retention at each fetch, without reopening the base.
+func TestInboxLoopPrunes(t *testing.T) {
+	fe := newFetchEnv(t)
+	old := received(t, fe.testEnv, fe.st, "1", "+687000009", "ancien", 40*24*time.Hour)
+	l := &inboxLoop{fetcher: fe.fetcher()}
+	l.tick(context.Background())
+	if _, err := fe.st.getReceived(old); err == nil {
+		t.Error("SMS de 40 j conservé par serve")
+	}
+	if n := len(fe.events); n == 0 || fe.events[n-1].Event != "inbox_pruned" || fe.events[n-1].Count != 1 {
+		t.Errorf("journal %+v", fe.events)
+	}
+	fe.events = nil
+	l.next = time.Time{}
+	l.tick(context.Background())
+	for _, e := range fe.events {
+		if e.Event == "inbox_pruned" {
+			t.Error("inbox_pruned sans SMS effacé")
+		}
+	}
+}

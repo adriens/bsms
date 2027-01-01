@@ -244,6 +244,7 @@ var eventSymbols = map[string]string{
 	"inbox_fetched":         "⇣",
 	"inbox_failed":          "⚠",
 	"inbox_unread_restored": "●",
+	"inbox_pruned":          "⌫",
 }
 
 // liveEventLine formats an event as a definitive line: short time, level,

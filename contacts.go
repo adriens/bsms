@@ -219,7 +219,16 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseBatteryLow(s)
 		return err
 	},
+	phoneNumberS: func(s string) error {
+		_, _, err := normalizeContactNumber(s, "")
+		return err
+	},
 }
+
+// phoneNumberS is the number of the sending phone, typed in bsms config or
+// bsms setup: shown in the closing hint of setup, never in the journal nor
+// the API.
+const phoneNumberS = "phone.number"
 
 // secretSettings are masked when all the settings are listed.
 var secretSettings = map[string]bool{"api.password": true}
@@ -335,6 +344,16 @@ func (st *store) setSetting(name, value string) error {
 	}
 	if name == inboxEnabled {
 		return st.setInboxEnabled(value)
+	}
+	if name == phoneNumberS {
+		// Stored like a contact number: international with the country code.
+		country, err := getSetting(st.db, "country")
+		if err != nil {
+			return err
+		}
+		if value, _, err = normalizeContactNumber(value, country); err != nil {
+			return err
+		}
 	}
 	_, err := st.db.Exec(`INSERT INTO setting (name, value) VALUES (?, ?)
 		ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value)

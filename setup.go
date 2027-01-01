@@ -168,7 +168,8 @@ func newSetupCmd(a *app) *cobra.Command {
 			"plus de kit mains-libres ; supprimer le fichier et relancer WirePlumber pour revenir en arrière.\n\n" +
 			"Les questions [o/N] et [O/n] se répondent d'une touche, sans Entrée. La fin des adresses\n" +
 			"Bluetooth est masquée (sortie faite pour être partagée), sauf dans export BSMS_DEVICE=….\n" +
-			"L'exemple final utilise le numéro du téléphone s'il le donne (affiché seulement).\n\n" +
+			"L'exemple final utilise le numéro du téléphone (phone.number, sinon celui qu'il donne,\n" +
+			"sinon demandé et enregistré dans phone.number).\n\n" +
 			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
 			"Codes de sortie : 0 installation complète, 1 incomplète ou abandon, 2 usage.",
 		Example: "  bsms setup\n" +
@@ -231,6 +232,7 @@ type setupRun struct {
 	net                  networkState
 	netErr               error
 	number               string // of the phone (AT+CNUM), often unknown
+	numberAsked          bool
 }
 
 var errSetupIncomplete = errors.New("installation incomplète")
@@ -276,6 +278,9 @@ func (r *setupRun) run(ctx context.Context) (setupReport, error) {
 				continue
 			}
 			conds = r.evaluate(st)
+		}
+		if i < 0 {
+			r.askNumber(ctx)
 		}
 		report = r.report(st, conds)
 		if i < 0 {
@@ -490,6 +495,51 @@ func (r *setupRun) offerFree(ctx context.Context) bool {
 	r.waitConnected(ctx)
 	r.netTried, r.netErr = false, nil
 	return true
+}
+
+// storedNumber reads phone.number; "" when unset or without a database
+// (setup never creates it just to read).
+func (r *setupRun) storedNumber() string {
+	var n string
+	err := r.a.withExistingStore(func(st *store) error {
+		if st == nil {
+			return nil
+		}
+		var err error
+		n, err = getSetting(st.db, phoneNumberS)
+		return err
+	})
+	if err != nil {
+		stepf(r.a.verbose, "phone.number : %v", err)
+	}
+	return n
+}
+
+// askNumber asks, once and in a terminal, the number of the phone when
+// neither phone.number nor the phone gives it, and saves it as phone.number.
+// Enter skips: the question comes back at the next setup.
+func (r *setupRun) askNumber(ctx context.Context) {
+	if r.ask == nil || r.a.opts.json || r.numberAsked || r.number != "" || r.storedNumber() != "" {
+		return
+	}
+	r.numberAsked = true
+	var saved string
+	_, err := r.ask.askValid(ctx, "Numéro de ce téléphone (facultatif, Entrée pour passer) : ", func(s string) (string, error) {
+		if s == "" {
+			return "", nil
+		}
+		return s, r.a.withStore(func(st *store) error {
+			err := st.setSetting(phoneNumberS, s)
+			if err != nil {
+				return err
+			}
+			saved, err = getSetting(st.db, phoneNumberS)
+			return err
+		})
+	})
+	if err == nil && saved != "" {
+		fmt.Fprintln(r.ask.out, "  ✓ enregistré (bsms config set phone.number pour le changer)")
+	}
 }
 
 // waitConnected gives the phone back its connection after the restart of
@@ -971,7 +1021,7 @@ func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
 			rep.Folders = []string{}
 		}
 		rep.Next = []string{"bsms send", "bsms inbox"}
-		rep.number = r.number
+		rep.number = cmpOr(r.storedNumber(), r.number)
 		if serveUnitInstalled() {
 			rep.Next = append(rep.Next, setupServeCmd)
 		}

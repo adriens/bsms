@@ -24,8 +24,9 @@ lire sans jamais prendre en charge un appel ni son audio (essai du 2027-01-01, v
   puis déconnexion ; jamais de connexion mains-libres maintenue.
 - Q: Profil mains-libres réservé par le service audio ? → A: `bsms setup` propose de le libérer,
   après confirmation (configuration utilisateur, sans sudo) ; sinon, seulement la consigne.
-- Q: Exemple final de `setup` ? → A: le numéro du téléphone connecté s'il le donne (affiché
-  seulement), sinon l'exemple fictif.
+- Q: Exemple final de `setup` ? → A: le numéro du téléphone émetteur : réglage `phone.number`,
+  sinon celui que donne le téléphone, sinon `setup` le demande (facultatif) et l'enregistre ;
+  à défaut, l'exemple fictif. Affiché seulement dans `setup` et `config`, jamais dans `about`.
 - Q: Réponses [o/N] et [O/n] ? → A: une seule touche, sans Entrée, dans un terminal (comme
   oh-my-zsh) ; les confirmations d'effacement, d'envoi à un groupe et de code d'appairage
   gardent la saisie suivie d'Entrée.
@@ -219,9 +220,12 @@ version ; sans serveur audio, « aucun serveur audio ».
   localement dans son délai actuel ; « aucun serveur audio » sinon ; `--json` MUST exposer les
   mêmes données. D'après le dernier relevé, elle MUST préciser si le profil mains-libres est
   libre ou réservé.
-- **FR-016**: Quand le téléphone donne son numéro (`AT+CNUM`), l'exemple final de `bsms setup`
-  MUST l'utiliser ; ce numéro MUST NOT être journalisé, enregistré ni sorti en `--json`, et
-  `--mask` garde l'exemple fictif.
+- **FR-016**: L'exemple final de `bsms setup` MUST utiliser le numéro du téléphone émetteur :
+  réglage `phone.number`, sinon le numéro donné par le téléphone (`AT+CNUM`). Si aucun n'est
+  connu, `setup` MUST, dans un terminal et hors `--json`, le demander (facultatif) et
+  l'enregistrer dans `phone.number`, normalisé comme un numéro de contact. Ce numéro MUST NOT
+  apparaître dans le journal, l'API, `about` ni `--json` de `setup` ; `--mask` garde l'exemple
+  fictif et masque `config get`.
 - **FR-017**: Dans un terminal, les questions oui/non de `setup` et des assistants MUST accepter
   une seule touche (o, y, n, Entrée = réponse par défaut) sans Entrée ; Ctrl+C abandonne ; hors
   terminal, une ligne est lue.

@@ -491,7 +491,7 @@ func TestSetupChoosePairedPhone(t *testing.T) {
 	}
 	bt = two()
 	_, errOut, code = setupInteractive(t, setupPhone(bt), "", "--device", testPhone2)
-	if code != 0 || strings.Contains(errOut, "Numéro") {
+	if code != 0 || strings.Contains(errOut, "Numéro : ") {
 		t.Errorf("--device : code %d :\n%s", code, errOut)
 	}
 }
@@ -758,5 +758,38 @@ func TestAtLeast(t *testing.T) {
 		if atLeast(v, 0, 5) != want {
 			t.Errorf("%q ≥ 0.5 : %v", v, !want)
 		}
+	}
+}
+
+// phone.number: asked at the end of setup when the phone does not give its
+// number, saved, then used by the closing hint; never asked again.
+func TestSetupPhoneNumber(t *testing.T) {
+	e := newTestEnv(t)
+	setInteractive(t, true)
+	phone := func() *fakePhone { return withNet(setupPhone(readyBT()), netOK) }
+	const question = "Numéro de ce téléphone"
+
+	out, errOut, code := e.run(phone(), strings.NewReader("\nabc\n\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, question) || !strings.Contains(errOut, "numéro invalide") ||
+		!strings.Contains(out, `bsms send +687000001 "Test appairage bsms"`) {
+		t.Errorf("passé : code %d :\n%s%s", code, out, errOut)
+	}
+	if got := e.mustRun(phone(), nil, "config", "get", phoneNumberS); !strings.Contains(got, "non défini") {
+		t.Errorf("enregistré malgré Entrée : %s", got)
+	}
+
+	out, errOut, code = e.run(phone(), strings.NewReader("\n+687 000 042\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, "✓ enregistré") || !strings.Contains(out, `bsms send +687000042 "Test appairage bsms"`) {
+		t.Errorf("saisi : code %d :\n%s%s", code, out, errOut)
+	}
+	out, errOut, _ = e.run(phone(), strings.NewReader("\n"), "setup")
+	if strings.Contains(errOut, question) || !strings.Contains(out, "bsms send +687000042") {
+		t.Errorf("redemandé :\n%s%s", out, errOut)
+	}
+	if got := e.mustRun(phone(), nil, "config", "get", phoneNumberS, "--mask"); strings.Contains(got, "687000042") {
+		t.Errorf("config get --mask : %s", got)
+	}
+	if out, _, _ := e.run(phone(), nil, "setup", "--json"); strings.Contains(out, "687000042") {
+		t.Errorf("numéro dans le JSON :\n%s", out)
 	}
 }

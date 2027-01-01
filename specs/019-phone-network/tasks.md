@@ -111,6 +111,7 @@ temporaire, sans aucun effet réel.
 - [X] T033 [P] `network_at.go` : `AT+CNUM` sur demande (`withOwnNumber`, `ownNumber`) ; `setup.go` : exemple final avec le numéro du téléphone (FR-016), tests
 - [X] T034 [P] `wizard.go` : réponse d'une touche en mode brut (`confirmKey`, `keyAnswer`), lecture octet par octet ; `setup.go` : choix du téléphone adapté (FR-017), `TestConfirmKey`
 - [X] T035 [P] `setup.go` : fin des adresses Bluetooth masquée (FR-018), tests ; README et aide de `setup`
+- [X] T036 Réglage `phone.number` (`contacts.go`, `contacts_cli.go`) ; `setup.go` le demande s'il manque (`askNumber`) et l'utilise pour l'exemple final (FR-016), `TestSetupPhoneNumber`
 
 ---
 

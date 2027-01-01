@@ -118,9 +118,13 @@ Installation terminée. Essaie :
   pour partager la sortie sans l'identifiant du téléphone ; seule la ligne
   `export BSMS_DEVICE=…`, faite pour être copiée, la montre entière (`bsms
   devices` aussi).
-- Si le téléphone donne son propre numéro, l'exemple final l'utilise : un SMS
-  à soi-même fait un premier essai réel. Ce numéro n'est qu'affiché, jamais
-  enregistré ni dans `--json` ; avec `--mask`, l'exemple reste fictif.
+- L'exemple final utilise le numéro du téléphone émetteur : un SMS à soi-même
+  fait un premier essai réel. C'est le réglage `phone.number` s'il est défini,
+  sinon le numéro que donne le téléphone ; si aucun des deux n'est connu,
+  `setup` le demande (facultatif, Entrée pour passer) et l'enregistre dans
+  `phone.number` (`bsms config set phone.number +687…` pour le changer). Ce
+  numéro n'apparaît ni dans le journal, ni dans l'API, ni dans `--json` ; avec
+  `--mask`, l'exemple reste fictif et `config get` le masque.
 - Il lit enfin le réseau du téléphone : condition facultative, qui ne rend
   jamais l'installation incomplète. Si le service audio réserve le profil
   mains-libres, il propose de le libérer puis reconnecte le téléphone (voir

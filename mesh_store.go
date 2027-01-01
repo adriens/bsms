@@ -456,9 +456,9 @@ func enqueueMesh(tx *sql.Tx, origin string, inboxID int64, channel string, chunk
 
 // meshCounts summarises the mesh queue.
 type meshCounts struct {
-	Pending int `json:"pending"`
-	Unknown int `json:"unknown"`
-	Expired int `json:"expired"`
+	Pending  int `json:"pending"`
+	Unknown  int `json:"unknown"`
+	Expired  int `json:"expired"`
 	SentHour int `json:"sent_last_hour"`
 }
 

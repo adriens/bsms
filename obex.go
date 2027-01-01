@@ -60,8 +60,48 @@ func (p dbusPhone) Devices(ctx context.Context) ([]device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("BlueZ : %w", err)
 	}
-
 	var devices []device
+	for _, d := range mapDevices(objects) {
+		devices = append(devices, d.device)
+	}
+	return devices, nil
+}
+
+// bluetoothInfo reads the first adapter and the MAP phones with their
+// battery, from what BlueZ already knows: one GetManagedObjects, no
+// connection to the phone (research R3).
+func (p dbusPhone) bluetoothInfo(ctx context.Context) (btInfo, error) {
+	bus, err := dbus.ConnectSystemBus(p.connOptions()...)
+	if err != nil {
+		return btInfo{}, fmt.Errorf("bus système : %w", err)
+	}
+	defer bus.Close()
+	var objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	err = bus.Object("org.bluez", "/").
+		CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0).
+		Store(&objects)
+	if err != nil {
+		return btInfo{}, fmt.Errorf("BlueZ : %w", err)
+	}
+	var adapters []string
+	for path, ifaces := range objects {
+		if _, ok := ifaces["org.bluez.Adapter1"]; ok {
+			adapters = append(adapters, string(path))
+		}
+	}
+	if len(adapters) == 0 {
+		return btInfo{}, errNoAdapter
+	}
+	sort.Strings(adapters)
+	info := btInfo{Adapter: filepath.Base(adapters[0]), Devices: mapDevices(objects)}
+	info.Powered, _ = objects[dbus.ObjectPath(adapters[0])]["org.bluez.Adapter1"]["Powered"].Value().(bool)
+	return info, nil
+}
+
+// mapDevices lists the paired devices that advertise message access (MAP),
+// with their battery level when BlueZ has it.
+func mapDevices(objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant) []btDevice {
+	var devices []btDevice
 	for _, ifaces := range objects {
 		props, ok := ifaces["org.bluez.Device1"]
 		if !ok {
@@ -73,17 +113,21 @@ func (p dbusPhone) Devices(ctx context.Context) ([]device, error) {
 		uuids, _ := props["UUIDs"].Value().([]string)
 		for _, u := range uuids {
 			if strings.EqualFold(u, mapServerUID) {
-				d := device{}
+				d := btDevice{}
 				d.Address, _ = props["Address"].Value().(string)
 				d.Name, _ = props["Alias"].Value().(string)
 				d.Connected, _ = props["Connected"].Value().(bool)
+				if pct, ok := ifaces["org.bluez.Battery1"]["Percentage"].Value().(byte); ok {
+					b := int(pct)
+					d.Battery = &b
+				}
 				devices = append(devices, d)
 				break
 			}
 		}
 	}
 	sort.Slice(devices, func(i, j int) bool { return devices[i].Address < devices[j].Address })
-	return devices, nil
+	return devices
 }
 
 // mapSession is an open MAP session, positioned in telecom/msg.

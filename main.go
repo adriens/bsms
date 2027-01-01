@@ -40,16 +40,24 @@ func defaultStore(create bool) (*store, error) {
 			return nil, err
 		}
 	}
-	path := os.Getenv("BSMS_DB")
-	if path == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return nil, err
-		}
-		path = filepath.Join(dir, "bsms", "bsms.db")
+	path, err := storePath()
+	if err != nil {
+		return nil, err
 	}
 	if !create && storeMissing(path) {
 		return nil, errNoStore
 	}
 	return openStore(path, time.Now, retention)
+}
+
+// storePath is $BSMS_DB, by default ~/.config/bsms/bsms.db.
+func storePath() (string, error) {
+	if path := os.Getenv("BSMS_DB"); path != "" {
+		return path, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "bsms", "bsms.db"), nil
 }

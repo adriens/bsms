@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeAboutProbes replaces the local sources of bsms about, so that no test
+// reads the real D-Bus, BlueZ or system files.
+func fakeAboutProbes(t testing.TB) {
+	t.Helper()
+	old := probes
+	t.Cleanup(func() { probes = old })
+	dir := t.TempDir()
+	osRelease := filepath.Join(dir, "os-release")
+	if err := os.WriteFile(osRelease, []byte("NAME=Test\nPRETTY_NAME=\"Test OS 1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probes = aboutProbes{
+		timeout:   800 * time.Millisecond,
+		osRelease: []string{filepath.Join(dir, "absent"), osRelease},
+		hostname:  func() (string, error) { return "pc", nil },
+		username:  func() string { return "test" },
+		kernel:    func() string { return "7.0.0-test" },
+		buses: func(context.Context) busProbe {
+			return busProbe{System: true, Session: true, ObexRunning: true, ObexActivatable: true}
+		},
+		procRoot: dir,
+		buildInfo: func() (*debug.BuildInfo, bool) {
+			return &debug.BuildInfo{Deps: []*debug.Module{{Path: "github.com/godbus/dbus/v5", Version: "v5.2.4"}}}, true
+		},
+	}
+}
+
+func part2map(t *testing.T, m map[string]any, key string) map[string]any {
+	t.Helper()
+	p, ok := m[key].(map[string]any)
+	if !ok {
+		t.Fatalf("partie %q absente : %v", key, m)
+	}
+	return p
+}
+
+// Without a database, about says so, exits 0 and creates no file.
+func TestAboutWithoutDatabase(t *testing.T) {
+	e := newTestEnv(t)
+	out, _, code := e.run(&fakePhone{}, nil, "about", "--json")
+	m := decode(t, out)
+	for _, k := range []string{"database", "queue", "inbox", "serve", "journal"} {
+		if p := part2map(t, m, k); code != 0 || p["available"] != false || p["reason"] != reasonNoDB || len(p) != 2 {
+			t.Errorf("%s : code %d, %v", k, code, p)
+		}
+	}
+	out, _, code = e.run(&fakePhone{}, nil, "about")
+	if code != 0 || !strings.Contains(out, "base       pas encore de base") || !strings.Contains(out, "file       —") {
+		t.Errorf("about : code %d, %q", code, out)
+	}
+	if files, _ := os.ReadDir(filepath.Dir(e.db)); len(files) != 0 {
+		t.Errorf("fichiers créés : %v", files)
+	}
+}
+
+func TestAboutDatabase(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "config", "set", "inbox.enabled", "true")
+	st := e.open()
+	rows := []queuedRecipient{{recipient{Number: "+687000001"}, ""}, {recipient{Number: "+687000002"}, ""}}
+	if _, err := st.enqueueMessage("m1", rows, "x", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	if err := st.db.QueryRow(`SELECT count(*) FROM event`).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	lock, _, err := acquireServeLock(e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := writeServeState(lock, serveState{Port: 8080}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := decode(t, e.mustRun(f, nil, "about", "--json"))
+	db := part2map(t, m, "database")
+	if db["available"] != true || db["schema"] != float64(len(migrations)) || db["current"] != true || db["demo"] != false ||
+		db["path"] != e.db || db["size"].(float64) <= 0 {
+		t.Errorf("database : %v", db)
+	}
+	if q := part2map(t, m, "queue"); q["pending"] != float64(2) || q["dlq"] != float64(0) {
+		t.Errorf("queue : %v", q)
+	}
+	if in := part2map(t, m, "inbox"); in["enabled"] != true || in["interval"] != "60s" || in["total"] != float64(0) {
+		t.Errorf("inbox : %v", in)
+	}
+	if sv := part2map(t, m, "serve"); sv["running"] != true || sv["port"] != float64(8080) {
+		t.Errorf("serve : %v", sv)
+	}
+	if j := part2map(t, m, "journal"); j["events"] != float64(events) || events == 0 || j["last_event"] == nil {
+		t.Errorf("journal : %v (attendu %d événements)", j, events)
+	}
+
+	out := e.mustRun(f, nil, "about")
+	for _, want := range []string{"2 en attente · 0 en échec", "en marche · 127.0.0.1:8080", "relève toutes les 60s"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q absent de %q", want, out)
+		}
+	}
+	if strings.Contains(out, "+687") || strings.Contains(out, "0000") {
+		t.Errorf("numéro affiché : %q", out)
+	}
+}
+
+func TestAboutPhone(t *testing.T) {
+	battery := 76
+	one := device{Address: "00:11:22:33:44:55", Name: "Pixel de test", Connected: true}
+	two := device{Address: "AA:BB:CC:DD:EE:FF", Name: "Autre", Connected: false}
+	for _, c := range []struct {
+		name   string
+		f      *fakePhone
+		args   []string
+		reason string
+		by     string
+	}{
+		{"seul", &fakePhone{bt: &btInfo{Adapter: "hci0", Powered: true, Devices: []btDevice{{one, &battery}}}}, nil, "", "only"},
+		{"aucun", &fakePhone{}, nil, reasonNoPhone, ""},
+		{"deux", &fakePhone{devices: []device{one, two}}, nil, "2 téléphones compatibles : précise --device", ""},
+		{"choisi", &fakePhone{devices: []device{one, two}}, []string{"--device", "aa:bb:cc:dd:ee:ff"}, "", "device"},
+		{"inconnu", &fakePhone{devices: []device{one}}, []string{"--device", "11:11:11:11:11:11"},
+			"téléphone choisi (--device) inconnu : voir bsms devices", ""},
+		{"sans adaptateur", &fakePhone{btErr: errNoAdapter}, nil, "aucun adaptateur Bluetooth", ""},
+		{"bluez absent", &fakePhone{btErr: errors.New("dbus")}, nil, reasonNoBT, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, _, code := runCLI(t, c.f, nil, append([]string{"about", "--json"}, c.args...)...)
+			p := part2map(t, decode(t, out), "phone")
+			if code != 0 {
+				t.Errorf("code %d", code)
+			}
+			if c.reason != "" {
+				if p["available"] != false || p["reason"] != c.reason {
+					t.Errorf("phone : %v", p)
+				}
+				return
+			}
+			if p["available"] != true || p["selected_by"] != c.by {
+				t.Errorf("phone : %v", p)
+			}
+		})
+	}
+
+	out, _, _ := runCLI(t, &fakePhone{bt: &btInfo{Adapter: "hci0", Devices: []btDevice{{one, &battery}}}}, nil, "about")
+	for _, want := range []string{"Pixel de test · connecté · ▕████░▏╸ 76 %", "BlueZ · hci0 éteint"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q absent de %q", want, out)
+		}
+	}
+	out, _, _ = runCLI(t, &fakePhone{devices: []device{one}}, nil, "about", "--mask")
+	for _, hidden := range []string{"Pixel", "00:11:22", "test@pc"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("--mask : %q visible dans %q", hidden, out)
+		}
+	}
+	if !strings.Contains(out, "•••@•••") || !strings.Contains(out, "téléphone masqué") || !strings.Contains(out, maskedNote) {
+		t.Errorf("--mask : %q", out)
+	}
+}
+
+// A slow domain is reported late; the others are shown, within the timeout.
+func TestAboutTimeout(t *testing.T) {
+	e := newTestEnv(t)
+	probes.timeout = 100 * time.Millisecond
+	f := &fakePhone{btHook: func(ctx context.Context) (btInfo, error) {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		return btInfo{}, ctx.Err()
+	}}
+	start := time.Now()
+	out, _, code := e.run(f, nil, "about", "--json")
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("about a pris %v", d)
+	}
+	m := decode(t, out)
+	if bt := part2map(t, m, "bluetooth"); code != 0 || bt["reason"] != reasonLate {
+		t.Errorf("bluetooth : code %d, %v", code, bt)
+	}
+	if sys := part2map(t, m, "system"); sys["available"] != true || sys["distro"] != "Test OS 1.0" || sys["host"] != "pc" {
+		t.Errorf("system : %v", sys)
+	}
+}
+
+// The D-Bus daemon and BlueZ versions come from their --version; without a
+// session bus, obexd cannot be reached.
+func TestAboutBuses(t *testing.T) {
+	e := newTestEnv(t)
+	dir := t.TempDir()
+	script := func(name, line string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+line+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	probes.bluetoothd = []string{filepath.Join(dir, "absent"), script("bluetoothd", "5.85")}
+	script("dbus-daemon", "D-Bus Message Bus Daemon 1.16.2")
+	probes.dbusBinDirs = []string{dir}
+	if err := os.MkdirAll(filepath.Join(probes.procRoot, "42"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(probes.procRoot, "42", "comm"), []byte("dbus-daemon\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probes.buses = func(context.Context) busProbe { return busProbe{System: true, DaemonPID: 42} }
+
+	m := decode(t, e.mustRun(&fakePhone{}, nil, "about", "--json"))
+	if bus := part2map(t, m, "dbus"); bus["daemon"] != "dbus-daemon" || bus["version"] != "1.16.2" ||
+		bus["godbus"] != "v5.2.4" || bus["session_bus"] != false {
+		t.Errorf("dbus : %v", bus)
+	}
+	if o := part2map(t, m, "obex"); o["available"] != false || o["reason"] != reasonNoBus {
+		t.Errorf("obex : %v", o)
+	}
+	if bt := part2map(t, m, "bluetooth"); bt["version"] != "5.85" {
+		t.Errorf("bluetooth : %v", bt)
+	}
+	out := e.mustRun(&fakePhone{}, nil, "about")
+	for _, want := range []string{"système ✓ · session ✗ · dbus-daemon 1.16.2", "godbus     v5.2.4", "BlueZ 5.85", reasonNoBus} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q absent de %q", want, out)
+		}
+	}
+}
+
+// A database from before the inbox and the journal (schema 4) is read as is:
+// no migration, the missing parts stay empty.
+func TestAboutOldSchema(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	for _, q := range []string{`DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `UPDATE schema_version SET version = 4`} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	st.Close()
+	m := decode(t, e.mustRun(&fakePhone{}, nil, "about", "--json"))
+	if db := part2map(t, m, "database"); db["schema"] != float64(4) || db["current"] != false {
+		t.Errorf("database : %v", db)
+	}
+	if in := part2map(t, m, "inbox"); in["available"] != true || in["enabled"] != false || in["total"] != float64(0) {
+		t.Errorf("inbox : %v", in)
+	}
+	if j := part2map(t, m, "journal"); j["available"] != true || j["events"] != float64(0) {
+		t.Errorf("journal : %v", j)
+	}
+	if out := e.mustRun(&fakePhone{}, nil, "about"); !strings.Contains(out, "migrée au prochain usage") {
+		t.Error("mise à jour non signalée")
+	}
+	var v int
+	if err := e.open().db.QueryRow(`SELECT version FROM schema_version`).Scan(&v); err != nil || v != len(migrations) {
+		// e.open migrates: about itself must not have.
+		t.Fatal(v, err)
+	}
+}
+
+// A write transaction in progress (a send) does not block about.
+func TestAboutDuringWrite(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO setting (name, value) VALUES ('about.test', '1')`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	m := decode(t, e.mustRun(&fakePhone{}, nil, "about", "--json"))
+	if d := time.Since(start); d > 900*time.Millisecond {
+		t.Errorf("about a attendu %v", d)
+	}
+	if db := part2map(t, m, "database"); db["available"] != true {
+		t.Errorf("database : %v", db)
+	}
+}
+
+// Only counts are shown: no number, SMS text nor contact name, even
+// without --mask.
+func TestAboutShowsNoPersonalData(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "contact", "add", "marqueurcontact", "+687000042")
+	st := e.open()
+	rows := []queuedRecipient{{recipient{Number: "+687000043"}, ""}}
+	if _, err := st.enqueueMessage("m1", rows, "MARQUEURTEXTE", "gsm7", 1, low, e.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.insertReceived("AA", "1", "+687000044", e.clock.now(), "MARQUEURRECU"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"about"}, {"about", "--mask"}} {
+		out := e.mustRun(f, nil, args...)
+		for _, secret := range []string{"687", "MARQUEUR", "marqueur"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("%v : %q visible dans %q", args, secret, out)
+			}
+		}
+		if !strings.Contains(out, "1 · 1 non lus") {
+			t.Errorf("%v : reçus absents de %q", args, out)
+		}
+	}
+	t.Setenv("BSMS_MASK", "1")
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "•••@•••") {
+		t.Errorf("BSMS_MASK : %q", out)
+	}
+}

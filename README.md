@@ -825,7 +825,7 @@ L'API locale expose l'état en **lecture seule** : `GET /mesh`, `/mesh/channels`
 `bsms demo`, un nœud simulé remplace le vrai (aucune ouverture réseau ni série) :
 le groupe `equipe` peut transférer vers `famille`, et des SMS fictifs
 `mesh:famille …` arrivent. Banc de test sans matériel (deux `meshtasticd` en
-conteneurs reliés par MQTT) : [#82](https://github.com/adriens/bsms/issues/82).
+conteneurs reliés par MQTT, téléphone en Wi-Fi) : [docs/mesh-banc.md](docs/mesh-banc.md).
 
 ## Journal d'événements
 

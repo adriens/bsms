@@ -240,7 +240,9 @@ func newSendCmd(a *app) *cobra.Command {
 			"Un envoi à un groupe demande confirmation, sauf avec --force (obligatoire hors terminal).\n" +
 			"Un contact qui refuse les SMS (bsms contact edit --sms-opt-out) n'est jamais destinataire :\n" +
 			"l'envoi est refusé, ou le membre est exclu du groupe, sauf --ignore-opt-out.\n" +
-			"Le texte est lu sur l'entrée standard s'il est omis ou vaut -.",
+			"Sans texte, il est lu sur l'entrée standard si elle vient d'un pipe ou d'un fichier ;\n" +
+			"depuis un terminal, il est obligatoire. « - » force la lecture de l'entrée standard,\n" +
+			"même au terminal (termine la saisie par Ctrl-D).",
 		Example: `  bsms send +687000001 "Bonjour"
   bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
   bsms send "+44 7700 900001" "Hello"             # espaces, points, tirets et () acceptés

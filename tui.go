@@ -32,8 +32,8 @@ const (
 
 var (
 	tuiViewTitles = map[string]string{viewQueue: "file", viewHistory: "historique", viewDLQ: "DLQ",
-		viewContacts: "contacts", viewGroups: "groupes", viewInbox: "reçus"}
-	tuiViewOrder = []string{viewQueue, viewHistory, viewDLQ, viewContacts, viewGroups, viewInbox}
+		viewContacts: "contacts", viewGroups: "groupes", viewInbox: "reçus", viewEvents: "journal"}
+	tuiViewOrder = []string{viewQueue, viewHistory, viewDLQ, viewContacts, viewGroups, viewInbox, viewEvents}
 )
 
 func newTUICmd(a *app) *cobra.Command {
@@ -45,7 +45,8 @@ func newTUICmd(a *app) *cobra.Command {
 		Long: "Ouvre une console plein écran sur la file de la base (BSMS_DB) : la file en attente,\n" +
 			"l'historique et la DLQ, mis à jour seuls dès qu'un SMS change.\n\n" +
 			"Vues : 1 ou :file, 2 ou :history, 3 ou :dlq, 4 ou :contacts, 5 ou :groups, 6 ou :inbox\n" +
-			"(SMS reçus, en lecture seule : Entrée les affiche et les marque lus).\n" +
+			"(SMS reçus, en lecture seule : Entrée les affiche et les marque lus), 7 ou :events\n" +
+			"(journal d'événements, en lecture seule : Entrée ouvre le SMS concerné).\n" +
 			"Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G, Entrée (détail), Échap (retour), / (filtre), ? (aide).\n" +
 			"File, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
 			"effacer définitivement, p lancer une passe, m masquer ou démasquer les contacts\n" +
@@ -112,6 +113,7 @@ type tuiView struct {
 	contacts []contact // address book views (data-model.md, tuiView.contacts)
 	groups   []group
 	received []receivedSMS // received SMS view (013), with their senders
+	events   []event       // journal view (015), newest first
 	senders  []sender
 	headers  []string   // column titles, without the columns empty in every row
 	cells    [][]string // rendered rows, sanitized
@@ -239,6 +241,8 @@ func (v *tuiView) len() int {
 		return len(v.groups)
 	case viewInbox:
 		return len(v.received)
+	case viewEvents:
+		return len(v.events)
 	}
 	return len(v.rows)
 }
@@ -255,6 +259,8 @@ func (v *tuiView) id(i int) int64 {
 		return v.groups[i].ID
 	case viewInbox:
 		return v.received[i].ID
+	case viewEvents:
+		return v.events[i].Seq
 	}
 	return v.rows[i].ID
 }
@@ -280,6 +286,8 @@ func (m *tuiModel) reload() error {
 		err = m.reloadBook(v)
 	case viewInbox:
 		err = m.reloadInbox(v)
+	case viewEvents:
+		err = m.reloadEvents(v)
 	default:
 		v.rows, v.total, err = m.st.queueView(v.kind, v.filter, tuiLimit)
 	}
@@ -461,6 +469,10 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		if m.inboxKey(key) {
 			return nil
 		}
+	case m.cur == viewEvents:
+		if m.eventsKey(key) {
+			return nil
+		}
 	case m.isBook():
 		if m.bookKey(key) {
 			return nil
@@ -492,7 +504,7 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	v := m.view()
-	if i := slices.Index([]string{"1", "2", "3", "4", "5", "6"}, key); i >= 0 {
+	if i := slices.Index([]string{"1", "2", "3", "4", "5", "6", "7"}, key); i >= 0 {
 		m.switchView(tuiViewOrder[i])
 		return nil
 	}
@@ -516,6 +528,9 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 			m.openBook(v)
 		case m.cur == viewInbox:
 			m.openReceived(v.received[v.cursor].ID)
+		case m.cur == viewEvents:
+			m.openEvent(v.events[v.cursor])
+			return nil
 		default:
 			if err := m.loadDetail(v.rows[v.cursor].ID); err != nil {
 				m.status = "lecture de la base : " + err.Error()
@@ -585,6 +600,8 @@ func (m *tuiModel) command(text string) tea.Cmd {
 		m.switchView(viewGroups)
 	case "inbox", "reçus", "recus":
 		m.switchView(viewInbox)
+	case "events", "journal":
+		m.switchView(viewEvents)
 	case "q", "quit":
 		return m.quit()
 	default:
@@ -593,7 +610,7 @@ func (m *tuiModel) command(text string) tea.Cmd {
 	return nil
 }
 
-const tuiCommands = ":file, :history, :dlq, :contacts, :groups, :inbox, :q"
+const tuiCommands = ":file, :history, :dlq, :contacts, :groups, :inbox, :events, :q"
 
 func (m *tuiModel) switchView(kind string) {
 	m.cur, m.detail, m.card, m.members, m.received = kind, nil, nil, nil, nil

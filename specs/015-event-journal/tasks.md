@@ -90,8 +90,8 @@ montrent un nouvel événement en < 2 s ; `GET /events?after=n` renvoie exacteme
 - [X] T027 [US3] api.go : `GET /events` (paramètres et réponse de contracts/api.md : `after`, `limit` 1–1000 défaut 100, filtres, `last_seq`, `more`, `missed`, `simulation` en démo) ; 400 en français ; `/health` + `events.last_seq`
 - [X] T028 [P] [US3] openapi.json : chemin `/events`, schémas `Event` et `EventPage`, noms d'événements et niveaux (FR-015) ; `/health` complété
 - [X] T029 [US3] api_test.go : authentification ; pagination pendant des écritures concurrentes sans trou ni doublon (SC-003) ; `missed` après conservation ; filtres ; 400 ; `simulation` en démo
-- [ ] T030 [US3] tui_events.go, tui.go, tui_view.go : onglet 7 « journal » (touche `7`, `:events`, `:journal`), 200 derniers, plus récents en tête, filtre `/`, `Entrée` ouvre le SMS dans file/historique/DLQ selon son état ou dans « Reçus », « #id n'existe plus » sinon ; aide `?` ; rafraîchi par `tuiTick` (contracts/console-web.md, research.md R10)
-- [ ] T031 [US3] tui_test.go : onglet 7 affiché, filtre, `Entrée` vers le bon onglet, événement d'un autre `store` visible après un tick, action de la console consignée en origine `console`
+- [X] T030 [US3] tui_events.go, tui.go, tui_view.go : onglet 7 « journal » (touche `7`, `:events`, `:journal`), 200 derniers, plus récents en tête, filtre `/`, `Entrée` ouvre le SMS dans file/historique/DLQ selon son état ou dans « Reçus », « #id n'existe plus » sinon ; aide `?` ; rafraîchi par `tuiTick` (contracts/console-web.md, research.md R10)
+- [X] T031 [US3] tui_test.go : onglet 7 affiché, filtre, `Entrée` vers le bon onglet, événement d'un autre `store` visible après un tick, action de la console consignée en origine `console`
 
 **Checkpoint**: le journal se consulte et se suit partout.
 

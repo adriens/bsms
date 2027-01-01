@@ -156,7 +156,7 @@ Sources : protobufs officiels `meshtastic/protobufs` (`mesh.proto`, `channel.pro
 - **Decision**: famille `mesh_*` dans `eventNames`/`eventKinds` : `mesh_enabled`,
   `mesh_disabled`, `mesh_enqueued`, `mesh_sent`, `mesh_unknown` (error), `mesh_truncated`,
   `mesh_rate_limited`, `mesh_resumed`, `mesh_refused`, `mesh_node_lost`, `mesh_node_back`,
-  `mesh_expired`, `mesh_cancelled`, `mesh_rights_changed` ; symbole commun `⌁`. Migration 8 :
+  `mesh_expired`, `mesh_cancelled`, `mesh_rights_changed` ; symbole commun `⌁`. Migration 9 :
   `event.channel TEXT`. Origine : `inbox_id` (SMS reçu) ou source `cli`/`serve` ; `ref` =
   id du message mesh ; `count` = morceaux ; cause ≤ 200 caractères. Jamais de nom, de numéro ni
   de texte (principe II). `bsms events --name` accepte un `*` final (`--name 'mesh_*'`), l'API

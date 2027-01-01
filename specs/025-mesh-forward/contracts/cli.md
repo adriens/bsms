@@ -90,7 +90,7 @@ et pas `--offline`.
 $ bsms mesh rights
 @famille   famille
 maman      bsms-prive · famille (via @famille)
-papa       famille (via @famille) · ⚠ numéro partagé avec mamie : jamais transféré
+papa       famille (via @famille)
 ```
 
 ## Réglages (`bsms config set`)

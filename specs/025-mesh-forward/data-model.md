@@ -1,6 +1,6 @@
 # Data Model: Transfert des SMS vers un réseau Meshtastic
 
-Migration 8 (store.go), dans une transaction comme les précédentes.
+Migration 9 (store.go), dans une transaction comme les précédentes.
 
 ## Message mesh (table `mesh_message`, nouvelle)
 

@@ -25,9 +25,8 @@ func fakeAboutProbes(t testing.TB) {
 	probes = aboutProbes{
 		timeout:   800 * time.Millisecond,
 		osRelease: []string{filepath.Join(dir, "absent"), osRelease},
-		hostname:  func() (string, error) { return "pc", nil },
-		username:  func() string { return "test" },
 		kernel:    func() string { return "7.0.0-test" },
+		env:       func(string) string { return "" },
 		buses: func(context.Context) busProbe {
 			return busProbe{System: true, Session: true, ObexRunning: true, ObexActivatable: true}
 		},
@@ -168,7 +167,7 @@ func TestAboutPhone(t *testing.T) {
 			t.Errorf("--mask : %q visible dans %q", hidden, out)
 		}
 	}
-	if !strings.Contains(out, "•••@•••") || !strings.Contains(out, "téléphone masqué") || !strings.Contains(out, maskedNote) {
+	if !strings.Contains(out, "bsms@linux") || !strings.Contains(out, "téléphone masqué") || !strings.Contains(out, maskedNote) {
 		t.Errorf("--mask : %q", out)
 	}
 }
@@ -191,7 +190,7 @@ func TestAboutTimeout(t *testing.T) {
 	if bt := part2map(t, m, "bluetooth"); code != 0 || bt["reason"] != reasonLate {
 		t.Errorf("bluetooth : code %d, %v", code, bt)
 	}
-	if sys := part2map(t, m, "system"); sys["available"] != true || sys["distro"] != "Test OS 1.0" || sys["host"] != "pc" {
+	if sys := part2map(t, m, "system"); sys["available"] != true || sys["distro"] != "Test OS 1.0" || sys["kernel"] != "7.0.0-test" {
 		t.Errorf("system : %v", sys)
 	}
 }
@@ -317,7 +316,41 @@ func TestAboutShowsNoPersonalData(t *testing.T) {
 		}
 	}
 	t.Setenv("BSMS_MASK", "1")
-	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "•••@•••") {
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, maskedNote) {
 		t.Errorf("BSMS_MASK : %q", out)
+	}
+}
+
+// The desktop comes from the XDG variables only, whatever the desktop.
+func TestDesktopSession(t *testing.T) {
+	fakeAboutProbes(t)
+	for _, c := range []struct {
+		env           map[string]string
+		desktop, sess string
+	}{
+		{map[string]string{"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "wayland"}, "ubuntu/GNOME", "wayland"},
+		{map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "KDE_SESSION_VERSION": "6", "XDG_SESSION_TYPE": "wayland"}, "KDE Plasma 6", "wayland"},
+		{map[string]string{"DESKTOP_SESSION": "xfce", "XDG_SESSION_TYPE": "X11"}, "xfce", "x11"},
+		{map[string]string{"SSH_CONNECTION": "10.0.0.1 1 10.0.0.2 22", "XDG_SESSION_TYPE": "tty"}, "", "ssh"},
+		{map[string]string{}, "", "tty"},
+	} {
+		probes.env = func(k string) string { return c.env[k] }
+		if d, s := desktopSession(); d != c.desktop || s != c.sess {
+			t.Errorf("%v : %q, %q ; attendu %q, %q", c.env, d, s, c.desktop, c.sess)
+		}
+	}
+}
+
+// Neither the login nor the machine name is shown: about is meant to be shared.
+func TestAboutHidesLoginAndHost(t *testing.T) {
+	e := newTestEnv(t)
+	host, _ := os.Hostname()
+	for _, args := range [][]string{{"about"}, {"about", "--json"}} {
+		out := e.mustRun(&fakePhone{}, nil, args...)
+		for _, secret := range []string{`"user"`, `"host"`, "@" + host, os.Getenv("USER") + "@"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("%v : %q visible dans %q", args, secret, out)
+			}
+		}
 	}
 }

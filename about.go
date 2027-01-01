@@ -158,7 +158,7 @@ func newAboutCmd(a *app) *cobra.Command {
 		Use:   "about",
 		Short: "Présente bsms et son état : système, Bluetooth, téléphone, file, service",
 		Long: "Présente bsms façon fastfetch : le logo, puis une ligne par information locale :\n" +
-			"version et build, système, pile Bluetooth (BlueZ et adaptateur, obexd, bus D-Bus,\n" +
+			"version et build, système (distribution et noyau), bureau et type de session, pile Bluetooth (BlueZ et adaptateur, obexd, bus D-Bus,\n" +
 			"bibliothèque godbus), téléphone retenu (connecté, jauge de batterie si BlueZ la connaît),\n" +
 			"base, file, SMS reçus, service bsms serve, journal, licence et liens.\n\n" +
 			"Tout est lu localement, en moins d'une seconde : rien n'est envoyé, la commande ne\n" +

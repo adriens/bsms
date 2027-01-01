@@ -168,8 +168,6 @@ func TestCompatLinkBounded(t *testing.T) {
 func TestCompatPrivacy(t *testing.T) {
 	setInteractive(t, true)
 	e := newTestEnv(t)
-	probes.hostname = func() (string, error) { return "machine-secrete", nil }
-	probes.username = func() string { return "utilisateur-secret" }
 	f := compatPhone("Téléphone de Alice")
 	out, errOut, code := e.run(f, strings.NewReader("Pixel 8a\nAndroid 15\n"), "compat", "--json")
 	link, _ := url.QueryUnescape(compatJSON(t, out).Link)

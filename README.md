@@ -186,11 +186,14 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   détaille le build à la manière des outils Go (commit, arbre propre ou modifié,
   date du commit, outil de build, version de Go, plateforme ; tout en `--json`) ;
   `bsms about` présente bsms façon fastfetch : grand logo ᛒ et une ligne par
-  information locale (version, système, BlueZ et adaptateur, obexd, bus D-Bus,
+  information locale (version, distribution et noyau, bureau et session
+  Wayland/X11/SSH, BlueZ et adaptateur, obexd, bus D-Bus,
   godbus, téléphone avec jauge de batterie, base, file, reçus, service, journal,
   licence, liens). Tout est lu localement en moins d'une seconde, sans contacter
   le téléphone ni créer de base ; une information manquante affiche « — » ou un
-  conseil. Dans un terminal, une courte animation joue pendant la collecte (une
+  conseil. Ni login ni nom de machine (en-tête `bsms@<distribution>`) : la
+  sortie se partage telle quelle, pour signaler un souci ou montrer son
+  installation. Dans un terminal, une courte animation joue pendant la collecte (une
   touche la passe) ; `--json` ajoute une partie par domaine aux champs de
   `bsms version`.
 - `bsms compat` prépare un retour pour [COMPATIBILITE.md](COMPATIBILITE.md), sans

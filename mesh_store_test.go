@@ -189,3 +189,23 @@ func TestMeshSettingsParse(t *testing.T) {
 		}
 	}
 }
+
+// The finished mesh chunks go with the retention of the history; the
+// pending ones stay.
+func TestMeshCleanup(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	old := queueMesh(t, st, "pub", "ancien")
+	queueMesh(t, st, "pub", "en attente")
+	recent := queueMesh(t, st, "pub", "récent")
+	st.db.Exec(`UPDATE mesh_message SET state = 'sent', sent_at = ? WHERE id = ?`, ts(st.now()), old)
+	st.db.Exec(`UPDATE mesh_message SET state = 'expired' WHERE id = ?`, recent)
+	e.clock.add(st.retention + time.Hour)
+	st.db.Exec(`UPDATE mesh_message SET created_at = ? WHERE id = ?`, ts(e.clock.now()), recent)
+	if err := st.cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if s := meshStates(t, st); s["sent"] != 0 || s["pending"] != 1 || s["expired"] != 1 {
+		t.Fatalf("%v", s)
+	}
+}

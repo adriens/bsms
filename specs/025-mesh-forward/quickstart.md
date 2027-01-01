@@ -21,12 +21,12 @@ Prérequis : le banc de #82 (commentaire « banc de test reproductible ») : `me
 
 ## Transfert d'un SMS (démo, sans téléphone)
 
-1. `bsms demo` : base de démo, nœud simulé.
-2. Dans la démo : `bsms mesh allow famille bsms-prive`, `bsms mesh on --until 1h`.
-3. Un SMS simulé `mesh:bsms-prive Tu es bien arrivé ?` d'un membre de `famille` : événement
-   `mesh_enqueued` puis `mesh_sent` ; un SMS sans préfixe, d'un inconnu ou vers `pub` sans droit :
-   `mesh_refused` avec la cause (SC-003).
-4. `curl -u … http://127.0.0.1:8080/mesh/rights` : droits hérités `via famille` ; aucune clé
+1. `bsms demo` : base de démo, nœud simulé ; transfert actif, `@equipe` permis sur `famille`,
+   `demo-02` sur `pub` (semés par la démo).
+2. Le générateur dépose des SMS fictifs `mesh:famille …` : ceux d'un membre d'`equipe` donnent
+   `mesh_enqueued` puis `mesh_sent` ; ceux des autres contacts `mesh_refused` avec la cause
+   (SC-003). Suivre avec `bsms console --demo` (journal) ou l'API.
+3. `curl -u demo:demo http://127.0.0.1:8090/mesh/rights` : droits hérités `via equipe` ; aucune clé
    dans `/mesh/channels`.
 
 ## USB série (matériel, par l'utilisateur)

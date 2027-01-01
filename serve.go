@@ -386,8 +386,9 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		served.meshLoop(loopCtx, func(s string) { logs.warn(scrubNumbers(s)) })
 	}()
 
+	every := cleanupEvery // read here: the tests change it between two serve
 	go func() {
-		t := time.NewTicker(cleanupEvery)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {

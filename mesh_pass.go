@@ -146,7 +146,12 @@ func (st *store) meshPass(ctx context.Context) (meshPassResult, error) {
 	}
 	if err != nil {
 		r.Err = err
-		return r, st.meshNodeState("mesh_node_lost", err.Error())
+		cause := err.Error()
+		var ue meshUnreachableError
+		if errors.As(err, &ue) {
+			cause = meshCause(ue.cause) // without the address, that the journal would scrub
+		}
+		return r, st.meshNodeState("mesh_node_lost", cause)
 	}
 	defer s.close()
 	r.Node = s.nodeName()

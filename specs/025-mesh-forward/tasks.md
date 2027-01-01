@@ -73,10 +73,10 @@
 
 ## Phase 6: Polish & Cross-Cutting
 
-- [ ] T028 Effacer les `mesh_message` terminés avec la rétention de l'historique (nettoyage périodique de `serve` et `queue prune`), test dans `mesh_store_test.go`
-- [ ] T029 [P] README : section « Transfert Meshtastic » (USB série recommandé et groupe `dialout`/`uucp`, TCP en boucle locale et son risque, droits, `mesh:`, limites 233 octets / 3 morceaux / 20 par heure / 10 s / 6 h, démo, API en lecture seule, lien vers le banc #82) ; aide de `bsms` (`cli.go` : mention de `mesh`)
-- [ ] T030 `gofmt -l .` vide, `go vet ./...`, `go test -p 1 -count=1 .`, `CGO_ENABLED=0 go build` pour amd64, arm64 et armv7
-- [ ] T031 Valider quickstart.md sur le banc #82 (TCP) : étapes 1 à 6 ; scénarios USB et réels laissés à l'utilisateur (constitution IV)
+- [X] T028 Effacer les `mesh_message` terminés avec la rétention de l'historique (nettoyage périodique de `serve` et `queue prune`), test dans `mesh_store_test.go`
+- [X] T029 [P] README : section « Transfert Meshtastic » (USB série recommandé et groupe `dialout`/`uucp`, TCP en boucle locale et son risque, droits, `mesh:`, limites 233 octets / 3 morceaux / 20 par heure / 10 s / 6 h, démo, API en lecture seule, lien vers le banc #82) ; aide de `bsms` (`cli.go` : mention de `mesh`)
+- [X] T030 `gofmt -l .` vide, `go vet ./...`, `go test -p 1 -count=1 .`, `CGO_ENABLED=0 go build` pour amd64, arm64 et armv7
+- [X] T031 Valider quickstart.md sur le banc #82 (TCP) : étapes 1 à 6 ; scénarios USB et réels laissés à l'utilisateur (constitution IV)
 
 ## Dependencies & Execution Order
 

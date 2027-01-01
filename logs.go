@@ -163,7 +163,7 @@ func eventText(e event, st styles, self string) string {
 		parts = append(parts, s)
 	} else if e.Network != nil {
 		parts = append(parts, e.Network.summary())
-	} else if !isInboxEvent(e.Event) && !isNetworkEvent(e.Event) {
+	} else if !isInboxEvent(e.Event) && !isNetworkEvent(e.Event) && !strings.HasPrefix(e.Event, "mesh_") {
 		parts = append(parts, "file "+e.Queue)
 	}
 	if e.Event == "network_unavailable" {
@@ -183,6 +183,9 @@ func eventText(e event, st styles, self string) string {
 // eventSubject is what an event is about: the SMS (« reçu #id » for a
 // received one, « #id → #ref » for a replay) or the counts.
 func eventSubject(e event) string {
+	if strings.HasPrefix(e.Event, "mesh_") {
+		return meshSubject(e)
+	}
 	switch {
 	case e.Event == "contacts_merged":
 		return fmt.Sprintf("%d contacts supprimés, %d e-mails retirés", e.Count, e.Events)
@@ -200,6 +203,28 @@ func eventSubject(e event) string {
 		return fmt.Sprintf("%d SMS", e.Count)
 	}
 	return ""
+}
+
+// meshSubject is what a mesh event is about: the mesh message, its channel,
+// the number of messages and the received SMS it came from.
+func meshSubject(e event) string {
+	var parts []string
+	if e.Ref != 0 {
+		parts = append(parts, fmt.Sprintf("mesh #%d", e.Ref))
+	}
+	if e.Event == "mesh_rights_changed" && e.State != "" {
+		parts = append(parts, e.State)
+	}
+	if e.Channel != "" {
+		parts = append(parts, "canal "+e.Channel)
+	}
+	if e.Count > 1 && e.Event != "mesh_truncated" && e.Event != "mesh_rights_changed" {
+		parts = append(parts, fmt.Sprintf("%d messages", e.Count))
+	}
+	if e.ID != 0 {
+		parts = append(parts, fmt.Sprintf("reçu #%d", e.ID))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // isNetworkEvent tells the events of the phone state, which have no queue.

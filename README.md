@@ -768,6 +768,65 @@ Si le téléphone refuse (`le téléphone refuse`), autoriser les appels pour ce
 dans Réglages → Bluetooth → ⚙. PulseAudio, WirePlumber 0.4 ou une
 configuration personnelle : retirer le rôle mains-libres (`hfp_hf`) à la main.
 
+## Transfert Meshtastic (`bsms mesh`)
+
+bsms parle à un nœud [Meshtastic](https://meshtastic.org/) pour **envoyer un texte
+sur le réseau mesh** et **transférer les SMS `mesh:<canal> …`** de contacts autorisés.
+La connexion est toujours sortante : bsms n'écoute jamais pour le mesh.
+
+```bash
+bsms config set mesh.node /dev/serial/by-id/usb-…   # USB série (recommandé)
+bsms config set mesh.node 127.0.0.1:4403            # ou TCP (4403 par défaut)
+bsms mesh status                                    # nœud, canaux, droits, file
+bsms mesh send --channel pub "Hello world from github.com/adriens/bsms"
+bsms mesh send --channel famille --dry-run "$(cat long.txt)"   # découpage, rien d'émis
+```
+
+- **USB série** : le plus sûr, le nœud reste appairé en Bluetooth à l'appli
+  Meshtastic. Le compte doit être dans le groupe `dialout` (ou `uucp` selon la
+  distribution) : `sudo usermod -aG dialout $USER`, puis se reconnecter ; sinon
+  bsms le dit et le message reste en file (code 4).
+- **TCP** : l'API TCP de Meshtastic n'a **ni chiffrement ni authentification**.
+  Préférer la boucle locale (`meshtasticd` sur la même machine) ; une adresse du
+  réseau est signalée « non locale » par `bsms mesh status`.
+- **Canaux** : par leur nom (en minuscules) ; `pub` est le canal public, jamais
+  choisi implicitement (`--channel pub` ou `mesh.channel`). Le nœud fait foi :
+  bsms relit ses canaux à chaque session, un canal inconnu est refusé.
+- **Limites** : 233 octets par message, au plus `mesh.max_parts` (3) messages
+  `k/n` par texte (au-delà, tronqué et signalé), `mesh.rate` (20) messages par
+  heure, `mesh.spacing` (10 s) entre deux messages, `mesh.ttl` (6 h) avant
+  expiration. « Remis au nœud » ne garantit pas la réception radio ; un résultat
+  inconnu n'est jamais renvoyé.
+
+### Transférer des SMS
+
+Un SMS reçu qui commence par `mesh:<canal>` (ex. `mesh:famille Bien arrivé`) est
+transféré sur ce canal, préfixé du nom du contact (`Jeanne : Bien arrivé`), si :
+le transfert est actif, l'expéditeur est un contact du carnet et il a le droit sur
+ce canal (directement ou par un de ses groupes). Sinon, un événement `mesh_refused`
+en donne la cause ; rien ne part.
+
+```bash
+bsms mesh allow famille famille        # le groupe famille (et ses membres)
+bsms mesh allow jeanne bsms-prive pub  # un contact, plusieurs canaux ; jamais un numéro
+bsms mesh rights                       # droits directs et hérités (via @groupe)
+bsms mesh deny jeanne pub
+bsms mesh on --until 3d                # actif 3 jours, puis arrêt seul
+bsms mesh off                          # arrêt ; les SMS encore en file mesh sont annulés
+bsms events --name 'mesh_*'
+```
+
+Seuls les SMS reçus après `mesh on` sont transférés. `bsms serve` envoie la file
+mesh en continu ; `bsms inbox fetch` fait une passe après chaque relève.
+`mesh.enabled`, `mesh.since` et `mesh.until` ne se règlent que par `mesh on/off`.
+
+L'API locale expose l'état en **lecture seule** : `GET /mesh`, `/mesh/channels`
+(jamais de clé), `/mesh/rights`, `/mesh/messages` (sans le texte). Dans
+`bsms demo`, un nœud simulé remplace le vrai (aucune ouverture réseau ni série) :
+le groupe `equipe` peut transférer vers `famille`, et des SMS fictifs
+`mesh:famille …` arrivent. Banc de test sans matériel (deux `meshtasticd` en
+conteneurs reliés par MQTT) : [#82](https://github.com/adriens/bsms/issues/82).
+
 ## Journal d'événements
 
 Tout ce qui arrive à un SMS, envoyé ou reçu, est **consigné dans la base, dans la
@@ -1087,7 +1146,7 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
 | 1 | Échec (aucun téléphone, refus, BlueZ, base inaccessible, SMS rejeté…) |
 | 2 | Erreur d'usage (option, numéro ou texte invalide, texte trop long) |
 | 3 | Résultat inconnu : vérifier sur le téléphone avant de relancer, pour éviter un doublon |
-| 4 | `queue poll`, `send` : SMS encore en attente (téléphone injoignable, autre transfert en cours) |
+| 4 | `queue poll`, `send`, `mesh send` : message encore en attente (téléphone ou nœud injoignable, autre transfert en cours) |
 
 ## Développement
 

@@ -154,11 +154,16 @@ func newSetupCmd(a *app) *cobra.Command {
 		Short: "Assistant d'installation : appaire le téléphone et vérifie l'accès aux messages",
 		Long: "Vérifie dans l'ordre ce dont bsms a besoin : service Bluetooth, service de transfert\n" +
 			"(obexd), adaptateur allumé, téléphone appairé annonçant l'accès aux messages, de confiance\n" +
-			"et connecté, puis un test d'accès aux messages (le même que bsms check).\n\n" +
+			"et connecté, puis un test d'accès aux messages (le même que bsms check). Enfin, il lit\n" +
+			"le réseau du téléphone (facultatif : un échec n'empêche pas l'installation d'être complète).\n\n" +
 			"Dans un terminal, l'assistant allume l'adaptateur, recherche les téléphones à proximité,\n" +
 			"appaire celui choisi (le code s'affiche ici, quel que soit le bureau, ou sans bureau),\n" +
 			"le marque de confiance et le connecte. Pour le reste, il affiche la consigne et revérifie\n" +
 			"après Entrée. Il ne lance jamais sudo, n'installe rien et n'envoie aucun SMS.\n\n" +
+			"Si le service audio (WirePlumber 0.5 ou plus) réserve le profil mains-libres, il propose\n" +
+			"[o/N] de le libérer : fichier ~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf\n" +
+			"puis relance de WirePlumber (le téléphone se déconnecte quelques secondes). Le poste ne sert\n" +
+			"plus de kit mains-libres ; supprimer le fichier et relancer WirePlumber pour revenir en arrière.\n\n" +
 			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
 			"Codes de sortie : 0 installation complète, 1 incomplète ou abandon, 2 usage.",
 		Example: "  bsms setup\n" +

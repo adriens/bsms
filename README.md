@@ -95,6 +95,7 @@ vérifie chaque condition dans l'ordre et guide jusqu'au premier envoi, sans
 ✓ Appareil de confiance
 ✓ Connecté
 ✓ Accès aux messages (dossiers : inbox, outbox, sent)
+✓ Réseau du téléphone (Démo Télécom, 4/5)
 
 Installation terminée. Essaie :
   bsms send +687000001 "Bonjour"
@@ -109,6 +110,10 @@ Installation terminée. Essaie :
 - Ce qui demande des droits (paquet manquant, service arrêté, Bluetooth
   bloqué) est expliqué avec la commande à lancer pour sa distribution ; Entrée
   revérifie, « n » abandonne.
+- Il lit enfin le réseau du téléphone : condition facultative, qui ne rend
+  jamais l'installation incomplète. Si le service audio réserve le profil
+  mains-libres, il propose de le libérer (voir [Réseau du
+  téléphone](#réseau-du-téléphone)).
 - Relancer `bsms setup` reprend là où il s'était arrêté ; déjà prêt, il se
   contente de le confirmer. Un appairage n'est supprimé qu'après confirmation.
 - Hors terminal (ou avec `--json`), il ne pose aucune question et ne modifie
@@ -188,8 +193,8 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   `bsms about` présente bsms façon fastfetch : grand logo ᛒ et une ligne par
   information locale (version, distribution et noyau, bureau et session
   Wayland/X11/SSH, BlueZ et adaptateur, obexd, bus D-Bus,
-  godbus, téléphone avec jauge de batterie, base, file, reçus, service, journal,
-  licence, liens). Tout est lu localement en moins d'une seconde, sans contacter
+  godbus, téléphone avec jauge de batterie, réseau du téléphone, audio, base,
+  file, reçus, service, journal, licence, liens). Tout est lu localement en moins d'une seconde, sans contacter
   le téléphone ni créer de base ; une information manquante affiche « — » ou un
   conseil. Ni login ni nom de machine (en-tête `bsms@<distribution>`) : la
   sortie se partage telle quelle, pour signaler un souci ou montrer son
@@ -586,6 +591,67 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   l'état « non lu ») ; les journaux ne contiennent ni numéro ni texte ;
   `--mask` masque les expéditeurs à l'affichage.
 
+## Réseau du téléphone
+
+`bsms serve` lit le réseau mobile du téléphone toutes les 5 minutes : présence
+du réseau, signal (0 à 5), itinérance, opérateur et batterie. Il ouvre pour
+cela une brève connexion mains-libres (profil HFP), pose quelques questions AT
+en lecture seule puis la referme : **le téléphone ne se déconnecte jamais** et
+l'audio (A2DP) continue. Pendant un envoi, le relevé attend ; pendant un appel,
+il s'interrompt sans rien consigner.
+
+```text
+réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min
+audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
+```
+
+- **Journal** : seuls les changements sont consignés, avec l'état du réseau
+  (champ `network`, jamais d'état d'appel ni de numéro) : `network_state`
+  (premier relevé), `network_lost`, `network_back`, `network_changed`
+  (opérateur, itinérance, signal stable sur deux relevés), `battery_low`
+  (réarmé à seuil + 10 %), `network_unavailable` (une fois par cause).
+- **`bsms about`** affiche le dernier état consigné, sans contacter le
+  téléphone (« ancien » au-delà de trois périodes), et la pile audio ;
+  **`/health`** donne `network` (`enabled`, `last_read`, `last_error`, `state`).
+- **Réglages** :
+
+  ```bash
+  bsms config set network.enabled false    # arrêter le relevé (true par défaut)
+  bsms config set network.interval 15m     # de 1m à 24h (5m par défaut)
+  bsms config set network.battery_low 15   # seuil de batterie faible, 5 à 50 % (20)
+  ```
+
+### Profil mains-libres réservé
+
+Sur la plupart des postes, le service audio (PipeWire avec WirePlumber) réserve
+le profil mains-libres pour faire du PC un kit mains-libres : `about` affiche
+alors `indisponible : profil mains-libres réservé (bsms setup)`. Dans un
+terminal, `bsms setup` propose de le libérer ([o/N]), si WirePlumber 0.5 ou
+plus tourne et qu'aucune configuration personnelle ne fixe déjà ses rôles
+Bluetooth. Il écrit alors, sans `sudo` et quel que soit le bureau (GNOME, KDE,
+XFCE…) ou sans bureau :
+
+```text
+~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf
+monitor.bluez.properties = {
+  bluez5.roles = [ a2dp_sink a2dp_source bap_sink bap_source hfp_ag ]
+}
+```
+
+puis relance WirePlumber (`systemctl --user restart wireplumber`) : le
+téléphone se déconnecte quelques secondes, une seule fois. Le PC ne sert plus
+de kit mains-libres pour les appels ; la musique et les autres profils ne
+changent pas. **Retour arrière** :
+
+```bash
+rm ~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf
+systemctl --user restart wireplumber
+```
+
+Si le téléphone refuse (`le téléphone refuse`), autoriser les appels pour ce PC
+dans Réglages → Bluetooth → ⚙. PulseAudio, WirePlumber 0.4 ou une
+configuration personnelle : retirer le rôle mains-libres (`hfp_hf`) à la main.
+
 ## Journal d'événements
 
 Tout ce qui arrive à un SMS, envoyé ou reçu, est **consigné dans la base, dans la
@@ -614,7 +680,7 @@ bsms events --name sent --json       # {"events":[…],"total":n}
 
 - **Sans donnée personnelle** : jamais de numéro, de texte, d'alias ni d'adresse
   Bluetooth ; les causes d'échec sont masquées et tronquées. `bsms events --help`
-  liste les 22 événements, leur libellé et leur niveau.
+  liste les 28 événements, leur libellé et leur niveau.
 - **En direct, sans sondage** : `--follow`, `serve` et la console sont réveillés
   par une écriture dans la base (inotify sur le fichier et son WAL), avec une
   relecture de sécurité chaque seconde ; ni perte ni doublon, même à plusieurs

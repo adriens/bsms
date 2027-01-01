@@ -98,10 +98,10 @@ temporaire, sans aucun effet réel.
 
 ## Phase 7 : Polish
 
-- [ ] T026 [P] `openapi.json` : `network` dans Event (NetworkState), six noms dans l'énumération, `network` dans Health (contracts/api.md)
-- [ ] T027 [P] README.md : événements réseau, lignes « réseau » et « audio » de `about`, réglages `network.*`, section profil mains-libres (cause, libération par `bsms setup`, retour arrière), agnostique du bureau
-- [ ] T028 [P] Aide des commandes : `events --help` (28 événements), `about`, `setup`, `config`
-- [ ] T029 `gofmt`, `go vet`, `go test -p 1 ./...` et `CGO_ENABLED=0 go build`
+- [X] T026 [P] `openapi.json` : `network` dans Event (NetworkState), six noms dans l'énumération, `network` dans Health (contracts/api.md)
+- [X] T027 [P] README.md : événements réseau, lignes « réseau » et « audio » de `about`, réglages `network.*`, section profil mains-libres (cause, libération par `bsms setup`, retour arrière), agnostique du bureau
+- [X] T028 [P] Aide des commandes : `events --help` (28 événements), `about`, `setup`, `config`
+- [X] T029 `gofmt`, `go vet`, `go test -p 1 ./...` et `CGO_ENABLED=0 go build`
 - [ ] T030 Expériences réelles en lecture seule (identifiants masqués) : UUID de `ConnectProfile` (AG ou HF), réponse COPS sans CMER, durée avant fermeture RFCOMM ; ajuster T010 si besoin
 - [ ] T031 Validation manuelle selon quickstart.md
 

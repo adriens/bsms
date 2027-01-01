@@ -83,9 +83,12 @@ le téléphone est tenu connecté par A2DP et AVRCP).
 
 - **Decision** : `networkLoop` calqué sur `inboxLoop` (`tick`, `loop`, `health`) : réglages
   `network.enabled` (vrai par défaut), `network.interval` (5m, minimum 1m), `network.battery_low`
-  (20, de 5 à 50). Un relevé est repoussé si un envoi est en cours ou en attente (`yield`, comme
-  la relève) ; il n'utilise pas le verrou de transfert MAP (canal distinct). Seul le téléphone
-  retenu par `serve` est relevé.
+  (20, de 5 à 50). Un relevé est repoussé si un envoi est **en cours** (`yield`) ; il
+  n'utilise pas le verrou de transfert MAP (canal distinct). Seul le téléphone retenu par
+  `serve` est relevé.
+- **Écart à l'implémentation** : un SMS seulement **en attente** ne repousse pas le relevé.
+  Sinon, un SMS qui réessaie contre un téléphone injoignable bloquerait le relevé
+  indéfiniment, alors que c'est justement là qu'il renseigne (réseau perdu).
 - **Rationale** : même modèle que la relève, déjà éprouvé ; le SMS reste prioritaire
   (principe VI).
 

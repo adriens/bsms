@@ -168,6 +168,9 @@ func newServeCmd(a *app) *cobra.Command {
 			"désactive l'envoi : les messages restent en file pour un autre processus.\n" +
 			"Si la réception est activée (bsms config set inbox.enabled true), serve relève\n" +
 			"aussi les SMS reçus, quand la file est vide, même avec --no-poll.\n" +
+			"Toutes les 5 min (network.interval), serve lit le réseau du téléphone par une brève\n" +
+			"connexion mains-libres, sans déconnecter le téléphone, et consigne les changements\n" +
+			"(réseau perdu ou retrouvé, opérateur, itinérance, batterie faible) ; voir /health.\n" +
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +

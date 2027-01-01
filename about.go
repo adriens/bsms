@@ -160,11 +160,13 @@ func newAboutCmd(a *app) *cobra.Command {
 		Long: "Présente bsms façon fastfetch : le logo, puis une ligne par information locale :\n" +
 			"version et build, système (distribution et noyau), bureau et type de session, pile Bluetooth (BlueZ et adaptateur, obexd, bus D-Bus,\n" +
 			"bibliothèque godbus), téléphone retenu (connecté, jauge de batterie si BlueZ la connaît),\n" +
+			"réseau du téléphone (dernier relevé de bsms serve : opérateur, signal, itinérance),\n" +
+			"audio (PipeWire ou PulseAudio, WirePlumber, profil mains-libres libre ou réservé),\n" +
 			"base, file, SMS reçus, service bsms serve, journal, licence et liens.\n\n" +
 			"Tout est lu localement, en moins d'une seconde : rien n'est envoyé, la commande ne\n" +
 			"contacte ni le téléphone ni le réseau, ne crée ni ne modifie la base, et réussit même si\n" +
 			"une information manque (« — » ou un conseil). Seuls des nombres sont lus : aucun numéro\n" +
-			"ni texte de SMS. --mask cache l'utilisateur, la machine et le téléphone ; --json ajoute\n" +
+			"ni texte de SMS. --mask cache le téléphone (pas l'opérateur) ; --json ajoute\n" +
 			"une partie par domaine (available, reason) aux champs de bsms version.",
 		Example: "  bsms about\n  bsms about --json\n  bsms about --mask\n  bsms about | cat",
 		Args:    usageArgs(cobra.NoArgs),

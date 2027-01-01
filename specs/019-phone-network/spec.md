@@ -1,0 +1,218 @@
+# Feature Specification: État réseau du téléphone
+
+**Feature Branch**: `019-phone-network`
+
+**Created**: 2027-01-01
+
+**Status**: Draft
+
+**Input**: User description: "Issue #62 : réseau du téléphone (service, niveau de signal, opérateur, itinérance) et batterie, relevés régulièrement et consignés comme événements afin d'être observables et affichables dans bsms about. Seules les données utiles sont gardées. bsms reste agnostique : identique sous KDE, GNOME, XFCE… ou sans bureau."
+
+## Contexte
+
+`bsms about` affiche la batterie du téléphone, mais rien sur le réseau mobile. Or un SMS ne
+part pas sans réseau : savoir que le téléphone n'a pas de service, capte mal ou est en itinérance
+explique un envoi en échec ou une relève vide. Ces informations ne sont pas fournies par la pile
+Bluetooth habituelle ; le téléphone les transmet par son profil mains-libres, que le poste peut
+lire sans jamais prendre en charge un appel ni son audio (essai du 2027-01-01, voir #62).
+
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: Mode de relevé ? → A: connexion brève à chaque relevé (toutes les 5 min par défaut), lecture
+  puis déconnexion ; jamais de connexion mains-libres maintenue.
+- Q: Profil mains-libres réservé par le service audio ? → A: `bsms setup` propose de le libérer,
+  après confirmation (configuration utilisateur, sans sudo) ; sinon, seulement la consigne.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Le réseau du téléphone consigné dans le journal (Priority: P1)
+
+Avec `bsms serve` lancé, l'utilisateur retrouve dans le journal d'événements (`bsms events`,
+`GET /events`, console, tableau de bord) chaque changement notable de l'état du téléphone :
+service mobile perdu ou retrouvé, niveau de signal, opérateur, passage en itinérance, batterie.
+Il peut ainsi relier un envoi en échec à une perte de réseau, ou être alerté quand le téléphone
+s'épuise.
+
+**Why this priority**: c'est la source unique des autres usages (affichage, API, alerte) ; sans
+elle, rien n'est observable.
+
+**Independent Test**: avec un téléphone simulé dont le réseau varie, lancer `serve`, faire
+passer le service de présent à absent puis présent : le journal contient exactement les
+changements, sans doublon ni donnée personnelle.
+
+**Acceptance Scenarios**:
+
+1. **Given** `serve` lancé et le téléphone joignable, **When** le premier relevé réussit,
+   **Then** un événement donne l'état complet : service, signal (0 à 5), itinérance, opérateur,
+   batterie.
+2. **Given** un état déjà consigné, **When** un relevé donne le même état, **Then** aucun
+   événement n'est ajouté.
+3. **Given** le service présent, **When** le téléphone perd le réseau, **Then** un événement
+   d'avertissement « réseau perdu » est consigné ; au retour, « réseau retrouvé ».
+4. **Given** la batterie au-dessus du seuil bas, **When** elle passe sous ce seuil, **Then** un
+   événement d'avertissement est consigné, une seule fois jusqu'à ce qu'elle remonte.
+5. **Given** le téléphone injoignable, **When** un relevé échoue, **Then** aucun état n'est
+   inventé et le relevé suivant réessaie, sans remplir le journal d'échecs identiques.
+
+---
+
+### User Story 2 - `bsms about` affiche le réseau (Priority: P1)
+
+L'utilisateur lance `bsms about` et voit une ligne « réseau » : opérateur, barres de signal,
+itinérance éventuelle, et l'âge du relevé (« il y a 2 min »). La ligne téléphone garde sa jauge
+de batterie. La sortie reste rapide, locale et partageable.
+
+**Why this priority**: c'est la demande d'origine (#62) et l'usage le plus visible.
+
+**Independent Test**: avec un état réseau consigné dans la base, `bsms about` affiche la ligne
+réseau sans contacter le téléphone ; `--json` contient les mêmes données.
+
+**Acceptance Scenarios**:
+
+1. **Given** un état réseau consigné il y a 2 minutes, **When** `bsms about`, **Then** la ligne
+   réseau montre opérateur, barres de signal et « il y a 2 min », en moins d'une seconde.
+2. **Given** le téléphone en itinérance, **When** `bsms about`, **Then** l'itinérance est
+   signalée sur la ligne réseau.
+3. **Given** aucun état consigné (serve jamais lancé), **When** `bsms about`, **Then** la ligne
+   réseau donne un conseil (lancer `bsms serve`) au lieu d'une valeur.
+4. **Given** un état plus ancien que la durée de validité, **When** `bsms about`, **Then** la
+   valeur est présentée comme ancienne (âge visible), jamais comme actuelle.
+5. **Given** `--mask`, **When** `bsms about`, **Then** l'opérateur reste visible (ce n'est pas
+   une donnée personnelle) ; le téléphone reste masqué comme aujourd'hui.
+
+---
+
+### User Story 3 - Relevé impossible, explication claire (Priority: P2)
+
+Sur beaucoup de postes, le service audio du bureau réserve déjà le profil mains-libres : le
+relevé est alors impossible. L'utilisateur le comprend (`bsms about`, journal de `serve`) et
+sait quoi faire, quel que soit son bureau ou sans bureau ; bsms ne modifie jamais lui-même la
+configuration audio.
+
+**Why this priority**: c'est le cas par défaut le plus fréquent ; sans explication, la
+fonctionnalité semble cassée.
+
+**Independent Test**: profil mains-libres déjà réservé par un autre programme : `serve`
+consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible » et la consigne.
+
+**Acceptance Scenarios**:
+
+1. **Given** le profil réservé par un autre programme, **When** `serve` démarre, **Then** un
+   seul événement d'avertissement explique la cause ; les envois et la relève des SMS continuent
+   normalement.
+2. **Given** ce cas, **When** `bsms about`, **Then** la ligne réseau dit « indisponible » avec la
+   consigne pour libérer le profil (dont `bsms setup`).
+4. **Given** le profil réservé par le service audio, **When** `bsms setup` dans un terminal,
+   **Then** il explique l'effet (le poste ne sert plus de kit mains-libres pour les appels ; le
+   téléphone se déconnecte quelques secondes), demande confirmation [o/N], et seulement si
+   « o » : écrit la configuration utilisateur, relance le service audio, reconnecte le
+   téléphone et vérifie qu'un relevé réussit.
+5. **Given** la même situation hors terminal, ou une réponse autre que « o », **When**
+   `bsms setup`, **Then** rien n'est modifié ; le réseau est signalé comme avertissement, qui
+   ne rend pas l'installation incomplète.
+3. **Given** le profil libéré ensuite, **When** le relevé suivant a lieu, **Then** l'état réseau
+   est consigné sans redémarrer `serve`.
+
+---
+
+### Edge Cases
+
+- Appel en cours ou entrant : bsms ne décroche, ne refuse ni ne prend jamais l'audio ; le son
+  reste sur le téléphone ; l'état d'appel n'est jamais lu ni consigné.
+- Téléphone sans carte SIM ou en mode avion : service absent, opérateur vide ; consigné comme
+  « pas de réseau », sans erreur.
+- Opérateur inconnu ou nom vide : la ligne réseau l'omet, le reste s'affiche.
+- Signal qui oscille d'une barre en permanence : le journal n'est pas inondé (voir FR-006).
+- Plusieurs téléphones appairés : seul le téléphone retenu par `serve` est relevé.
+- Mode démo : un état réseau fictif et stable est fourni, aucun téléphone réel n'est contacté.
+- Téléphone qui refuse la connexion mains-libres (réglage du téléphone) : traité comme relevé
+  impossible, avec une consigne propre à ce cas.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: Pendant que `bsms serve` tourne, bsms MUST relever périodiquement l'état du
+  téléphone retenu par une connexion brève (lecture puis déconnexion immédiate), toutes les
+  5 minutes par défaut (réglable) ; bsms MUST NOT maintenir une connexion mains-libres ouverte
+  entre deux relevés.
+- **FR-002**: Seules ces données MUST être lues et conservées : service mobile (présent/absent),
+  signal (0 à 5), itinérance (oui/non), nom de l'opérateur, batterie. L'état d'appel, les numéros,
+  le nom du téléphone et toute autre indication MUST être ignorés.
+- **FR-003**: bsms MUST NOT décrocher, refuser, passer ni router un appel, ni accepter de flux
+  audio ; le relevé MUST NOT modifier le comportement du téléphone pendant un appel.
+- **FR-004**: Le premier relevé réussi après le démarrage de `serve` MUST produire un événement
+  donnant l'état complet.
+- **FR-005**: Ensuite, un événement MUST être consigné seulement quand l'état change : service
+  perdu (avertissement), service retrouvé, changement d'opérateur, entrée ou sortie
+  d'itinérance, batterie sous le seuil bas (avertissement, une fois jusqu'à remontée).
+- **FR-006**: Une variation du signal MUST être consignée seulement si elle dure, et au plus
+  une fois par période de relevé, afin de ne pas inonder le journal.
+- **FR-007**: Les nouveaux événements MUST suivre les règles du journal existant : même table,
+  numéro d'ordre, origine `serve`, niveau, libellé français, aucune donnée personnelle, visibles
+  dans `bsms events`, `GET /events`, la console et le tableau de bord ; `bsms events --help` les
+  liste.
+- **FR-008**: Un relevé impossible MUST être consigné une seule fois par cause tant qu'elle
+  dure, et MUST NOT gêner l'envoi ni la relève des SMS.
+- **FR-009**: `bsms about` MUST afficher une ligne « réseau » à partir du dernier état consigné
+  (opérateur, barres de signal, itinérance, âge du relevé), sans contacter le téléphone et dans
+  son délai actuel (moins d'une seconde) ; `--json` MUST exposer les mêmes données.
+- **FR-010**: Un état plus vieux que 3 périodes de relevé MUST être présenté comme ancien (âge
+  visible) ; sans état, la ligne réseau MUST donner un conseil.
+- **FR-011**: Quand le profil mains-libres est réservé par un autre programme, bsms MUST
+  l'expliquer (journal de `serve` et `bsms about`) avec une consigne valable quel que soit le
+  bureau ; bsms MUST NOT modifier ni redémarrer un service audio sans confirmation explicite.
+- **FR-011b**: `bsms setup` MUST, dans un terminal et quand le profil est réservé par un service
+  audio qu'il sait configurer, proposer de le libérer après avoir expliqué l'effet ; sur « o »,
+  il écrit uniquement une configuration utilisateur (sans sudo, réversible en supprimant un
+  fichier indiqué), relance le service audio, reconnecte le téléphone et vérifie un relevé.
+  Sinon (refus, hors terminal, service audio inconnu), il n'affiche que la consigne. Le réseau
+  est une condition facultative : son absence est un avertissement, jamais un échec de
+  l'installation.
+- **FR-012**: Le comportement MUST être identique sous tout bureau (KDE, GNOME, XFCE…) ou sans
+  bureau.
+- **FR-013**: Le mode démo MUST fournir un état réseau fictif ; aucune donnée réelle n'y est
+  lue.
+- **FR-014**: Le README MUST documenter la ligne réseau, les nouveaux événements, le cas du
+  profil réservé (libération par `bsms setup` et retour arrière) et la garantie sur les appels.
+
+### Key Entities
+
+- **État réseau du téléphone** : service (présent/absent), signal (0-5), itinérance,
+  opérateur, batterie (%), instant du relevé. Aucun identifiant personnel.
+- **Événement d'état** : entrée du journal existant (état initial, réseau perdu/retrouvé,
+  opérateur changé, itinérance, signal, batterie faible, relevé impossible), portant l'état utile
+  sans donnée personnelle.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: Une perte de réseau apparaît dans le journal au plus tard une période de relevé
+  après qu'elle s'est produite.
+- **SC-002**: Sur 24 h de fonctionnement avec un signal normal, le journal reçoit au plus
+  quelques dizaines d'événements d'état, pas un par relevé.
+- **SC-003**: `bsms about` reste sous une seconde avec la ligne réseau.
+- **SC-004**: Pendant un appel passé ou reçu avec `serve` lancé, l'audio reste sur le téléphone
+  dans 100 % des essais.
+- **SC-005**: Aucune sortie (texte, JSON, journal, API) ne contient de numéro, nom de téléphone,
+  adresse Bluetooth ou état d'appel.
+- **SC-006**: Résultat identique sous KDE, un autre bureau et une session SSH sans bureau.
+
+## Assumptions
+
+- Le téléphone est déjà appairé et utilisable par bsms (018) ; seule l'exposition du réseau est
+  ajoutée.
+- L'utilisateur n'utilise pas le poste comme kit mains-libres pour ses appels (confirmé) ;
+  libérer le profil mains-libres ne lui coûte donc rien.
+- Période de relevé par défaut : 5 minutes, réglable ; seuil de batterie basse : 20 %, réglable.
+- La batterie lue par le profil mains-libres a une précision de 20 %, comme aujourd'hui ; la
+  batterie déjà fournie par BlueZ reste la source préférée quand elle existe.
+- `bsms about` et les autres commandes ne relèvent pas l'état eux-mêmes : seul `serve` le fait,
+  les autres lisent le journal.
+- Les événements d'état suivent la conservation existante du journal.
+- Hors périmètre : historique graphique du signal, métriques Prometheus dédiées (possible
+  ensuite), modification de la configuration audio hors `bsms setup` et sans confirmation,
+  demande d'évolution à PipeWire.

@@ -58,7 +58,12 @@ func (h *hfProfile) RequestDisconnection(dbus.ObjectPath) *dbus.Error { return n
 // The other links of the phone (messages, audio) are left as they are.
 func (p dbusPhone) readNetwork(ctx context.Context, addr string) (networkState, error) {
 	var s networkState
-	err := withDevice(ctx, addr, func(bus *dbus.Conn, _, dev dbus.ObjectPath) error {
+	release, err := acquireNetworkLock(ctx)
+	if err != nil {
+		return s, &networkError{netUnreachable, err}
+	}
+	defer release()
+	err = withDevice(ctx, addr, func(bus *dbus.Conn, _, dev dbus.ObjectPath) error {
 		prof := &hfProfile{target: dev, conns: make(chan *os.File, 1)}
 		if err := bus.Export(prof, netProfilePath, "org.bluez.Profile1"); err != nil {
 			return &networkError{netUnreachable, err}

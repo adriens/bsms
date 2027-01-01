@@ -43,6 +43,10 @@ lire sans jamais prendre en charge un appel ni son audio (essai du 2027-01-01, v
   relève, relevé du réseau) est traité aussitôt. Réglage `phone.reconnect`, true par défaut.
 - Q: Date dans la sortie de `serve` et `bsms events` ? → A: date et heure ISO sur chaque ligne
   (`2027-01-01 17:39:41`).
+- Q: `setup` pendant un relevé de `serve` ? → A: un seul relevé à la fois, tous processus confondus
+  (verrou) ; le fichier `51-bsms-reseau.conf` n'est pas une configuration personnelle.
+- Q: Réponse par défaut de « Libérer le profil mains-libres ? » → A: oui, `[O/n]` (sans risque,
+  réversible) ; les questions destructives et le code d'appairage restent `[o/N]`.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -255,6 +259,10 @@ version ; sans serveur audio, « aucun serveur audio ».
   `phone.reconnect false` l'arrête.
 - **FR-022**: La sortie humaine de `serve` et de `bsms events` MUST dater chaque ligne au format
   ISO (`AAAA-MM-JJ HH:MM:SS`, heure locale).
+- **FR-023**: Deux processus bsms MUST NOT lire le réseau en même temps (verrou `network.lock`,
+  attente bornée par le délai du relevé) ; la détection d'une configuration WirePlumber
+  personnelle MUST ignorer le fichier écrit par bsms. « Libérer le profil mains-libres ? » est
+  `[O/n]`.
 - **FR-017**: Dans un terminal, les questions oui/non de `setup` et des assistants MUST accepter
   une seule touche (o, y, n, Entrée = réponse par défaut) sans Entrée ; Ctrl+C abandonne ; hors
   terminal, une ligne est lue.

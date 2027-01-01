@@ -167,10 +167,14 @@ func wireplumberConfDir() (string, error) {
 
 // userRoles reports whether a user configuration already sets the Bluetooth
 // roles: it is the user's choice, bsms never overrides it (research R10).
+// The file bsms writes is not the user's.
 func userRoles(dir string) bool {
 	files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
 	files = append(files, filepath.Join(filepath.Dir(dir), "wireplumber.conf"))
 	for _, f := range files {
+		if filepath.Base(f) == wireplumberConfName {
+			continue
+		}
 		raw, err := os.ReadFile(f)
 		if err == nil && strings.Contains(string(raw), "bluez5.roles") {
 			return true

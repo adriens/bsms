@@ -163,7 +163,7 @@ func newSetupCmd(a *app) *cobra.Command {
 			"le marque de confiance et le connecte. Pour le reste, il affiche la consigne et revérifie\n" +
 			"après Entrée. Il ne lance jamais sudo, n'installe rien et n'envoie aucun SMS.\n\n" +
 			"Si le service audio (WirePlumber 0.5 ou plus) réserve le profil mains-libres, il propose\n" +
-			"[o/N] de le libérer : fichier ~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf\n" +
+			"[O/n] de le libérer : fichier ~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf\n" +
 			"puis relance de WirePlumber ; le téléphone se déconnecte, bsms le reconnecte. Le poste ne sert\n" +
 			"plus de kit mains-libres ; supprimer le fichier et relancer WirePlumber pour revenir en arrière.\n\n" +
 			"Les questions [o/N] et [O/n] se répondent d'une touche, sans Entrée. La fin des adresses\n" +
@@ -480,7 +480,7 @@ func (r *setupRun) offerFree(ctx context.Context) bool {
 	fmt.Fprintln(out, "Le libérer : le poste ne servira plus de kit mains-libres pour les appels, et le téléphone se")
 	fmt.Fprintln(out, "déconnecte quelques secondes. Retour arrière : supprimer")
 	fmt.Fprintln(out, path+".")
-	ok, err := r.ask.confirm(ctx, "Libérer le profil mains-libres ? [o/N] ", false)
+	ok, err := r.ask.confirm(ctx, "Libérer le profil mains-libres ? [O/n] ", true)
 	if err != nil || !ok {
 		return false
 	}

@@ -1138,6 +1138,30 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
   bsms send famille --force -
 ```
 
+### Agents IA : la skill bsms
+
+[`skills/bsms/SKILL.md`](skills/bsms/SKILL.md) apprend à un agent IA à utiliser
+bsms : commandes en `--json`, codes de sortie, et règles de prudence (aucun envoi
+sans confirmation, `--dry-run` d'abord, pas de relance sur le code 3, vie privée).
+Elle suit le format ouvert [Agent Skills](https://agentskills.io) : un seul fichier
+à copier dans le dossier de skills de l'agent.
+
+```bash
+URL=https://raw.githubusercontent.com/adriens/bsms/main/skills/bsms/SKILL.md
+```
+
+| Agent | Installation (pour tous les projets) |
+|---|---|
+| Claude Code | `mkdir -p ~/.claude/skills/bsms && curl -fsSL "$URL" -o ~/.claude/skills/bsms/SKILL.md` |
+| GitHub Copilot CLI | `copilot skill add "$URL"` |
+| OpenAI Codex CLI | `mkdir -p ~/.agents/skills/bsms && curl -fsSL "$URL" -o ~/.agents/skills/bsms/SKILL.md` |
+| Gemini CLI | `gemini skills install https://github.com/adriens/bsms --path skills/bsms` |
+| Antigravity CLI (`agy`) | `mkdir -p ~/.gemini/antigravity-cli/skills/bsms && curl -fsSL "$URL" -o ~/.gemini/antigravity-cli/skills/bsms/SKILL.md` (dossier à confirmer) |
+
+`~/.agents/skills/` est lu par Codex, Copilot CLI et Gemini CLI : une seule copie
+suffit pour ces trois agents. Dans l'agent, demandez par exemple « envoie
+"Bien arrivé" à rastadidi » : il vérifie avec `--dry-run`, puis attend votre accord.
+
 ## Codes de sortie
 
 | Code | Sens |

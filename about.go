@@ -19,6 +19,9 @@ const (
 	subline    = "Pur Go · Bluetooth · API compatible SMS Gateway"
 	brewCask   = "adriens/tap/bsms"
 	dockerRepo = "rastadidi/bsms"
+	licenseID  = "AGPL-3.0-only"
+	// licenseNote is the AGPL "appropriate legal notice" shown by about.
+	licenseNote = licenseID + " · © adriens · sans garantie"
 )
 
 var logo = []string{
@@ -147,32 +150,48 @@ func versionText(b buildInfo) string {
 
 func newAboutCmd(a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:     "about",
-		Short:   "Présente bsms : version, build, liens",
-		Example: "  bsms about\n  bsms about --json",
+		Use:   "about",
+		Short: "Présente bsms et son état : système, Bluetooth, téléphone, file, service",
+		Long: "Présente bsms façon fastfetch : le logo, puis une ligne par information locale :\n" +
+			"version et build, système, pile Bluetooth (BlueZ et adaptateur, obexd, bus D-Bus,\n" +
+			"bibliothèque godbus), téléphone retenu (connecté, jauge de batterie si BlueZ la connaît),\n" +
+			"base, file, SMS reçus, service bsms serve, journal, licence et liens.\n\n" +
+			"Tout est lu localement, en moins d'une seconde : rien n'est envoyé, la commande ne\n" +
+			"contacte ni le téléphone ni le réseau, ne crée ni ne modifie la base, et réussit même si\n" +
+			"une information manque (« — » ou un conseil). Seuls des nombres sont lus : aucun numéro\n" +
+			"ni texte de SMS. --mask cache l'utilisateur, la machine et le téléphone ; --json ajoute\n" +
+			"une partie par domaine (available, reason) aux champs de bsms version.",
+		Example: "  bsms about\n  bsms about --json\n  bsms about --mask\n  bsms about | cat",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			b := currentBuild()
-			b.Masked = a.opts.mask
-			if a.opts.json {
-				return printJSON(a.stdout, b)
+			dbPath, _ := storePath()
+			collect := func() snapshot {
+				s := collectSnapshot(cmd.Context(), a.phone, a.opts.device, dbPath)
+				s.Masked = a.opts.mask
+				return s
 			}
-			if tuiTerminal(a.stdin, a.stdout) && os.Getenv("TERM") != "dumb" {
-				p := tea.NewProgram(newAboutAnim(b.Version), tea.WithContext(cmd.Context()),
+			if a.opts.json {
+				return printJSON(a.stdout, collect())
+			}
+			var snap snapshot
+			ready := make(chan struct{})
+			go func() { snap = collect(); close(ready) }()
+			color := isTerminal(a.stdout) && os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == ""
+			st := humanStyles(a.stdout)
+			if color && tuiTerminal(a.stdin, a.stdout) {
+				p := tea.NewProgram(newAboutAnim(currentBuild().Version, ready), tea.WithContext(cmd.Context()),
 					tea.WithInput(a.stdin), tea.WithOutput(a.stdout))
 				m, err := p.Run()
 				if err != nil && cmd.Context().Err() == nil {
 					return err
 				}
-				dark := true
 				if am, ok := m.(aboutAnim); ok {
-					dark = am.dark
+					st = newStyles(am.dark)
 				}
-				printHuman(a.stdout, aboutCard(b, newStyles(dark)))
-			} else {
-				printHuman(a.stdout, aboutCard(b, humanStyles(a.stdout)))
 			}
-			if b.Masked {
+			<-ready
+			printHuman(a.stdout, renderAbout(snap, termWidth(a.stdout), a.show(), st, color, time.Now()))
+			if snap.Masked {
 				printHuman(a.stdout, "affichage "+maskedNote)
 			}
 			return nil
@@ -181,32 +200,47 @@ func newAboutCmd(a *app) *cobra.Command {
 }
 
 const (
-	animTrack  = 34 // cells between the computer and the phone
-	animTravel = 26 // frames for the bubble to cross
-	animHold   = 9  // frames showing "livré" before the card
-	animTick   = 40 * time.Millisecond
+	animTrack = 34 // cells between the computer and the phone
+	animMin   = 8  // frames shown at least (about 300 ms)
+	animMax   = 25 // frames shown at most (1 s)
+	animHold  = 3  // frames showing "livré" before the presentation
+	animTick  = 40 * time.Millisecond
 )
 
 type animTickMsg struct{}
 
+type animReadyMsg struct{}
+
 // aboutAnim sends a bubble carrying the version from the computer to the
-// phone over Bluetooth waves, then shows it delivered. Any key skips it.
+// phone over Bluetooth waves while the snapshot is collected, then shows it
+// delivered once ready is closed: at least animMin frames, at most animMax
+// (research R9). Any key skips it.
 type aboutAnim struct {
-	bubble string
-	frame  int
-	done   bool
-	dark   bool // terminal background, reused by the card
+	bubble  string
+	ready   <-chan struct{}
+	frame   int
+	arrived int // frame of the arrival, 0 before
+	isReady bool
+	done    bool
+	dark    bool // terminal background, reused by the presentation
 }
 
-func newAboutAnim(v string) aboutAnim {
-	return aboutAnim{bubble: "◖ " + versionLabel(v) + " ◗", dark: true}
+func newAboutAnim(v string, ready <-chan struct{}) aboutAnim {
+	return aboutAnim{bubble: "◖ " + versionLabel(v) + " ◗", ready: ready, dark: true}
 }
 
 func animTickCmd() tea.Cmd {
 	return tea.Tick(animTick, func(time.Time) tea.Msg { return animTickMsg{} })
 }
 
-func (m aboutAnim) Init() tea.Cmd { return tea.Batch(animTickCmd(), tea.RequestBackgroundColor) }
+func (m aboutAnim) Init() tea.Cmd {
+	cmds := []tea.Cmd{animTickCmd(), tea.RequestBackgroundColor}
+	if m.ready != nil {
+		ready := m.ready
+		cmds = append(cmds, func() tea.Msg { <-ready; return animReadyMsg{} })
+	}
+	return tea.Batch(cmds...)
+}
 
 func (m aboutAnim) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -215,9 +249,14 @@ func (m aboutAnim) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		m.done = true
 		return m, tea.Quit
+	case animReadyMsg:
+		m.isReady = true
 	case animTickMsg:
 		m.frame++
-		if m.frame >= animTravel+animHold {
+		if m.isReady && m.arrived == 0 && m.frame >= animMin {
+			m.arrived = m.frame
+		}
+		if (m.arrived > 0 && m.frame >= m.arrived+animHold) || m.frame >= animMax {
 			m.done = true
 			return m, tea.Quit
 		}
@@ -247,7 +286,10 @@ func (m aboutAnim) View() tea.View {
 func (m aboutAnim) scene() string {
 	dev := lipgloss.NewStyle().Foreground(animPurple)
 	bw := lipgloss.Width(m.bubble)
-	pos := min(m.frame, animTravel) * (animTrack - bw) / animTravel
+	pos := min(m.frame, animMax) * (animTrack - bw) / animMax
+	if m.arrived > 0 {
+		pos = animTrack - bw
+	}
 	var track strings.Builder
 	for i := 0; i < animTrack; {
 		if i == pos {
@@ -266,7 +308,7 @@ func (m aboutAnim) scene() string {
 		i++
 	}
 	status := lipgloss.NewStyle().Foreground(animGrey).Render("✓ envoi…")
-	if m.frame >= animTravel {
+	if m.arrived > 0 {
 		status = lipgloss.NewStyle().Bold(true).Foreground(animGreen).Render("✓✓ livré")
 	}
 	pad := strings.Repeat(" ", animTrack+2)
@@ -300,32 +342,4 @@ func gradient(art []string, blue int) []string {
 		lines[i] = sb.String()
 	}
 	return lines
-}
-
-// aboutCard renders the logo in a gradient next to the version, then the
-// build details and links, in a rounded frame.
-func aboutCard(b buildInfo, st styles) string {
-	lines := gradient(aboutLogo, 3)
-	lines[2] += "   " + st.key.Bold(true).Render(versionLabel(b.Version))
-	lines = append(lines, st.header.Render(tagline), st.border.Render(subline), "")
-
-	build := b.Go + " · " + b.OS + "/" + b.Arch
-	rows := [][2]string{}
-	if b.Commit != "" {
-		commit := b.Commit
-		if b.Date != "" {
-			commit += " · " + b.Date
-		}
-		rows = append(rows, [2]string{"commit", commit})
-	}
-	rows = append(rows,
-		[2]string{"build", build},
-		[2]string{"repo", strings.TrimPrefix(b.Repository, "https://")},
-		[2]string{"brew", "brew install --cask " + b.Homebrew},
-		[2]string{"docker", "docker pull " + b.Docker})
-	for _, r := range rows {
-		lines = append(lines, st.border.Render(fmt.Sprintf("%-7s", r[0]))+"  "+r[1])
-	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(animPurple).
-		Padding(1, 3).Render(strings.Join(lines, "\n"))
 }

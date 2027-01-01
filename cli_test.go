@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,11 @@ type fakePhone struct {
 	listed    int      // calls of Inbox
 	gets      []string // handles downloaded
 	changes   []string // changes made to the phone's messages (SC-005)
+
+	// bt and btErr, or else btHook, answer bluetoothInfo (016).
+	bt     *btInfo
+	btErr  error
+	btHook func(ctx context.Context) (btInfo, error)
 }
 
 // receive puts an unread SMS in the fake phone's inbox.
@@ -94,6 +100,21 @@ func (s *fakeSession) Message(_ context.Context, handle string, wasUnread bool) 
 }
 
 func (f *fakePhone) Devices(context.Context) ([]device, error) { return f.devices, f.devicesErr }
+
+// bluetoothInfo is f.bt, f.btErr, or else an adapter hci0 with f.devices.
+func (f *fakePhone) bluetoothInfo(ctx context.Context) (btInfo, error) {
+	if f.btHook != nil {
+		return f.btHook(ctx)
+	}
+	if f.bt != nil || f.btErr != nil {
+		return *cmp.Or(f.bt, &btInfo{}), f.btErr
+	}
+	info := btInfo{Adapter: "hci0", Powered: true}
+	for _, d := range f.devices {
+		info.Devices = append(info.Devices, btDevice{device: d})
+	}
+	return info, f.devicesErr
+}
 
 func (f *fakePhone) Open(context.Context, string) (session, error) {
 	f.mu.Lock()
@@ -159,6 +180,8 @@ func newTestEnv(t testing.TB) *testEnv {
 	t.Helper()
 	t.Setenv("BSMS_DEVICE", "")
 	dir := t.TempDir()
+	t.Setenv("BSMS_DB", filepath.Join(dir, "bsms.db"))
+	fakeAboutProbes(t)
 	return &testEnv{t: t, db: filepath.Join(dir, "bsms.db"), lockDir: filepath.Join(dir, "lock"),
 		clock: &fakeClock{t: time.Date(2026, 12, 30, 22, 30, 0, 0, time.UTC)}}
 }

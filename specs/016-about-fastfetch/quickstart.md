@@ -40,7 +40,7 @@ Sans bus de session :
 DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent /tmp/bsms016 about | cat
 ```
 
-Résultat attendu : ligne `obex` « pas de bus de session (SSH ?) : aucun envoi possible »,
+Résultat attendu : ligne `obex` « pas de bus de session (SSH ?) : envoi impossible »,
 ligne `d-bus` « session ✗ », ligne `godbus` toujours renseignée, code 0.
 
 ## 3. Démo en marche : état complet (US1)

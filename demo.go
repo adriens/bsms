@@ -31,19 +31,26 @@ func (a *app) demoPath() string { return filepath.Join(a.demoDir, "bsms.db") }
 // isDemoDB reports whether the database at path is marked as a demo
 // database, reading it without migrating nor changing it.
 func isDemoDB(path string) bool {
-	dsn := "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) + "?mode=ro"
-	if storeMissing(path + "-wal") {
-		// Nothing pending in a WAL: read the file alone, without creating
-		// -shm nor -wal next to a database that may not be ours.
-		dsn += "&immutable=1"
-	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openReadOnly(path)
 	if err != nil {
 		return false
 	}
 	defer db.Close()
 	v, err := getSetting(db, demoSetting)
 	return err == nil && v == "1"
+}
+
+// openReadOnly opens the database at path for reading only: no creation, no
+// migration, no cleanup.
+func openReadOnly(path string) (*sql.DB, error) {
+	dsn := "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) +
+		"?mode=ro&_pragma=busy_timeout(200)"
+	if storeMissing(path + "-wal") {
+		// Nothing pending in a WAL: read the file alone, without creating
+		// -shm nor -wal next to a database that may not be ours.
+		dsn += "&immutable=1"
+	}
+	return sql.Open("sqlite", dsn)
 }
 
 // removeDB deletes a database and its side files.

@@ -146,8 +146,14 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
 - `bsms` seul affiche l'aide. `bsms --version` donne le numéro ; `bsms version`
   détaille le build à la manière des outils Go (commit, arbre propre ou modifié,
   date du commit, outil de build, version de Go, plateforme ; tout en `--json`) ;
-  `bsms about` présente version, build et liens, après une courte animation dans
-  un terminal (une touche la passe).
+  `bsms about` présente bsms façon fastfetch : grand logo ᛒ et une ligne par
+  information locale (version, système, BlueZ et adaptateur, obexd, bus D-Bus,
+  godbus, téléphone avec jauge de batterie, base, file, reçus, service, journal,
+  licence, liens). Tout est lu localement en moins d'une seconde, sans contacter
+  le téléphone ni créer de base ; une information manquante affiche « — » ou un
+  conseil. Dans un terminal, une courte animation joue pendant la collecte (une
+  touche la passe) ; `--json` ajoute une partie par domaine aux champs de
+  `bsms version`.
 - `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm ; sinon
   `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.

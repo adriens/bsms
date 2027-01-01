@@ -73,6 +73,12 @@ func (p *simPhone) Devices(context.Context) ([]device, error) {
 	return []device{{Address: simDeviceAddr, Name: "Téléphone simulé", Connected: !p.down()}}, nil
 }
 
+func (p *simPhone) bluetoothInfo(ctx context.Context) (btInfo, error) {
+	devices, _ := p.Devices(ctx)
+	battery := 76
+	return btInfo{Adapter: "hci0", Powered: true, Devices: []btDevice{{device: devices[0], Battery: &battery}}}, nil
+}
+
 func (p *simPhone) Open(ctx context.Context, address string) (session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -23,6 +23,7 @@ d'ensemble.
 - Q: Quel logo afficher à gauche ? → A: Un grand symbole Bluetooth en bleu Bluetooth (≈ 12 lignes, à la hauteur des lignes d'information), avec « bsms » en dégradé violet-rose en dessous.
 - Q: La vue d'ensemble est-elle exposée hors de la CLI (API, console, tableau de bord) ? → A: Non : CLI seule (texte et `--json`) ; l'API et le tableau de bord gardent `/health`.
 - Q: Affiche-t-on le niveau de batterie du téléphone ? → A: Oui, seulement si la pile Bluetooth le connaît déjà localement ; sinon la ligne ne le mentionne pas.
+- Q: Affiche-t-on la batterie avec un dessin ? → A: Oui : une petite jauge de pile `▕████░▏╸` (5 cases de 20 %, verte, jaune sous 50 %, rouge sous 20 %) avant le pourcentage, sans emoji (largeur variable).
 - Q: Affiche-t-on la licence ? → A: Oui : une ligne `licence` avant les liens, « AGPL-3.0-only · © adriens · sans garantie » (mentions légales de l'AGPL) ; le texte complet reste le fichier LICENSE du dépôt, sans nouvelle option ; `--json` ajoute `license`.
 - Q: Affiche-t-on les composants qui permettent de dialoguer en Bluetooth avec le téléphone ? → A: Oui, en un bloc de quatre lignes : `bluetooth` (BlueZ et adaptateur), `obex` (obexd actif, démarrable à la demande ou absent), `d-bus` (bus système et de session, démon et version) et `godbus` (version de la bibliothèque compilée dans bsms).
 
@@ -159,7 +160,7 @@ texte n'apparaît.
 - Plusieurs téléphones appairés : afficher celui retenu par défaut (réglage ou `--device`), plus
   le nombre d'autres appareils compatibles.
 - Base d'une ancienne version, pas encore migrée : l'afficher sans la migrer, avec la version de
-  schéma et un conseil (« sera mise à jour au prochain usage »).
+  schéma et un conseil (« sera migrée au prochain usage »).
 - Base de démo (`bsms demo`) : le signaler clairement (« démo »), comme le fait déjà la CLI.
 - `serve` arrêté brutalement : un verrou de service peut rester. Seul un service réellement en
   marche est annoncé « en marche ».

@@ -37,7 +37,7 @@ Sources :
   - Base absente (`storeMissing`) : rien n'est ouvert, les lignes disent « pas encore de base ».
   - La version de schéma se lit dans `schema_version`. Chaque requête vérifie d'abord que sa
     table existe (`sqlite_master`) : une base ancienne (avant 013 ou 015) s'affiche sans erreur,
-    avec le conseil « sera mise à jour au prochain usage » si la version est inférieure à
+    avec le conseil « sera migrée au prochain usage » si la version est inférieure à
     `len(migrations)`.
 - **Rationale** : FR-004 interdit de créer, migrer ou modifier la base. La lecture seule WAL ne
   bloque jamais l'écrivain (US2 §3).
@@ -89,8 +89,8 @@ Sources :
 - **Decision** :
   - **obex** : sur le bus de session, `NameHasOwner("org.bluez.obex")` → `actif`. Sinon, si le
     nom figure dans `ListActivatableNames` → `démarrable à la demande`. Sinon → absent, avec le
-    conseil `absent : installe bluez-obexd (aucun envoi possible)`. Pas de bus de session →
-    `pas de bus de session (SSH ?) : aucun envoi possible`. obexd n'a pas d'option `--version` :
+    conseil `absent : installe bluez-obexd (envoi impossible)`. Pas de bus de session →
+    `pas de bus de session (SSH ?) : envoi impossible`. obexd n'a pas d'option `--version` :
     on n'affiche pas de version (elle suit celle de BlueZ).
   - **d-bus** : on note si le bus système et le bus de session répondent. Le démon est identifié
     par `GetConnectionUnixProcessID("org.freedesktop.DBus")` sur le bus système, puis

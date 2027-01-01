@@ -21,25 +21,25 @@ bsms about [--json] [--mask] [--device <adresse>]
 Illustration, avec des données fictives, sur 80 colonnes et sans couleur :
 
 ```
-       ██▄              adriens@pc
-       ████▄            ──────────
-    ▄  ██ ▀██▄          bsms       v0.20.0 · a1b2c3d · go1.27.5 · linux/amd64
-    ▀██▄██ ▄██▀         système    Ubuntu 26.04.1 LTS · noyau 7.0.0-56-generic
-      ▀████▀            bluetooth  BlueZ 5.85 · hci0 allumé
-      ▄████▄            obex       obexd actif (bus de session)
-    ▄██▀██ ▀██▄         d-bus      système ✓ · session ✓ · dbus-daemon 1.16.2
-    ▀  ██ ▄██▀          godbus     v5.2.4
-       ████▀            téléphone  Pixel de test · connecté · batterie 76 %
-       ██▀              base       ~/.config/bsms/bsms.db · 2,1 Mo · schéma 6
-                        file       3 en attente · 0 en échec
-  █▄▄ █▀ █▀▄▀█ █▀       reçus      12 · 2 non lus · relève toutes les 60s
-  █▄█ ▄█ █ ▀ █ ▄█       service    en marche · 127.0.0.1:8080 · depuis 2 h
-                        journal    2 149 événements · dernier : envoyé il y a 3 min
-                        licence    AGPL-3.0-only · © adriens · sans garantie
-                        liens      github.com/adriens/bsms
-                                   brew install --cask adriens/tap/bsms
-                                   docker pull rastadidi/bsms
-                        ███ ███ ███ ███ ███
+       ██▄         adriens@pc
+       ████▄       ──────────
+    ▄  ██ ▀██▄     bsms       v0.20.0 · a1b2c3d · go1.27.5 · linux/amd64
+    ▀██▄██ ▄██▀    système    Ubuntu 26.04.1 LTS · noyau 7.0.0-56-generic
+      ▀████▀       bluetooth  BlueZ 5.85 · hci0 allumé
+      ▄████▄       obex       obexd actif (bus de session)
+    ▄██▀██ ▀██▄    d-bus      système ✓ · session ✓ · dbus-daemon 1.16.2
+    ▀  ██ ▄██▀     godbus     v5.2.4
+       ████▀       téléphone  Pixel de test · connecté · ▕████░▏╸ 76 %
+       ██▀         base       2,1 Mo · schéma 6 · ~/.config/bsms/bsms.db
+                   file       3 en attente · 0 en échec
+  █▄▄ █▀ █▀▄▀█ █▀  reçus      12 · 2 non lus · relève toutes les 60s
+  █▄█ ▄█ █ ▀ █ ▄█  service    en marche · 127.0.0.1:8080 · depuis 2 h
+                   journal    2 149 événements · dernier : envoyé il y a 3 min
+                   licence    AGPL-3.0-only · © adriens · sans garantie
+                   liens      github.com/adriens/bsms
+                              brew install --cask adriens/tap/bsms
+                              docker pull rastadidi/bsms
+                   ███ ███ ███ ███ ███
 ```
 
 Le dessin final du logo est laissé à l'implémentation : environ 12 lignes, symbole ᛒ en bleu
@@ -55,11 +55,11 @@ Elles s'affichent dans cet ordre (FR-002). Les clés sont en français, en minus
 | `bsms` | version · commit · go · plateforme | (toujours disponible) |
 | `système` | distribution · noyau `<release>` | `noyau <release>` seul, ou `—` |
 | `bluetooth` | `BlueZ <ver>` · `<adaptateur>` allumé/éteint | `indisponible : le service bluetooth tourne-t-il ?` |
-| `obex` | `obexd actif (bus de session)` ou `obexd démarrable à la demande` | `absent : installe bluez-obexd (aucun envoi possible)`, ou `pas de bus de session (SSH ?) : aucun envoi possible` |
+| `obex` | `obexd actif (bus de session)` ou `obexd démarrable à la demande` | `absent : installe bluez-obexd (envoi impossible)`, ou `pas de bus de session (SSH ?) : envoi impossible` |
 | `d-bus` | `système ✓/✗ · session ✓/✗ · <démon> <ver>` | démon ou version omis s'ils sont inconnus |
 | `godbus` | version du module (ex. `v5.2.4`) | `—` |
-| `téléphone` | nom · connecté/déconnecté · batterie (si connue) · `+n autres` | `aucun téléphone appairé : voir bsms devices`, ou `n téléphones compatibles : précise --device` |
-| `base` | `~/…` · taille · `schéma n` · `démo` · `mise à jour au prochain usage` | `pas encore de base` |
+| `téléphone` | nom · connecté/déconnecté · batterie (si connue : jauge `▕████░▏╸` de 5 cases de 20 %, verte, jaune sous 50 %, rouge sous 20 %, puis `n %`) · `+n autres` | `aucun téléphone appairé : voir bsms devices`, ou `n téléphones compatibles : précise --device` |
+| `base` | taille · `schéma n` · `démo` · `migrée au prochain usage` · `~/…` (en dernier : tronqué d'abord) | `pas encore de base` |
 | `file` | `n en attente · m en échec` | `—` |
 | `reçus` | `n · m non lus · relève toutes les <intervalle>` | relève désactivée : `relève désactivée (bsms config set inbox.enabled true)` |
 | `service` | `en marche · 127.0.0.1:<port> · depuis <durée>`, ou `arrêté depuis <durée>`, ou `arrêté` | `—` |

@@ -14,6 +14,16 @@ dont ça a été déclenché (cli, daemon, etc.) ». Aujourd'hui, seuls les év�
 ne laissent aucune trace, et tout est perdu au redémarrage. Ce journal est aussi le socle des
 webhooks (feature à venir) : un abonné ne doit manquer aucun événement.
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: Faut-il consigner aussi les changements du carnet d'adresses ? → A: Non, sauf la désinscription appliquée depuis un SMS reçu ; le carnet pourra être journalisé dans une feature ultérieure.
+- Q: Un envoi à plusieurs destinataires consigne-t-il « SMS mis en file » une fois par SMS ou une fois par soumission ? → A: Une fois par SMS (100 événements pour un groupe de 100) ; la feature « envoi en lot » ajoutera un événement de lot.
+- Q: La console a-t-elle un onglet pour le journal ? → A: Oui : onglet 7 « journal » en lecture seule, mis à jour en direct, filtrable avec `/`, `Entrée` ouvre le SMS concerné.
+- Q: Combien de temps garder les événements ? → A: Même durée que l'historique des envois (réglage existant, 30 jours par défaut) ; pas de réglage séparé.
+- Q: Consigne-t-on chaque tentative d'envoi d'un SMS ? → A: Non : « mis en file » puis l'issue ; les connexions impossibles et le délai avant nouvel essai restent consignés comme aujourd'hui.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Tout ce qui arrive est consigné, quelle que soit son origine (Priority: P1)
@@ -88,7 +98,7 @@ fois.
 fournit l'interface sur laquelle les webhooks s'appuieront.
 
 **Independent Test**: `bsms events --sms 42` retrace l'histoire du SMS #42 ; `bsms events --follow`
-affiche un nouvel événement dès qu'il est consigné ; `GET /events?after=<n>` renvoie exactement
+et l'onglet « journal » de la console affichent un nouvel événement dès qu'il est consigné ; `GET /events?after=<n>` renvoie exactement
 les événements suivants.
 
 **Acceptance Scenarios**:
@@ -174,6 +184,11 @@ SMS terminés et les événements trop anciens sans redémarrer, et le journal c
   de la réception (SMS reçu, relève, relève impossible, remis en non lu, SMS reçus effacés) ; et
   en plus : SMS mis en file, annulé, priorité changée, rejoué depuis la DLQ, SMS effacé, file
   vidée, historique nettoyé, SMS reçus purgés, désinscription appliquée depuis un SMS reçu.
+- **FR-005a**: « SMS mis en file » MUST être consigné une fois par SMS, y compris pour un envoi à
+  un groupe ou à plusieurs destinataires, chaque événement portant l'identifiant de son SMS.
+- **FR-005b**: Les tentatives d'envoi d'un SMS MUST NOT être consignées une à une ; l'histoire d'un
+  SMS est « mis en file » puis son issue, les échecs de connexion (avec délai avant nouvel essai)
+  restant des événements à part.
 - **FR-006**: Les événements MUST être consignés quel que soit le déclencheur : `bsms send`,
   `bsms queue …`, `bsms inbox …`, la console, l'API, `serve`, la démo.
 
@@ -199,6 +214,10 @@ SMS terminés et les événements trop anciens sans redémarrer, et le journal c
 - **FR-012**: `bsms events --follow` MUST afficher les nouveaux événements dès leur consignation
   (moins de 2 secondes), par ordre d'identifiant, jusqu'à Ctrl-C (code 0) ; `--json` donne une
   ligne JSON par événement.
+- **FR-012a**: La console MUST offrir un onglet 7 « journal » (aussi `:events` / `:journal`) en
+  lecture seule : événements les plus récents en tête, nouveaux événements visibles en moins de
+  2 secondes, filtre `/` (nom, origine, niveau, n° de SMS), `Entrée` sur un événement lié à un SMS
+  envoyé ou reçu ouvre ce SMS dans son onglet ; mêmes libellés, niveaux et icônes qu'ailleurs.
 - **FR-013**: L'API locale MUST exposer `GET /events` (mêmes filtres, authentification identique
   aux autres routes) avec un curseur `after=<id>` : réponse triée par identifiant croissant,
   paginée, contenant l'identifiant du dernier événement renvoyé, sans trou ni doublon ; en démo,
@@ -249,14 +268,13 @@ SMS terminés et les événements trop anciens sans redémarrer, et le journal c
 
 ## Assumptions
 
-- Les modifications du carnet (contacts, groupes, imports) ne sont pas journalisées dans cette
-  feature, à l'exception de la désinscription appliquée depuis un SMS reçu ; elles pourront
-  l'être plus tard.
+- Les modifications du carnet (contacts, groupes, imports, refus posé à la main) ne sont pas
+  journalisées dans cette feature (clarification Q1), à l'exception de la désinscription
+  appliquée depuis un SMS reçu ; elles pourront l'être plus tard.
 - Les requêtes HTTP restent tracées dans le journal de `serve` comme aujourd'hui, mais ne sont pas
   des événements consignés.
-- La durée de conservation est partagée avec l'historique des envois ; pas de réglage séparé.
-- Pas de nouvel onglet dans la console pour le journal dans cette feature ; `bsms events` et le
-  fil web suffisent.
+- La durée de conservation est partagée avec l'historique des envois ; pas de réglage séparé
+  (clarification Q4) : un événement ne survit jamais au SMS envoyé qu'il concerne.
 - Les webhooks (feature à venir) liront le journal avec leur propre curseur ; ils ne font pas
   partie de cette feature.
 - La reprise unique (FR-018) ne reconstitue que les issues finales des SMS terminés ; les étapes

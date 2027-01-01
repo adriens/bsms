@@ -15,6 +15,7 @@ de bsms et intégrer l'appairage du téléphone pour ne plus passer par bluetoot
 ### Session 2027-01-01
 
 - Q: Qui affiche et confirme le code d'appairage quand le bureau a déjà son gestionnaire Bluetooth ? → A: bsms devient temporairement le gestionnaire d'appairage principal pendant `bsms setup` (code dans le terminal) ; le gestionnaire du bureau reprend la main à la fin, même sur Ctrl+C.
+- Q: L'assistant dépend-il du bureau ? → A: non : il doit fonctionner à l'identique sous KDE, GNOME, XFCE, tout autre bureau ou sans bureau, en parlant uniquement au service Bluetooth du système.
 - Q: Que fait l'assistant après un setup réussi ? → A: il affiche le succès, suggère `bsms send` et `bsms inbox`, et, si l'unité utilisateur `bsms-serve.service` est installée, affiche la commande pour l'activer, sans l'activer ni proposer d'envoi de test.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -160,9 +161,11 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   « (sans nom) » avec son adresse.
 - **Nombreux appareils à proximité** : seuls les téléphones sont listés ; si aucun appareil n'indique
   son type, les appareils sans type sont listés après les téléphones.
-- **Gestionnaire Bluetooth du bureau actif** (KDE, GNOME…) : le code d'appairage s'affiche dans le
-  terminal, pas dans une fenêtre du bureau ; après l'assistant, le bureau gère à nouveau les
-  appairages.
+- **Gestionnaire Bluetooth du bureau actif** (KDE, GNOME, XFCE/blueman…) : le code d'appairage
+  s'affiche dans le terminal, pas dans une fenêtre du bureau ; après l'assistant, le gestionnaire du
+  bureau gère à nouveau les appairages.
+- **Aucun bureau** (serveur, Raspberry Pi, SSH) ni gestionnaire Bluetooth : l'assistant fonctionne à
+  l'identique ; il est le seul gestionnaire d'appairage le temps de l'exécution.
 - **Base en mode démo** : l'assistant refuse, comme `bsms compat` (code 1), car il contacterait un
   vrai téléphone.
 - **Autre transfert en cours** (file en cours d'envoi, `bsms serve`) : le test d'accès attend ou
@@ -195,6 +198,10 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   PC, même si le bureau (KDE, GNOME…) en a déjà un, afin que toute demande de code s'affiche dans le
   terminal ; il MUST rendre la main au gestionnaire précédent en quittant, y compris sur Ctrl+C ou
   erreur.
+- **FR-007b**: L'assistant MUST être indépendant de l'environnement de bureau : il MUST fonctionner
+  de la même façon sous KDE, GNOME, XFCE ou tout autre bureau, et sans bureau ; il MUST NOT dépendre
+  d'un outil ou d'une fenêtre du bureau (gestionnaire Bluetooth, notifications, `bluetoothctl`) et
+  parle uniquement au service Bluetooth du système.
 - **FR-008**: En cas d'échec, de refus ou d'abandon de l'appairage, le système MUST annuler
   l'appairage en cours et ne laisser aucun appareil partiellement appairé.
 - **FR-009**: Après appairage, ou pour un téléphone déjà appairé, le système MUST le marquer de
@@ -251,6 +258,8 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   (vérifié par test).
 - **SC-005**: Dans 100 % des cas d'abandon (Ctrl+C, refus, expiration), la recherche est arrêtée et
   aucun appairage partiel ne subsiste (vérifié par test).
+- **SC-006**: Le parcours complet est identique avec ou sans gestionnaire Bluetooth de bureau
+  préexistant (vérifié par test des deux cas) ; aucun bureau particulier n'est requis.
 
 ## Assumptions
 

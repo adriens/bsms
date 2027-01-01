@@ -827,6 +827,88 @@
           }
         }
       }
+    },
+    "/mesh/trusted": {
+      "get": {
+        "summary": "Nœuds de confiance",
+        "operationId": "getMeshTrusted",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Nœuds autorisés à répondre par SMS (bsms mesh trust), avec leur clé publique. Lecture seule.",
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshTrusted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mesh/replies": {
+      "get": {
+        "summary": "Réponses reçues du mesh",
+        "operationId": "getMeshReplies",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Messages directs reçus des nœuds de confiance, du plus récent au plus ancien, sans leur texte. Le destinataire se lit avec le SMS.",
+        "parameters": [
+          {
+            "name": "result",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "refused"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshReplies"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1583,6 +1665,10 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "acks_pending": {
+                "type": "integer",
+                "description": "Accusés (réactions et textes) en attente d'envoi au nœud."
               }
             }
           },
@@ -1592,6 +1678,67 @@
           },
           "simulation": {
             "type": "boolean"
+          },
+          "replies": {
+            "type": "object",
+            "description": "Réponses par SMS des nœuds de confiance (027). Jamais de contact : l'auteur d'un mesh:stop n'est affiché que par bsms mesh status.",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "cause": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "manual",
+                  "deadline",
+                  "daily",
+                  "stop",
+                  null
+                ],
+                "description": "Cause de la dernière coupure ; null si actives."
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Date de la dernière coupure."
+              },
+              "window": {
+                "type": "string",
+                "description": "Fenêtre de réponse, ex. 24h."
+              },
+              "rate": {
+                "type": "integer",
+                "description": "Plafond horaire des SMS nés du mesh."
+              },
+              "daily": {
+                "type": "integer",
+                "description": "Plafond sur 24 h glissantes ; au-delà, les réponses sont coupées."
+              },
+              "last_hour": {
+                "type": "integer"
+              },
+              "last_day": {
+                "type": "integer"
+              }
+            }
+          },
+          "link": {
+            "type": "string",
+            "enum": [
+              "permanent",
+              "on_demand"
+            ],
+            "description": "permanent quand bsms serve tient la connexion avec le nœud."
+          },
+          "trusted": {
+            "type": "integer",
+            "description": "Nombre de nœuds de confiance."
           }
         }
       },
@@ -1713,7 +1860,8 @@
                   "type": "string",
                   "enum": [
                     "send",
-                    "sms"
+                    "sms",
+                    "ack"
                   ]
                 },
                 "inbox_id": {
@@ -1724,6 +1872,24 @@
                 },
                 "channel": {
                   "type": "string"
+                },
+                "dest": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Nœud d'un message direct (!%08x), null sur un canal."
+                },
+                "reply_to": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Paquet auquel répond un accusé."
+                },
+                "emoji": {
+                  "type": "boolean",
+                  "description": "Accusé en réaction (le texte est l'emoji)."
                 },
                 "bytes": {
                   "type": "integer"
@@ -1762,6 +1928,142 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "MeshTrusted": {
+        "type": "object",
+        "properties": {
+          "trusted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "node": {
+                  "type": "string",
+                  "description": "!%08x"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "public_key": {
+                  "type": "string",
+                  "description": "Clé publique retenue, en base64 (pas un secret), à comparer avec l'appli."
+                },
+                "key_prefix": {
+                  "type": "string"
+                },
+                "key_changed": {
+                  "type": "boolean",
+                  "description": "Le nœud annonce une autre clé : ses messages sont refusés jusqu'à un nouveau bsms mesh trust."
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "last_seen": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "MeshReplies": {
+        "type": "object",
+        "properties": {
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "node": {
+                  "type": "string",
+                  "description": "!%08x"
+                },
+                "packet_id": {
+                  "type": "integer"
+                },
+                "pki": {
+                  "type": "boolean"
+                },
+                "reply_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Paquet du message transféré auquel il répond."
+                },
+                "received_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "refused"
+                  ]
+                },
+                "cause": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "batch": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Transfert auquel il répond."
+                },
+                "inbox_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "SMS reçu transféré (GET /inbox/{id})."
+                },
+                "sms_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "sms_state": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "pending",
+                    "sending",
+                    "sent",
+                    "rejected",
+                    "unknown",
+                    "expired",
+                    "cancelled",
+                    null
+                  ]
+                },
+                "ack": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "waiting",
+                    "done"
                   ]
                 }
               }

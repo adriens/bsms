@@ -298,6 +298,8 @@ func TestDemoInbound(t *testing.T) {
 			kinds["stop"]++
 		case strings.HasPrefix(m.Text, "mesh:famille "):
 			kinds["mesh"]++
+		case strings.HasPrefix(m.Text, "mesh: "):
+			kinds["direct"]++
 		case m.Sender == "INFO":
 			kinds["info"]++
 		case m.Sender >= demoNumber(1) && m.Sender <= demoNumber(n):
@@ -308,7 +310,7 @@ func TestDemoInbound(t *testing.T) {
 			t.Errorf("expéditeur non fictif : %q", m.Sender)
 		}
 	}
-	for _, k := range []string{"stop", "info", "carnet", "inconnu", "mesh"} {
+	for _, k := range []string{"stop", "info", "carnet", "inconnu", "mesh", "direct"} {
 		if kinds[k] == 0 {
 			t.Errorf("aucun SMS %s : %v", k, kinds)
 		}
@@ -629,5 +631,75 @@ func TestDemoMeshTraffic(t *testing.T) {
 	r, err := st.meshPass(context.Background())
 	if err != nil || r.Sent != 1 || r.Node != "!0000000a" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// The demo's trusted node answers one direct message in two, after 5 to
+// 20 s, never a reaction nor a message to another node (research.md R14).
+func TestDemoMeshReplier(t *testing.T) {
+	r := demoMeshReplier()
+	answered := 0
+	for i := range 10 {
+		text, after, ok := r(meshPacket{To: demoMeshNode, ID: uint32(i + 1), Portnum: meshTextPort})
+		if ok != (i%2 == 0) {
+			t.Fatalf("message %d : réponse %v", i, ok)
+		}
+		if ok {
+			answered++
+			if text == "" || after < demoMeshReplyMin || after > demoMeshReplyMax {
+				t.Fatalf("%q après %v", text, after)
+			}
+		}
+	}
+	for _, p := range []meshPacket{{To: demoMeshNode, Emoji: 1}, {To: 0x0b}, {To: demoMeshNode, Emoji: 1}} {
+		if _, _, ok := r(p); ok {
+			t.Fatalf("réponse à %+v", p)
+		}
+	}
+	if answered != 5 {
+		t.Fatalf("%d réponses", answered)
+	}
+}
+
+// In the demo, a mesh: SMS of the team goes to « Poche (démo) », whose
+// answer becomes an SMS of the queue; neither the node set nor a real
+// phone is ever opened (FR-017).
+func TestDemoMeshReplies(t *testing.T) {
+	min, max, every, retry := demoMeshReplyMin, demoMeshReplyMax, meshLoopEvery, meshRetry
+	demoMeshReplyMin, demoMeshReplyMax, meshLoopEvery, meshRetry = 10*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { demoMeshReplyMin, demoMeshReplyMax, meshLoopEvery, meshRetry = min, max, every, retry })
+	e := newTestEnv(t)
+	st, _, err := demoApp(e).openDemoStore(true, e.clock.now, seedDemo(false, rand.New(rand.NewPCG(1, 2))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	n, addr := startSimNode(t)
+	putSetting(st.db, meshNodeS, addr)
+	trusted, err := st.meshTrusted()
+	if err != nil || len(trusted) != 1 || trusted[0].Num != demoMeshNode || trusted[0].Name != "Poche (démo)" {
+		t.Fatalf("%+v %v", trusted, err)
+	}
+	if !st.meshLinkWanted() {
+		t.Fatal("la démo ne garde pas le lien")
+	}
+	e.clock.add(time.Minute)
+	for i, text := range []string{"mesh: Bien reçu, merci !", "mesh: Oui, à demain."} {
+		st.insertReceived("demo", fmt.Sprint(i), demoNumber(1), e.clock.now(), text)
+	}
+	if countEvents(t, st, "mesh_enqueued") != 2 {
+		t.Fatal("deux transferts directs")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { st.meshLink(ctx, func(string) {}); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "réponse de Poche (démo) en file", func() bool { return countEvents(t, st, "mesh_rx_queued") == 1 })
+	var sms int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sms WHERE mesh_rx_id IS NOT NULL AND number = ?`, demoNumber(1)).Scan(&sms); err != nil || sms != 1 {
+		t.Fatalf("%d SMS nés du mesh : %v", sms, err)
+	}
+	if s, _ := n.counts(); s != 0 || len(n.packets()) != 0 {
+		t.Fatal("la démo a ouvert le nœud réglé")
 	}
 }

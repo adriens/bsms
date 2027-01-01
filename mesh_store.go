@@ -139,6 +139,9 @@ const meshReplySchema = 10
 // meshDirect is the channel of a direct message to a trusted node.
 const meshDirect = "direct"
 
+// meshStop is reserved: mesh:stop cuts the replies.
+const meshStop = "stop"
+
 const meshPublic = "pub" // key of the primary channel
 
 // Settings of the mesh forwarding (data-model.md, État et réglages).
@@ -409,6 +412,24 @@ func loadMeshConfig(q querier) (meshConfig, error) {
 	return c, nil
 }
 
+// setMeshReplies turns the replies on (cause, by and at cleared) or off
+// with its cause: manual, deadline, daily or stop (by: the contact).
+func setMeshReplies(tx *sql.Tx, on bool, cause string, by int64, now time.Time) error {
+	v := map[string]string{meshRepliesS: "true", meshRepliesCauseS: "", meshRepliesByS: "", meshRepliesAtS: ""}
+	if !on {
+		v[meshRepliesS], v[meshRepliesCauseS], v[meshRepliesAtS] = "", cause, ts(now)
+		if by != 0 {
+			v[meshRepliesByS] = strconv.FormatInt(by, 10)
+		}
+	}
+	for name, value := range v {
+		if err := putSetting(tx, name, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // putSetting writes a setting without validation (internal states).
 func putSetting(q interface {
 	Exec(string, ...any) (sql.Result, error)
@@ -432,6 +453,10 @@ type meshChannel struct {
 }
 
 // display is the name shown: the key, and the preset for the public one.
+// reserved is a channel of the node that bsms cannot reach: mesh:direct
+// and mesh:stop mean something else.
+func (c meshChannel) reserved() bool { return c.Key == meshDirect || c.Key == meshStop }
+
 func (c meshChannel) display() string {
 	if c.Key == meshPublic && c.Name != "" && meshKey(c.Name) != meshPublic {
 		return meshPublic + " (" + c.Name + ")"

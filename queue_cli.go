@@ -487,15 +487,18 @@ func (r renderer) state(m queuedSMS) string {
 // smsRecipient shows the recipient of a queued SMS: "alias (number)", or
 // "group/alias (number)" for a group send.
 func (r renderer) recipient(m queuedSMS) string {
-	number := r.d.number(m.Number)
-	if m.Alias == nil {
-		return number
+	who := r.d.number(m.Number)
+	if m.Alias != nil {
+		name := *m.Alias
+		if m.Group != nil {
+			name = *m.Group + "/" + name
+		}
+		who = name + " (" + who + ")"
 	}
-	name := *m.Alias
-	if m.Group != nil {
-		name = *m.Group + "/" + name
+	if m.MeshNode != nil {
+		who += " · mesh " + *m.MeshNode
 	}
-	return name + " (" + number + ")"
+	return who
 }
 
 var (

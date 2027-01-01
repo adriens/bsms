@@ -11,6 +11,9 @@ import (
 // meshPrefix is the prefix of a received SMS to forward (data-model.md).
 var meshPrefix = regexp.MustCompile(`(?is)^\s*mesh:(\S*)\s*(.*)$`)
 
+// meshStopText cuts the replies (research.md R8): nothing else on the line.
+var meshStopText = regexp.MustCompile(`(?i)^\s*mesh:stop\s*$`)
+
 // parseMeshPrefix returns the channel key and the text of a mesh: SMS; ok
 // is false for any other SMS.
 func parseMeshPrefix(text string) (channel, body string, ok bool) {
@@ -32,6 +35,12 @@ func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now t
 	refuse := func(cause string) error {
 		rec(event{Event: "mesh_refused", ID: inboxID, Channel: channel, Cause: cause})
 		return nil
+	}
+	if meshStopText.MatchString(text) {
+		return meshRouteStop(tx, rec, inboxID, number, now)
+	}
+	if channel == meshStop {
+		return refuse("nom réservé")
 	}
 	cfg, err := loadMeshConfig(tx)
 	if err != nil {
@@ -81,6 +90,36 @@ func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now t
 	return nil
 }
 
+// meshRouteStop cuts the replies when the sender has the direct right; it
+// is never forwarded nor confirmed. The event holds the SMS, not the
+// contact: only bsms mesh status shows who (principle II).
+func meshRouteStop(tx *sql.Tx, rec func(event), inboxID int64, number any, now time.Time) error {
+	c, err := meshSender(tx, number)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		rec(event{Event: "mesh_stop_refused", ID: inboxID, Cause: "expéditeur inconnu"})
+		return nil
+	}
+	allowed, err := meshAllowed(tx, c.ID, meshDirect)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		rec(event{Event: "mesh_stop_refused", ID: inboxID, Cause: "expéditeur sans droit au direct"})
+		return nil
+	}
+	if on, err := getSetting(tx, meshRepliesS); err != nil || on != "true" {
+		return err
+	}
+	if err := setMeshReplies(tx, false, "stop", c.ID, now); err != nil {
+		return err
+	}
+	rec(event{Event: "mesh_replies_off", ID: inboxID, Cause: "mesh:stop"})
+	return nil
+}
+
 // meshSender is the contact whose number sent the SMS, nil when none.
 func meshSender(tx *sql.Tx, number any) (*contact, error) {
 	if number == nil {
@@ -106,7 +145,7 @@ func meshRouteDirect(tx *sql.Tx, rec func(event), inboxID int64, number any, at,
 	}
 	switch {
 	case !cfg.active(now) || !cfg.active(at) || at.Before(cfg.Since):
-		return refuse("transfert inactif")
+		return refuse("transfert désactivé")
 	case body == "":
 		return refuse("texte vide")
 	}

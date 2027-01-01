@@ -418,4 +418,89 @@ func TestMeshAckFinal(t *testing.T) {
 			t.Fatalf("%s : %+v", c.state, ev)
 		}
 	}
+
+	// A deleted SMS does not leave its ack waiting forever.
+	if err := st.meshReceive(0x0a, dmFrom(300, sent[0], "Réponse supprimée")); err != nil {
+		t.Fatal(err)
+	}
+	rows := rxRows(t, st)
+	r := rows[len(rows)-1]
+	acks := len(acksQueued(t, st))
+	if _, err := st.db.Exec(`DELETE FROM sms WHERE id = ?`, r.SMS.Int64); err != nil {
+		t.Fatal(err)
+	}
+	final()
+	final()
+	got := acksQueued(t, st)[acks:]
+	want := "!0000000b 300 emoji ❌\n!0000000b 300 texte bsms : SMS à ce contact non envoyé (SMS supprimé)"
+	if strings.Join(got, "\n") != want {
+		t.Fatalf("supprimé : %q", got)
+	}
+	if rows = rxRows(t, st); rows[len(rows)-1].Ack != "done" || lastEvent(t, st, "mesh_ack_sent").State != "failed" {
+		t.Fatalf("supprimé : %+v", rows[len(rows)-1])
+	}
+}
+
+// 027 T022: 10 SMS born from the mesh per hour, 20 per 24 h; beyond the
+// daily cap the replies are cut (research.md R8, SC-005).
+func TestMeshReplyCaps(t *testing.T) {
+	e, st := meshReplyEnv(t)
+	sent := forwarded(t, e, st, "+687000001", "Tu es bien arrivé ?", 0x0b)
+	id := uint32(100)
+	reply := func() rxRow {
+		t.Helper()
+		id++
+		if err := st.meshReceive(0x0a, dmFrom(id, sent[0], "Oui")); err != nil {
+			t.Fatal(err)
+		}
+		rows := rxRows(t, st)
+		return rows[len(rows)-1]
+	}
+	refused := func(cause, level string) {
+		t.Helper()
+		n := smsTotal(t, st)
+		r := reply()
+		ev := lastEvent(t, st, "mesh_rx_refused")
+		acks := acksQueued(t, st)
+		if r.Result != "refused" || r.Cause.String != cause || smsTotal(t, st) != n || ev.Ref != r.ID ||
+			ev.Cause != cause || ev.Level != level || acks[len(acks)-1] != fmt.Sprintf("!0000000b %d texte bsms : %s", id, cause) {
+			t.Fatalf("%q : %+v %+v %q", cause, r, ev, acks[len(acks)-1])
+		}
+	}
+	accepted := func(n int) {
+		t.Helper()
+		for range n {
+			if r := reply(); r.Result != "queued" {
+				t.Fatalf("%+v", r)
+			}
+		}
+	}
+	accepted(10)
+	refused("plafond horaire atteint", "warn")
+	refused("plafond horaire atteint", "info")
+	refused("plafond horaire atteint", "info")
+	e.clock.add(61 * time.Minute)
+	accepted(10)
+	if countEvents(t, st, "mesh_replies_off") != 0 {
+		t.Fatal("coupé trop tôt")
+	}
+	refused("réponses coupées (plafond du jour)", "warn")
+	cfg, _ := loadMeshConfig(st.db)
+	ev := lastEvent(t, st, "mesh_replies_off")
+	if cfg.Replies || cfg.RepliesCause != "daily" || !cfg.RepliesAt.Equal(e.clock.now()) || cfg.RepliesBy != 0 ||
+		ev.Level != "error" || ev.Cause != "plafond du jour" || smsTotal(t, st) != 20 {
+		t.Fatalf("%+v %+v", cfg, ev)
+	}
+	refused("réponses coupées (plafond du jour)", "warn")
+	if countEvents(t, st, "mesh_replies_off") != 1 {
+		t.Fatal("coupé deux fois")
+	}
+
+	// Only bsms mesh on --replies turns them on again.
+	if _, _, code := e.run(&fakePhone{}, nil, "mesh", "on", "--replies"); code != 0 {
+		t.Fatal(code)
+	}
+	if cfg, _ = loadMeshConfig(st.db); !cfg.Replies || cfg.RepliesCause != "" {
+		t.Fatalf("%+v", cfg)
+	}
 }

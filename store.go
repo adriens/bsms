@@ -411,6 +411,9 @@ type queuedSMS struct {
 	Group *string `json:"group"`
 	// IgnoreOptOut is set when the send overrode the recipient's opt-out.
 	IgnoreOptOut bool `json:"ignore_opt_out"`
+	// MeshRxID and MeshNode: the direct message an SMS was born from (027).
+	MeshRxID *int64  `json:"mesh_rx_id,omitempty"`
+	MeshNode *string `json:"mesh_node,omitempty"`
 }
 
 const smsColumns = `id, queue, number, text, encoding, segments, priority, state, enqueued_at,
@@ -473,7 +476,11 @@ func scanSMS(row scanner) (queuedSMS, error) {
 }
 
 func (st *store) query(query string, args ...any) ([]queuedSMS, error) {
-	return queryOn(st.db, query, args...)
+	list, err := queryOn(st.db, query, args...)
+	if err != nil || st.schema < meshReplySchema || len(list) == 0 {
+		return list, err
+	}
+	return list, st.meshOrigins(list)
 }
 
 // queryOn runs a query returning SMS rows on q, a transaction or the database.

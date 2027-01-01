@@ -405,3 +405,248 @@ func TestMeshStatus(t *testing.T) {
 		t.Fatalf("sans nœud --offline : %d %q", code, out)
 	}
 }
+
+// 027 T020: bsms mesh trust|untrust (contracts/cli.md).
+func TestMeshTrustCLI(t *testing.T) {
+	e, st, n := meshPassEnv(t)
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", ShortName: "0b", PublicKey: simKey(0x0b)},
+		meshNodeInfo{Num: 0x00de0001, LongName: "Vieux"})
+	run := func(args ...string) (string, string, int) {
+		return e.run(&fakePhone{}, nil, append([]string{"mesh"}, args...)...)
+	}
+	fp := meshFingerprint(simKey(0x0b))
+
+	out, errOut, code := run("trust", "!0000000b")
+	if code != 0 || !strings.Contains(out, "✓ nœud de confiance !0000000b « Poche »") || !strings.Contains(out, fp) ||
+		!strings.Contains(out, "compare avec l'appli : Nœuds › Poche › Clé publique") ||
+		!strings.Contains(errOut, "⚠ les réponses sont désactivées : bsms mesh on --replies") {
+		t.Fatalf("trust : %d %q %q", code, out, errOut)
+	}
+	if out, _, code = run("trust", "0000000b"); code != 0 || !strings.Contains(out, "déjà de confiance") {
+		t.Fatalf("trust deux fois : %d %q", code, out)
+	}
+	if countEvents(t, st, "mesh_trusted") != 1 {
+		t.Fatal("un seul mesh_trusted")
+	}
+	out, _, code = run("--json", "trust", "11")
+	var doc struct {
+		Node, Name string
+		PublicKey  string `json:"public_key"`
+		Changed    bool
+	}
+	json.Unmarshal([]byte(out), &doc)
+	if code != 0 || doc.Node != "!0000000b" || doc.Name != "Poche" || doc.PublicKey != fp || doc.Changed {
+		t.Fatalf("--json décimal : %d %q", code, out)
+	}
+
+	// The key changed in the NodeDB.
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0c)})
+	out, errOut, code = run("trust", "!0000000b")
+	if code != 0 || !strings.Contains(errOut, "⚠ la clé de !0000000b a changé") || !strings.Contains(out, "ancienne  "+fp) ||
+		!strings.Contains(out, "nouvelle  "+meshFingerprint(simKey(0x0c))) || !strings.Contains(out, "✓ nouvelle clé retenue") {
+		t.Fatalf("clé changée : %d %q %q", code, out, errOut)
+	}
+
+	n.setNodes(meshNodeInfo{Num: 0x00de0001, LongName: "Vieux"})
+	for _, c := range []struct{ arg, msg string }{
+		{"!00000099", "nœud !00000099 inconnu du nœud de bsms ; attends qu'il s'annonce"},
+		{"!00de0001", "pas de clé publique (firmware < 2.5)"},
+		{"!0000000a", "est le nœud de bsms"},
+		{"Poche", "nœud invalide : \"Poche\""},
+		{"!0000000g", "nœud invalide"},
+		{"4294967295", "nœud invalide"},
+	} {
+		if _, errOut, code = run("trust", c.arg); code != 2 || !strings.Contains(errOut, c.msg) {
+			t.Fatalf("%s : %d %q", c.arg, code, errOut)
+		}
+	}
+
+	// The lock is held (bsms serve): the copy of the NodeDB is used.
+	release, err := acquireMeshLock(context.Background(), st.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putMeshNodes(t, st, 0x0a, meshNodeInfo{Num: 0x0c, LongName: "Voiture", PublicKey: simKey(0x0c)})
+	sessions, _ := n.counts()
+	if out, errOut, code = run("trust", "!0000000c"); code != 0 || !strings.Contains(out, "« Voiture »") {
+		t.Fatalf("copie : %d %q %q", code, out, errOut)
+	}
+	if s, _ := n.counts(); s != sessions {
+		t.Fatal("session ouverte malgré le verrou")
+	}
+	release()
+
+	queueDirect(t, st, meshQueued{Origin: "send", Dest: 0x0c}, "en attente")
+	if out, _, code = run("untrust", "!0000000c"); code != 0 || !strings.Contains(out, "✓ !0000000c retiré de la confiance") {
+		t.Fatalf("untrust : %d %q", code, out)
+	}
+	if s := meshStates(t, st); s["cancelled"] != 1 {
+		t.Fatalf("%v", s)
+	}
+	if out, _, code = run("untrust", "!0000000c"); code != 0 || !strings.Contains(out, "!0000000c n'était pas de confiance") {
+		t.Fatalf("untrust absent : %d %q", code, out)
+	}
+	out, _, code = run("--json", "untrust", "!0000000b")
+	if code != 0 || !strings.Contains(out, `"removed":true`) || countEvents(t, st, "mesh_untrusted") != 2 {
+		t.Fatalf("untrust --json : %d %q", code, out)
+	}
+	if list, _ := st.meshTrusted(); len(list) != 0 {
+		t.Fatalf("%+v", list)
+	}
+}
+
+// 027 T021: mesh on --replies, mesh on, mesh off and the deadline
+// (data-model.md « Transitions de mesh.replies »).
+func TestMeshReplies(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	seedBook(t, st)
+	run := func(args ...string) (string, string, int) {
+		return e.run(&fakePhone{}, nil, append([]string{"mesh"}, args...)...)
+	}
+	cfg := func() meshConfig {
+		c, err := loadMeshConfig(st.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	out, errOut, code := run("on", "--replies")
+	if code != 0 || !strings.Contains(out, "✓ transfert mesh actif sans échéance") ||
+		!strings.Contains(out, "✓ réponses par SMS actives (10/h, 20/24 h, fenêtre 24 h)") ||
+		!strings.Contains(errOut, "aucun nœud de confiance : bsms mesh trust <!id>") ||
+		!strings.Contains(errOut, "aucun contact autorisé au direct : bsms mesh allow <contact|groupe> direct") ||
+		!strings.Contains(errOut, "bsms serve ne tourne pas : les réponses ne sont reçues que pendant serve") {
+		t.Fatalf("on --replies : %d %q %q", code, out, errOut)
+	}
+	if c := cfg(); !c.Replies || c.RepliesCause != "" || countEvents(t, st, "mesh_replies_on") != 1 {
+		t.Fatalf("%+v", c)
+	}
+	trustNode(t, st, 0x0b, "Poche")
+	st.setMeshRight("@famille", meshDirect, true)
+	out, errOut, code = run("on", "--replies")
+	if code != 0 || !strings.Contains(out, "réponses par SMS déjà actives") || strings.Contains(errOut, "aucun") ||
+		countEvents(t, st, "mesh_replies_on") != 1 {
+		t.Fatalf("on --replies deux fois : %d %q %q", code, out, errOut)
+	}
+
+	// mesh on without --replies turns them off.
+	if out, _, code = run("on"); code != 0 || !strings.Contains(out, "réponses par SMS désactivées") {
+		t.Fatalf("on : %d %q", code, out)
+	}
+	if c := cfg(); c.Replies || c.RepliesCause != "manual" || !c.RepliesAt.Equal(e.clock.now()) {
+		t.Fatalf("%+v", c)
+	}
+	if out, _, _ = run("on"); strings.Contains(out, "réponses") {
+		t.Fatalf("on, réponses déjà coupées : %q", out)
+	}
+	out, _, code = run("--json", "on", "--replies")
+	if code != 0 || !strings.Contains(out, `"replies":true`) || !cfg().Replies || cfg().RepliesAt != (time.Time{}) {
+		t.Fatalf("on --replies --json : %d %q %+v", code, out, cfg())
+	}
+
+	// mesh off cuts the replies and cancels the acks waiting.
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 7, Emoji: true}, "⏳")
+	if out, _, code = run("off"); code != 0 {
+		t.Fatalf("off : %d %q", code, out)
+	}
+	if c := cfg(); c.Replies || c.RepliesCause != "manual" {
+		t.Fatalf("%+v", c)
+	}
+	if s := meshStates(t, st); s["cancelled"] != 1 || s["pending"] != 0 {
+		t.Fatalf("%v", s)
+	}
+
+	// The deadline stops both.
+	run("on", "--replies", "--until", "1h")
+	e.clock.add(2 * time.Hour)
+	if err := st.meshCheckDeadline(); err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg(); c.Enabled || c.Replies || c.RepliesCause != "deadline" {
+		t.Fatalf("échéance : %+v", c)
+	}
+}
+
+// 027 T024: the lines réponses, confiance, sms mesh, derniers and lien of
+// bsms mesh status (contracts/cli.md); the mesh:stop author only there.
+func TestMeshStatusReplies(t *testing.T) {
+	e, st := meshReplyEnv(t)
+	trustNode(t, st, 0x00de0001, "Vieux")
+	putMeshNodes(t, st, 0x0a, meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0b)},
+		meshNodeInfo{Num: 0x00de0001, LongName: "Vieux", PublicKey: simKey(0x0c)})
+	sent := forwarded(t, e, st, "+687000001", "Tu es bien arrivé ?", 0x0b)
+	for i := range 2 {
+		if err := st.meshReceive(0x0a, dmFrom(uint32(300+i), sent[0], "Oui")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := rxRows(t, st)[0].SMS.Int64
+	st.db.Exec(`UPDATE sms SET state = 'sent' WHERE id = ?`, first)
+	if _, err := st.db.Exec(`INSERT INTO mesh_channel (idx, key, name, role, seen_at)
+		VALUES (0, 'pub', 'LongFast', 'primary', ?1), (3, 'direct', 'direct', 'secondary', ?1)`, ts(e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		out, errOut, code := e.run(&fakePhone{}, nil, append([]string{"mesh", "status", "--offline"}, args...)...)
+		if code != 0 {
+			t.Fatalf("%d %q", code, errOut)
+		}
+		return out
+	}
+
+	out := run()
+	prefix := meshKeyPrefix(simKey(0x0b))
+	for _, want := range []string{"réponses    actives", "confiance   !0000000b Poche (" + prefix + "…) · !00de0001 Vieux (",
+		"clé changée : refaire bsms mesh trust", "sms mesh    2 sur l'heure (10 max) · 2 sur 24 h (20 max) · fenêtre 24 h",
+		"derniers    #2 → Jeanne Fictive (+687 00.00.01) en file · #1 → Jeanne Fictive (+687 00.00.01) accepté",
+		"lien        à la demande", "⚠ #3 direct (nom réservé)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("%q sans %q", out, want)
+		}
+	}
+
+	receive(t, e, st, "+687000001", "mesh:stop", 0)
+	out = run()
+	at := e.clock.now().Local().Format("2006-01-02 15:04")
+	if !strings.Contains(out, "réponses    coupées le "+at+" par SMS mesh:stop de Jeanne Fictive (+687 00.00.01)") ||
+		!strings.Contains(out, "pour rallumer : bsms mesh on --replies") {
+		t.Fatalf("%q", out)
+	}
+	if out = run("--mask"); strings.Contains(out, "Fictive") || strings.Contains(out, "00.00.01") ||
+		!strings.Contains(out, "par SMS mesh:stop de ") {
+		t.Fatalf("--mask : %q", out)
+	}
+
+	var doc struct {
+		Replies struct {
+			Enabled           bool
+			Cause, By, Window string
+			At                *string
+			Rate, Daily       int
+			LastHour          int `json:"last_hour"`
+			LastDay           int `json:"last_day"`
+		}
+		Trusted []struct {
+			Node, Name string
+			KeyPrefix  string `json:"key_prefix"`
+			KeyChanged bool   `json:"key_changed"`
+		}
+		Link string
+	}
+	out = run("--json")
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	r := doc.Replies
+	if r.Enabled || r.Cause != "stop" || r.By != "Jeanne Fictive" || r.At == nil || r.Window != "24h" || r.Rate != 10 ||
+		r.Daily != 20 || r.LastHour != 2 || r.LastDay != 2 || len(doc.Trusted) != 2 || doc.Trusted[0].KeyPrefix != prefix ||
+		doc.Trusted[0].KeyChanged || !doc.Trusted[1].KeyChanged || doc.Link != "on_demand" {
+		t.Fatalf("%q", out)
+	}
+	if out = run("--json", "--mask"); strings.Contains(out, "Fictive") {
+		t.Fatalf("--json --mask : %q", out)
+	}
+}

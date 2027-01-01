@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"sync"
+	"time"
 )
 
 // simNode is a Meshtastic node in memory (research.md R15): the node of
@@ -35,6 +37,11 @@ type simNode struct {
 	PKIError      int32 // forced Routing error of the direct messages, 0: checked against the NodeDB
 	PKIViaRouting bool  // a key error comes as a ROUTING_APP packet before a queueStatus res 0, not in res
 
+	// Replies answers a direct message accepted, as the node of its
+	// destination: text after a delay; ok false for no answer (demo).
+	Replies func(p meshPacket) (text string, after time.Duration, ok bool)
+	replyID uint32
+
 	received    []meshPacket
 	sessions    int
 	disconnects int
@@ -52,6 +59,55 @@ func newSimNode() *simNode {
 			{Index: 1, Name: "famille", Role: meshRoleSecondary, psk: []byte("cle-de-test-famille")},
 			{Index: 2, Name: "bsms-prive", Role: meshRoleSecondary, psk: []byte("cle-de-test-privee")},
 		}}
+}
+
+// The demo's trusted node (research.md R14) and the wait of its answers.
+const demoMeshNode uint32 = 0x00de0001
+
+var (
+	demoMeshReplyMin = 5 * time.Second
+	demoMeshReplyMax = 20 * time.Second
+)
+
+// demoMeshReplies are the fictitious answers of the demo's trusted node.
+var demoMeshReplies = []string{
+	"Bien reçu, j'arrive.",
+	"Oui, tout va bien ici.",
+	"Je rappelle ce soir.",
+	"D'accord, à demain 8 h.",
+}
+
+// newDemoSimNode is the node of the demo with the trusted node « Poche
+// (démo) » in its NodeDB, which answers one direct message in two.
+func newDemoSimNode() *simNode {
+	n := newSimNode()
+	n.nodes = []meshNodeInfo{{Num: demoMeshNode, LongName: "Poche (démo)", ShortName: "POCH", PublicKey: simKey(demoMeshNode)}}
+	n.Replies = demoMeshReplier()
+	return n
+}
+
+// demoMeshReplier answers one direct message in two to the demo's trusted
+// node, after demoMeshReplyMin to demoMeshReplyMax; reactions get none.
+func demoMeshReplier() func(meshPacket) (string, time.Duration, bool) {
+	var mu sync.Mutex
+	count := 0
+	return func(p meshPacket) (string, time.Duration, bool) {
+		if p.To != demoMeshNode || p.Emoji != 0 {
+			return "", 0, false
+		}
+		mu.Lock()
+		count++
+		odd := count%2 == 1
+		mu.Unlock()
+		if !odd {
+			return "", 0, false
+		}
+		after := demoMeshReplyMin
+		if span := demoMeshReplyMax - demoMeshReplyMin; span > 0 {
+			after += rand.N(span)
+		}
+		return demoMeshReplies[rand.IntN(len(demoMeshReplies))], after, true
+	}
 }
 
 // simKey is the fixed public key of a fictitious node: 32 bytes.
@@ -107,6 +163,27 @@ func (n *simNode) dm(from, id uint32, text string, reply uint32) meshPacket {
 	}
 	return meshPacket{From: from, To: n.num, ID: id, HopLimit: meshHopLimit, WantAck: true, Portnum: meshTextPort,
 		Payload: []byte(text), PublicKey: key, PKIEncrypted: true, ReplyID: reply}
+}
+
+// answer schedules the answer of Replies to a direct message accepted.
+func (n *simNode) answer(p meshPacket) {
+	n.mu.Lock()
+	replies := n.Replies
+	n.mu.Unlock()
+	if replies == nil || p.To == meshBroadcast || p.Portnum != meshTextPort {
+		return
+	}
+	text, after, ok := replies(p)
+	if !ok {
+		return
+	}
+	time.AfterFunc(after, func() {
+		n.mu.Lock()
+		n.replyID++
+		id := 0x5e000000 + n.replyID
+		n.mu.Unlock()
+		n.inject(n.dm(p.To, id, text, p.ID))
+	})
 }
 
 // heartbeatCount is the number of heartbeats received.
@@ -277,6 +354,7 @@ func (n *simNode) serve(c io.ReadWriteCloser) {
 			}
 			if res == 0 && pki == 0 {
 				n.set(func(n *simNode) { n.received = append(n.received, p) })
+				n.answer(p)
 			}
 			if silent {
 				continue

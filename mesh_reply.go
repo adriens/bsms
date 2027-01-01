@@ -89,7 +89,7 @@ func (st *store) meshAccept(tx *sql.Tx, rec func(event), p meshPacket) error {
 		reply = p.ReplyID
 	}
 	var target meshReplyTarget
-	refuse := func(cause string) error {
+	refuseLevel := func(cause, level string) error {
 		var batch any
 		if target.Batch != 0 {
 			batch = target.Batch
@@ -99,7 +99,7 @@ func (st *store) meshAccept(tx *sql.Tx, rec func(event), p meshPacket) error {
 			VALUES (?, ?, 1, ?, ?, 'refused', ?, ?) RETURNING id`, p.From, p.ID, reply, ts(now), cause, batch).Scan(&id); err != nil {
 			return err
 		}
-		rec(event{Event: "mesh_rx_refused", Node: node, Ref: id, Cause: cause})
+		rec(event{Event: "mesh_rx_refused", Level: level, Node: node, Ref: id, Cause: cause})
 		q := meshQueued{Origin: "ack", Channel: meshDirect, Dest: p.From, ReplyTo: p.ID}
 		if _, err := enqueueMeshMsg(tx, q, []string{meshAckText(cause)}, now, cfg.TTL); err != nil {
 			return err
@@ -107,8 +107,9 @@ func (st *store) meshAccept(tx *sql.Tx, rec func(event), p meshPacket) error {
 		rec(event{Event: "mesh_ack_sent", Node: node, Ref: id, State: "text"})
 		return nil
 	}
+	refuse := func(cause string) error { return refuseLevel(cause, "") }
 	if !cfg.Replies {
-		return refuse("réponses désactivées")
+		return refuse(meshRepliesOffText(cfg.RepliesCause))
 	}
 	if target, err = meshReplyTo(tx, p.From, p.ReplyID, now.Add(-cfg.ReplyWindow)); err != nil {
 		return err
@@ -139,6 +140,35 @@ func (st *store) meshAccept(tx *sql.Tx, rec func(event), p meshPacket) error {
 	encoding, segments := smsSegments(text)
 	if segments > maxSegments {
 		return refuse("texte trop long pour un SMS")
+	}
+	lastHour, lastDay, err := meshReplyCounts(tx, now)
+	if err != nil {
+		return err
+	}
+	if lastDay >= cfg.ReplyDaily {
+		if err := refuse(meshRepliesOffText("daily")); err != nil {
+			return err
+		}
+		if err := setMeshReplies(tx, false, "daily", 0, now); err != nil {
+			return err
+		}
+		rec(event{Event: "mesh_replies_off", Cause: "plafond du jour"})
+		return nil
+	}
+	if lastHour >= cfg.ReplyRate {
+		// A warning at the start of a blocking, then info until a reply
+		// gets through (research.md R8).
+		const hourly = "plafond horaire atteint"
+		level := ""
+		var last sql.NullString
+		err := tx.QueryRow(`SELECT cause FROM mesh_rx WHERE result = 'queued' OR cause = ? ORDER BY id DESC LIMIT 1`, hourly).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if last.String == hourly {
+			level = "info"
+		}
+		return refuseLevel(hourly, level)
 	}
 
 	var rxID int64
@@ -214,16 +244,174 @@ func meshAckText(cause string) string {
 	return s
 }
 
+// meshReplyCounts are the SMS born from the mesh over the last hour and
+// the last 24 h, for the caps (data-model.md « Plafonds »).
+func meshReplyCounts(q querier, now time.Time) (lastHour, lastDay int, err error) {
+	err = q.QueryRow(`SELECT count(*) FILTER (WHERE enqueued_at > ?), count(*) FROM sms
+		WHERE mesh_rx_id IS NOT NULL AND enqueued_at > ?`, ts(now.Add(-time.Hour)), ts(now.Add(-24*time.Hour))).
+		Scan(&lastHour, &lastDay)
+	return
+}
+
+// meshReplies is the state of the replies shown by bsms mesh status
+// and the API; By is the author of a mesh:stop, nil when none or deleted.
+type meshReplies struct {
+	Enabled           bool
+	Cause             string
+	By                *contact
+	At                time.Time
+	Window            time.Duration
+	Rate, Daily       int
+	LastHour, LastDay int
+}
+
+func (st *store) meshRepliesInfo(cfg meshConfig) (meshReplies, error) {
+	r := meshReplies{Enabled: cfg.Replies, Cause: cfg.RepliesCause, At: cfg.RepliesAt, Window: cfg.ReplyWindow,
+		Rate: cfg.ReplyRate, Daily: cfg.ReplyDaily}
+	if st.schema < meshReplySchema {
+		return r, nil
+	}
+	var err error
+	if r.LastHour, r.LastDay, err = meshReplyCounts(st.db, st.now()); err != nil {
+		return r, err
+	}
+	if r.Cause == "stop" && cfg.RepliesBy != 0 {
+		c, err := scanContact(st.db.QueryRow(`SELECT `+contactColumns+` FROM contact WHERE id = ?`, cfg.RepliesBy))
+		switch {
+		case err == nil:
+			r.By = &c
+		case !errors.Is(err, sql.ErrNoRows):
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+// json is the replies object of bsms mesh status --json and GET /mesh,
+// without the contact.
+func (r meshReplies) json() map[string]any {
+	doc := map[string]any{"enabled": r.Enabled, "cause": nil, "at": nil,
+		"window": strings.ReplaceAll(meshWindowText(r.Window), " ", ""), "rate": r.Rate, "daily": r.Daily,
+		"last_hour": r.LastHour, "last_day": r.LastDay}
+	if !r.Enabled && r.Cause != "" {
+		doc["cause"] = r.Cause
+	}
+	if !r.At.IsZero() {
+		doc["at"] = instant{r.At}
+	}
+	return doc
+}
+
+// meshSMSStates are the states of the SMS born from the mesh in bsms mesh
+// status.
+var meshSMSStates = map[string]string{
+	"pending": "en file", "sending": "en envoi", "sent": "accepté", "rejected": "refusé",
+	"unknown": "résultat inconnu", "expired": "expiré", "cancelled": "annulé",
+}
+
+// meshSMS is an SMS born from the mesh; Contact is nil for a number no
+// longer in the book.
+type meshSMS struct {
+	ID            int64
+	State, Number string
+	Contact       *contact
+}
+
+// meshLatestSMS are the last SMS born from the mesh, newest first.
+func (st *store) meshLatestSMS(limit int) ([]meshSMS, error) {
+	if st.schema < meshReplySchema {
+		return nil, nil
+	}
+	rows, err := st.db.Query(`SELECT id, state, number, coalesce(alias, '') FROM sms WHERE mesh_rx_id IS NOT NULL
+		ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		list    []meshSMS
+		aliases []string
+	)
+	for rows.Next() {
+		var (
+			m     meshSMS
+			alias string
+		)
+		if err := rows.Scan(&m.ID, &m.State, &m.Number, &alias); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list, aliases = append(list, m), append(aliases, alias)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, alias := range aliases {
+		if alias == "" {
+			continue
+		}
+		c, err := findContact(st.db, alias)
+		if err == nil {
+			list[i].Contact = &c
+		}
+	}
+	return list, nil
+}
+
+// meshOrigins sets the mesh origin of the SMS born from a direct message.
+func (st *store) meshOrigins(list []queuedSMS) error {
+	ids := make([]any, len(list))
+	for i, m := range list {
+		ids[i] = m.ID
+	}
+	rows, err := st.db.Query(`SELECT s.id, r.id, r.node FROM sms s JOIN mesh_rx r ON r.id = s.mesh_rx_id
+		WHERE s.id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, ids...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	at := make(map[int64]int, len(list))
+	for i, m := range list {
+		at[m.ID] = i
+	}
+	for rows.Next() {
+		var (
+			id, rx int64
+			node   uint32
+		)
+		if err := rows.Scan(&id, &rx, &node); err != nil {
+			return err
+		}
+		n := meshNodeID(node)
+		list[at[id]].MeshRxID, list[at[id]].MeshNode = &rx, &n
+	}
+	return rows.Err()
+}
+
+// meshRepliesOffText is the refusal of a reply while the replies are off,
+// after their cause.
+func meshRepliesOffText(cause string) string {
+	switch cause {
+	case "daily":
+		return "réponses coupées (plafond du jour)"
+	case "stop":
+		return "réponses coupées (mesh:stop)"
+	}
+	return "réponses désactivées"
+}
+
 // meshFailCauses are the ❌ causes of the SMS born from the mesh.
 var meshFailCauses = map[string]string{
 	"rejected":  "refusé par le téléphone",
 	"unknown":   "résultat inconnu, vérifier avant de renvoyer",
 	"expired":   "échéance dépassée",
 	"cancelled": "annulé",
+	"deleted":   "SMS supprimé",
 }
 
 // meshAckFinal queues ✅ or ❌ for the SMS born from the mesh that have
-// their result (research.md R9), once: mesh_rx.ack goes to done.
+// their result (research.md R9), or that were deleted, once: mesh_rx.ack
+// goes to done.
 func (st *store) meshAckFinal() error {
 	if st.schema < meshReplySchema {
 		return nil
@@ -233,9 +421,12 @@ func (st *store) meshAckFinal() error {
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT r.id, r.node, r.packet_id, s.state, coalesce(s.alias, '') FROM mesh_rx r
-			JOIN sms s ON s.id = r.sms_id
-			WHERE r.ack = 'waiting' AND s.state IN ('sent', 'rejected', 'unknown', 'expired', 'cancelled') ORDER BY r.id`)
+		// A deleted SMS (sms_id set to NULL) is a failure too: its ack must
+		// not wait forever.
+		rows, err := tx.Query(`SELECT r.id, r.node, r.packet_id, coalesce(s.state, 'deleted'), coalesce(s.alias, '') FROM mesh_rx r
+			LEFT JOIN sms s ON s.id = r.sms_id
+			WHERE r.ack = 'waiting' AND (s.id IS NULL OR s.state IN ('sent', 'rejected', 'unknown', 'expired', 'cancelled'))
+			ORDER BY r.id`)
 		if err != nil {
 			return err
 		}

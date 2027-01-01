@@ -36,7 +36,7 @@ func (st *store) meshConnect(ctx context.Context, cfg meshConfig) (*meshSession,
 	)
 	if st.demo {
 		addr = "démo"
-		rw, err = newSimNode().dial()
+		rw, err = newDemoSimNode().dial()
 	} else {
 		if cfg.Node == "" {
 			return nil, "", errMeshNoNode
@@ -58,7 +58,8 @@ func (st *store) meshConnect(ctx context.Context, cfg meshConfig) (*meshSession,
 	return s, addr, nil
 }
 
-// meshRefresh opens a session only to read the node's channels again.
+// meshRefresh opens a session only to read the node's channels and nodes
+// again.
 func (st *store) meshRefresh(ctx context.Context, cfg meshConfig) (*meshSession, error) {
 	s, _, err := st.meshConnect(ctx, cfg)
 	if err != nil {
@@ -66,7 +67,13 @@ func (st *store) meshRefresh(ctx context.Context, cfg meshConfig) (*meshSession,
 	}
 	defer s.close()
 	_, err = st.change(func(tx *sql.Tx, _ func(event)) error {
-		return replaceMeshChannels(tx, channelsFromNode(s.Channels, s.Preset, st.now()))
+		if err := replaceMeshChannels(tx, channelsFromNode(s.Channels, s.Preset, st.now())); err != nil {
+			return err
+		}
+		if st.schema < meshReplySchema {
+			return nil
+		}
+		return replaceMeshNodes(tx, s.NodeNum, s.Nodes, st.now())
 	})
 	return s, err
 }
@@ -457,21 +464,36 @@ func (st *store) meshSendChunk(m meshMessage, send func(id uint32) (meshOutcome,
 	return outcome, sendErr
 }
 
-// meshDisable turns the forwarding off and cancels the pending chunks that
-// came from SMS; those of mesh send stay (research.md R10).
-func meshDisable(tx *sql.Tx, rec func(event), cause string) (int, error) {
+// meshDisable turns the forwarding and the replies off, and cancels the
+// pending chunks that came from SMS and the acks; those of mesh send stay
+// (research.md R10).
+func meshDisable(tx *sql.Tx, rec func(event), cause string, now time.Time) (int, error) {
 	if err := putSetting(tx, meshEnabledS, "false"); err != nil {
 		return 0, err
 	}
 	if err := putSetting(tx, meshUntilS, ""); err != nil {
 		return 0, err
 	}
+	if st, err := getSetting(tx, meshRepliesS); err != nil {
+		return 0, err
+	} else if st == "true" {
+		replyCause := "manual"
+		if cause == "échéance" {
+			replyCause = "deadline"
+		}
+		if err := setMeshReplies(tx, false, replyCause, 0, now); err != nil {
+			return 0, err
+		}
+	}
 	res, err := tx.Exec(`UPDATE mesh_message SET state = 'cancelled', cause = 'transfert désactivé'
-		WHERE origin = 'sms' AND state = 'pending'`)
+		WHERE origin IN ('sms', 'ack') AND state = 'pending'`)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
+	if _, err := tx.Exec(`UPDATE mesh_rx SET ack = 'done' WHERE ack = 'waiting'`); err != nil {
+		return 0, err
+	}
 	rec(event{Event: "mesh_disabled", Count: int(n), Cause: cause})
 	if n > 0 {
 		rec(event{Event: "mesh_cancelled", Count: int(n), Cause: "transfert désactivé"})
@@ -486,7 +508,7 @@ func (st *store) meshCheckDeadline() error {
 		if err != nil || !cfg.Enabled || cfg.active(st.now()) {
 			return err
 		}
-		_, err = meshDisable(tx, rec, "échéance")
+		_, err = meshDisable(tx, rec, "échéance", st.now())
 		return err
 	})
 	return err
@@ -523,6 +545,15 @@ func (st *store) meshLinkWanted() bool {
 	var trusted bool
 	err = st.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM mesh_trust)`).Scan(&trusted)
 	return err == nil && trusted
+}
+
+// meshLinkMode is "permanent" while bsms serve holds the link with the
+// node, "on_demand" otherwise (contracts/cli.md, lien).
+func (st *store) meshLinkMode() string {
+	if _, ok := readServeState(st.path); ok && st.meshLinkWanted() {
+		return "permanent"
+	}
+	return "on_demand"
 }
 
 // meshOnText receives the text packets heard by meshLink: meshReceive

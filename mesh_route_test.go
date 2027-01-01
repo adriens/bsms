@@ -245,5 +245,105 @@ func TestMeshRouteDirect(t *testing.T) {
 	check("+687000001", "mesh:famille x", routed{"mesh_enqueued", "famille", "", 1})
 
 	putSetting(st.db, meshEnabledS, "")
-	check("+687000001", "mesh: z", refused("transfert inactif"))
+	check("+687000001", "mesh: z", refused("transfert désactivé"))
+}
+
+// 027 T023: mesh:stop cuts the replies, from a contact with the direct
+// right only; it is never forwarded nor confirmed (research.md R8, R12).
+func TestMeshStop(t *testing.T) {
+	e, st := meshRouteEnv(t)
+	trustNode(t, st, 0x0b, "Poche")
+	check := func(from, text string, want ...routed) {
+		t.Helper()
+		last, _ := st.lastMeshID()
+		_, got := receive(t, e, st, from, text, 0)
+		if len(got) != len(want) {
+			t.Fatalf("%q : %+v", text, got)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%q : %+v, attendu %+v", text, got[i], want[i])
+			}
+		}
+		if q := meshDirectQueued(t, st, last); len(q) != 0 {
+			t.Fatalf("%q transféré : %q", text, q)
+		}
+	}
+	on := func() {
+		t.Helper()
+		if err := putSetting(st.db, meshRepliesS, "true"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := func() meshConfig {
+		c, err := loadMeshConfig(st.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	on()
+	check("+687000099", "mesh:stop", routed{"mesh_stop_refused", "", "expéditeur inconnu", 0})
+	check("+687000001", "mesh:stop", routed{"mesh_stop_refused", "", "expéditeur sans droit au direct", 0})
+	check("+687000001", "mesh:stop merci", routed{"mesh_refused", "stop", "nom réservé", 0})
+	if !cfg().Replies {
+		t.Fatal("coupé sans droit")
+	}
+	if ev := lastEvent(t, st, "mesh_stop_refused"); ev.Level != "warn" {
+		t.Fatalf("%+v", ev)
+	}
+
+	// A right inherited from @famille is enough; case and spaces ignored.
+	st.setMeshRight("@famille", meshDirect, true)
+	id, _ := receive(t, e, st, "+687000003", "  MESH:Stop  ", 0)
+	c := cfg()
+	ev := lastEvent(t, st, "mesh_replies_off")
+	marie, _ := st.getContact("marie")
+	if c.Replies || c.RepliesCause != "stop" || c.RepliesBy != marie.ID || !c.RepliesAt.Equal(e.clock.now()) ||
+		ev.ID != id || ev.Level != "error" || ev.Cause != "mesh:stop" {
+		t.Fatalf("%+v %+v", c, ev)
+	}
+	var leak int
+	st.db.QueryRow(`SELECT count(*) FROM event WHERE cause LIKE '%marie%' OR cause LIKE '%687%'`).Scan(&leak)
+	if leak != 0 {
+		t.Fatal("contact dans le journal")
+	}
+	var replies int
+	st.db.QueryRow(`SELECT count(*) FROM sms`).Scan(&replies)
+	if replies != 0 {
+		t.Fatal("confirmé par SMS")
+	}
+	// Already off: nothing more to cut.
+	check("+687000001", "mesh:stop\n")
+	if countEvents(t, st, "mesh_replies_off") != 1 {
+		t.Fatal("coupé deux fois")
+	}
+	// Off by the transfer itself: still cut, even when mesh off.
+	on()
+	putSetting(st.db, meshEnabledS, "")
+	check("+687000001", "mesh:STOP", routed{"mesh_replies_off", "", "mesh:stop", 0})
+	if c := cfg(); c.Replies || c.RepliesCause != "stop" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// 027 T023: stop is a reserved name; direct is the direct right.
+func TestMeshReservedNames(t *testing.T) {
+	e, st := meshRouteEnv(t)
+	_, errOut, code := e.run(&fakePhone{}, nil, "mesh", "allow", "jeanne", "Stop")
+	if code != 2 || !strings.Contains(errOut, "nom réservé") {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	if ok, _ := meshAllowed(st.db, 1, "stop"); ok {
+		t.Fatal("droit stop")
+	}
+	if c := (meshChannel{Index: 3, Key: "direct", Name: "direct"}); !c.reserved() {
+		t.Fatal("direct non réservé")
+	}
+	if c := (meshChannel{Index: 4, Key: "stop", Name: "STOP"}); !c.reserved() {
+		t.Fatal("stop non réservé")
+	}
+	if c := (meshChannel{Index: 2, Key: "famille"}); c.reserved() {
+		t.Fatal("famille réservé")
+	}
 }

@@ -35,7 +35,13 @@ négatifs, sont les bienvenus.
 Paquets `.deb` et `.rpm` et archives pour Linux amd64, arm64 et armv7 dans
 les [releases GitHub](https://github.com/adriens/bsms/releases) (avec
 `checksums.txt`). Les releases sont **immuables** : une version publiée n'est
-jamais modifiée ; une correction donne une nouvelle version.
+jamais modifiée ; une correction donne une nouvelle version. Chaque fichier a
+une attestation de provenance (SLSA) : il a été construit par le workflow de
+release de ce dépôt, à partir du tag.
+
+```bash
+gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms
+```
 
 ```bash
 sudo apt install ./bsms_X.Y.Z_linux_amd64.deb      # Debian, Ubuntu, Raspberry Pi OS

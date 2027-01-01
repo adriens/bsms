@@ -40,6 +40,10 @@ monitor.bluez.properties = {
 	audioReconnect = 15 * time.Second
 )
 
+// audioSettle is the wait before asking for the connection again after the
+// restart of WirePlumber; tests shorten it.
+var audioSettle = 2 * time.Second
+
 // audioProcs are the processes looked for, by their comm, with their name
 // and role: server or session manager.
 var audioProcs = []struct {

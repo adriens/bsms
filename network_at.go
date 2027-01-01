@@ -107,6 +107,14 @@ func atReadNetwork(ctx context.Context, rw io.ReadWriter, step time.Duration) (n
 		pct := min(max(b, 0), 5) * 20
 		s.Battery = &pct
 	}
+	if sink, ok := ctx.Value(ownNumberKey{}).(*string); ok {
+		// Optional too: many Android phones answer an empty list.
+		nums, err := cmd("AT+CNUM")
+		if err != nil && !errors.Is(err, errATError) {
+			return s, err
+		}
+		*sink = ownNumber(nums)
+	}
 	if !s.Service {
 		return s, nil
 	}
@@ -129,6 +137,37 @@ func atReadNetwork(ctx context.Context, rw io.ReadWriter, step time.Duration) (n
 }
 
 var errATError = errors.New("ERROR")
+
+// ownNumberKey asks atReadNetwork for the number of the phone (AT+CNUM),
+// written to the *string it holds. Only bsms setup asks, to show it in its
+// closing hint: the number is never logged nor stored.
+type ownNumberKey struct{}
+
+func withOwnNumber(ctx context.Context, sink *string) context.Context {
+	return context.WithValue(ctx, ownNumberKey{}, sink)
+}
+
+var cnumRe = regexp.MustCompile(`^\+CNUM:\s*(?:"[^"]*"|[^,]*),\s*"([^"]*)"\s*,\s*(\d+)`)
+
+// ownNumber reads the first number of +CNUM: [alpha],"number",type; type
+// 145 is international. Anything else than digits gives "".
+func ownNumber(lines []string) string {
+	for _, l := range lines {
+		m := cnumRe.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		n := strings.TrimPrefix(m[1], "+")
+		if len(n) < 3 || len(n) > 20 || strings.Trim(n, "0123456789") != "" {
+			continue
+		}
+		if strings.HasPrefix(m[1], "+") || m[2] == "145" {
+			n = "+" + n
+		}
+		return n
+	}
+	return ""
+}
 
 func atFailed(cmd string, err error) error {
 	if errors.Is(err, errATError) {

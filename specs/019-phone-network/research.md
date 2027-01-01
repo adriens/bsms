@@ -127,6 +127,13 @@ le téléphone est tenu connecté par A2DP et AVRCP).
 - **Rationale** : configuration utilisateur, sans sudo, réversible, identique sous tout bureau.
   Ne rien écraser : une configuration existante des rôles est celle de l'utilisateur.
 - **Alternatives** : WirePlumber 0.4 (Lua) : consigne seulement ; modifier `/etc` (sudo, refusé).
+- **Constat réel (T030)** : après la relance, le téléphone ne revient pas de lui-même et peut
+  encore sembler connecté un instant avant de tomber. `setup` laisse donc la relance se poser
+  (2 s), puis appelle `Device1.Connect`, encore jusqu'à 15 s : le téléphone reste ensuite
+  connecté (A2DP/AVRCP), et un relevé fait pendant la connexion (< 1 s) ne la coupe pas.
+- **Numéro du téléphone** : seul `setup` passe un contexte demandant `AT+CNUM` (lecture seule,
+  facultative : une liste vide ou `ERROR` ne change rien au relevé). Le numéro n'entre jamais
+  dans `networkState`, le journal, l'API ni `--json` ; il ne sert qu'à l'exemple final.
 
 ## R11 — Mode démo
 

@@ -1,12 +1,15 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"github.com/charmbracelet/x/term"
 )
 
 var (
@@ -20,42 +23,101 @@ var interactive = func(stdin io.Reader, stderr io.Writer) bool {
 	return isTerminal(stdin) && isTerminal(stderr)
 }
 
-// prompter asks questions on out and reads the answers line by line. A
-// reading goroutine lets Ctrl+C (ctx cancelled) interrupt a pending answer.
+// prompter asks questions on out. A reading goroutine lets Ctrl+C (ctx
+// cancelled) interrupt a pending answer; it passes on what it reads as it
+// comes, so that a yes/no question can take a single key on a terminal.
 type prompter struct {
-	lines <-chan string
-	out   io.Writer
+	chunks <-chan []byte
+	buf    []byte
+	out    io.Writer
+	// raw puts the terminal in raw mode and returns how to restore it; nil
+	// off a terminal, where the answers are lines.
+	raw func() (restore func(), err error)
 }
 
 func newPrompter(in io.Reader, out io.Writer) *prompter {
-	lines := make(chan string)
+	chunks := make(chan []byte)
 	go func() {
-		defer close(lines)
-		sc := bufio.NewScanner(in)
-		for sc.Scan() {
-			lines <- sc.Text()
+		defer close(chunks)
+		b := make([]byte, 256)
+		for {
+			n, err := in.Read(b)
+			if n > 0 {
+				chunks <- bytes.Clone(b[:n])
+			}
+			if err != nil {
+				return
+			}
 		}
 	}()
-	return &prompter{lines: lines, out: out}
+	p := &prompter{chunks: chunks, out: out}
+	if f, ok := in.(*os.File); ok && term.IsTerminal(f.Fd()) {
+		p.raw = func() (func(), error) {
+			st, err := term.MakeRaw(f.Fd())
+			if err != nil {
+				return nil, err
+			}
+			return func() { _ = term.Restore(f.Fd(), st) }, nil
+		}
+	}
+	return p
+}
+
+// more waits for the next bytes typed; io.EOF at the end of input,
+// errAborted on Ctrl+C.
+func (p *prompter) more(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return errAborted
+	case c, ok := <-p.chunks:
+		if !ok {
+			return io.EOF
+		}
+		p.buf = append(p.buf, c...)
+		return nil
+	}
 }
 
 // ask shows the question and returns the trimmed answer; end of input or
 // Ctrl+C returns errAborted.
 func (p *prompter) ask(ctx context.Context, question string) (string, error) {
 	fmt.Fprint(p.out, question)
-	select {
-	case <-ctx.Done():
-	case line, ok := <-p.lines:
-		if ok {
+	for {
+		if line, ok := p.line(); ok {
+			return line, nil
+		}
+		err := p.more(ctx)
+		if err == io.EOF && len(p.buf) > 0 {
+			line := string(p.buf)
+			p.buf = nil
 			return strings.TrimSpace(line), nil
 		}
+		if err != nil {
+			fmt.Fprintln(p.out)
+			return "", errAborted
+		}
 	}
-	fmt.Fprintln(p.out)
-	return "", errAborted
 }
 
-// confirm asks a yes/no question; def is the answer to an empty line.
+// line takes a whole line typed ahead, trimmed, if there is one.
+func (p *prompter) line() (string, bool) {
+	i := bytes.IndexByte(p.buf, '\n')
+	if i < 0 {
+		return "", false
+	}
+	l := string(p.buf[:i])
+	p.buf = p.buf[i+1:]
+	return strings.TrimSpace(l), true
+}
+
+// confirm asks a yes/no question; def is the answer to an empty line. On a
+// terminal a single key answers, without Enter.
 func (p *prompter) confirm(ctx context.Context, question string, def bool) (bool, error) {
+	if p.raw != nil {
+		if restore, err := p.raw(); err == nil {
+			return p.confirmKey(ctx, question, def, restore)
+		}
+	}
 	for {
 		answer, err := p.ask(ctx, question)
 		if err != nil {
@@ -71,6 +133,50 @@ func (p *prompter) confirm(ctx context.Context, question string, def bool) (bool
 		}
 		fmt.Fprintln(p.out, "réponds o (oui) ou n (non)")
 	}
+}
+
+// confirmKey reads the answer key by key in raw mode: o, y, n or Enter
+// answer, Ctrl+C and Ctrl+D abort, any other key is ignored. The answer is
+// echoed once the terminal is restored.
+func (p *prompter) confirmKey(ctx context.Context, question string, def bool, restore func()) (bool, error) {
+	fmt.Fprint(p.out, question)
+	for {
+		for len(p.buf) == 0 {
+			if err := p.more(ctx); err != nil {
+				restore()
+				fmt.Fprintln(p.out)
+				return false, errAborted
+			}
+		}
+		k := p.buf[0]
+		p.buf = p.buf[1:]
+		yes, known, abort := keyAnswer(k, def)
+		if abort {
+			restore()
+			fmt.Fprintln(p.out)
+			return false, errAborted
+		}
+		if known {
+			restore()
+			fmt.Fprintln(p.out, map[bool]string{true: "o", false: "n"}[yes])
+			return yes, nil
+		}
+	}
+}
+
+// keyAnswer reads one key of a yes/no question.
+func keyAnswer(k byte, def bool) (yes, known, abort bool) {
+	switch k {
+	case 'o', 'O', 'y', 'Y':
+		return true, true, false
+	case 'n', 'N':
+		return false, true, false
+	case '\r', '\n':
+		return def, true, false
+	case 3, 4: // Ctrl+C, Ctrl+D
+		return false, false, true
+	}
+	return false, false, false
 }
 
 // confirmGroupSend lists the recipients of a group send on the prompter

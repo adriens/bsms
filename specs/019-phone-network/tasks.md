@@ -105,6 +105,13 @@ temporaire, sans aucun effet réel.
 - [ ] T030 Expériences réelles en lecture seule (identifiants masqués) : UUID de `ConnectProfile` (AG ou HF), réponse COPS sans CMER, durée avant fermeture RFCOMM ; ajuster T010 si besoin
 - [ ] T031 Validation manuelle selon quickstart.md
 
+## Phase 8 : Retours du premier essai réel
+
+- [X] T032 `setup.go` : après la relance de WirePlumber, demander la connexion jusqu'à ce qu'elle tienne (`waitConnected`, `audioSettle`), test dans `setup_test.go`
+- [X] T033 [P] `network_at.go` : `AT+CNUM` sur demande (`withOwnNumber`, `ownNumber`) ; `setup.go` : exemple final avec le numéro du téléphone (FR-016), tests
+- [X] T034 [P] `wizard.go` : réponse d'une touche en mode brut (`confirmKey`, `keyAnswer`), lecture octet par octet ; `setup.go` : choix du téléphone adapté (FR-017), `TestConfirmKey`
+- [X] T035 [P] `setup.go` : fin des adresses Bluetooth masquée (FR-018), tests ; README et aide de `setup`
+
 ---
 
 ## Dependencies

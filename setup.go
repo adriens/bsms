@@ -124,6 +124,8 @@ type setupReport struct {
 	Folders    []string         `json:"folders,omitempty"`
 	Conditions []setupCondition `json:"conditions"`
 	Next       []string         `json:"next,omitempty"`
+
+	number string // of the phone, for the closing hint only: never in JSON
 }
 
 // setupError is an incomplete setup: exit code 1, with its report.
@@ -162,8 +164,11 @@ func newSetupCmd(a *app) *cobra.Command {
 			"après Entrée. Il ne lance jamais sudo, n'installe rien et n'envoie aucun SMS.\n\n" +
 			"Si le service audio (WirePlumber 0.5 ou plus) réserve le profil mains-libres, il propose\n" +
 			"[o/N] de le libérer : fichier ~/.config/wireplumber/wireplumber.conf.d/51-bsms-reseau.conf\n" +
-			"puis relance de WirePlumber (le téléphone se déconnecte quelques secondes). Le poste ne sert\n" +
+			"puis relance de WirePlumber ; le téléphone se déconnecte, bsms le reconnecte. Le poste ne sert\n" +
 			"plus de kit mains-libres ; supprimer le fichier et relancer WirePlumber pour revenir en arrière.\n\n" +
+			"Les questions [o/N] et [O/n] se répondent d'une touche, sans Entrée. La fin des adresses\n" +
+			"Bluetooth est masquée (sortie faite pour être partagée), sauf dans export BSMS_DEVICE=….\n" +
+			"L'exemple final utilise le numéro du téléphone s'il le donne (affiché seulement).\n\n" +
 			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
 			"Codes de sortie : 0 installation complète, 1 incomplète ou abandon, 2 usage.",
 		Example: "  bsms setup\n" +
@@ -225,6 +230,7 @@ type setupRun struct {
 	netTried, netOffered bool
 	net                  networkState
 	netErr               error
+	number               string // of the phone (AT+CNUM), often unknown
 }
 
 var errSetupIncomplete = errors.New("installation incomplète")
@@ -440,7 +446,7 @@ func (r *setupRun) readNetwork(ctx context.Context) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, networkTimeout)
 	defer cancel()
-	r.net, r.netErr = nr.readNetwork(sctx, r.device)
+	r.net, r.netErr = nr.readNetwork(withOwnNumber(sctx, &r.number), r.device)
 	if r.netErr != nil {
 		stepf(r.a.verbose, "réseau : %v", r.netErr)
 	}
@@ -486,27 +492,28 @@ func (r *setupRun) offerFree(ctx context.Context) bool {
 	return true
 }
 
-// waitConnected waits up to 15 s for the phone to come back after the
-// restart of the audio service, then asks for the connection.
+// waitConnected gives the phone back its connection after the restart of
+// the audio service: the phone does not come back by itself (T030), and it
+// may still look connected for a moment before dropping. So bsms lets the
+// restart settle, then asks for the connection, again until it holds or
+// 15 s have passed.
 func (r *setupRun) waitConnected(ctx context.Context) {
 	deadline := time.Now().Add(audioReconnect)
-	for time.Now().Before(deadline) {
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(audioSettle):
 		}
 		sctx, cancel := r.step(ctx)
-		cur, err := r.bt.setupState(sctx)
+		err := r.bt.connect(sctx, r.device)
 		cancel()
-		if d, ok := cur.find(r.device); err == nil && ok && d.Connected {
+		if err == nil || time.Now().After(deadline) {
+			if err != nil {
+				stepf(r.a.verbose, "reconnexion : %v", err)
+			}
 			return
 		}
-	}
-	sctx, cancel := r.step(ctx)
-	defer cancel()
-	if err := r.bt.connect(sctx, r.device); err != nil {
-		stepf(r.a.verbose, "reconnexion : %v", err)
 	}
 }
 
@@ -700,13 +707,13 @@ func (r *setupRun) waitEnter(ctx context.Context) error {
 
 // choosePhone keeps a paired phone or pairs a new one (FR-013).
 func (r *setupRun) choosePhone(ctx context.Context, st setupState) error {
-	out, d := r.ask.out, r.a.show()
+	out := r.ask.out
 	list := candidates(st)
 	switch len(list) {
 	case 0:
 	case 1:
 		p := list[0]
-		keep, err := r.ask.confirm(ctx, fmt.Sprintf("Téléphone appairé : %s (%s). Le garder ? [O/n] ", p.Name, d.mac(p.Address)), true)
+		keep, err := r.ask.confirm(ctx, fmt.Sprintf("Téléphone appairé : %s (%s). Le garder ? [O/n] ", p.Name, maskMAC(p.Address)), true)
 		if err != nil {
 			return err
 		}
@@ -717,7 +724,7 @@ func (r *setupRun) choosePhone(ctx context.Context, st setupState) error {
 	default:
 		fmt.Fprintln(out, "Téléphones appairés :")
 		for i, p := range list {
-			fmt.Fprintf(out, "  %d) %s (%s)\n", i+1, p.Name, d.mac(p.Address))
+			fmt.Fprintf(out, "  %d) %s (%s)\n", i+1, p.Name, maskMAC(p.Address))
 		}
 		fmt.Fprintf(out, "  %d) appairer un nouveau téléphone\n", len(list)+1)
 		for {
@@ -771,7 +778,7 @@ func (r *setupRun) pairNew(ctx context.Context) error {
 // chooses one and stops it (research R2). The unknown devices are listed
 // after the search. An empty result means nothing chosen.
 func (r *setupRun) search(ctx context.Context) (nearbyDevice, error) {
-	out, d := r.ask.out, r.a.show()
+	out := r.ask.out
 	sctx, cancel := context.WithTimeout(ctx, r.scan)
 	defer cancel()
 	found := make(chan nearbyDevice, 64)
@@ -790,7 +797,7 @@ func (r *setupRun) search(ctx context.Context) (nearbyDevice, error) {
 		if dev.Kind == kindUnknown {
 			name += " — type inconnu"
 		}
-		fmt.Fprintf(out, "  %d) %s (%s)\n", len(listed), name, d.mac(dev.Address))
+		fmt.Fprintf(out, "  %d) %s (%s)\n", len(listed), name, maskMAC(dev.Address))
 	}
 	add := func(dev nearbyDevice) {
 		key := strings.ToUpper(dev.Address)
@@ -822,13 +829,35 @@ func (r *setupRun) search(ctx context.Context) (nearbyDevice, error) {
 		return nearbyDevice{}, false
 	}
 	eof := false
+	// choose takes a typed number; ok when it names a listed phone.
+	choose := func(line string) (nearbyDevice, bool) {
+		if line == "" {
+			return nearbyDevice{}, false
+		}
+		n, err := strconv.Atoi(line)
+		if err != nil || n < 1 {
+			fmt.Fprintln(out, "numéro invalide")
+			return nearbyDevice{}, false
+		}
+		pending = n
+		return pick()
+	}
 scan:
 	for {
 		// A line is read only when there is a phone to choose and no number
 		// waiting: the answers typed ahead stay for the next questions.
-		var lines <-chan string
-		if !eof && pending == 0 && len(listed) > 0 {
-			lines = r.ask.lines
+		var chunks <-chan []byte
+		if pending == 0 && len(listed) > 0 {
+			if line, ok := r.ask.line(); ok {
+				if dev, ok := choose(line); ok {
+					stop()
+					return dev, nil
+				}
+				continue
+			}
+			if !eof {
+				chunks = r.ask.chunks
+			}
 		}
 		select {
 		case dev := <-found:
@@ -837,25 +866,15 @@ scan:
 				stop()
 				return dev, nil
 			}
-		case line, ok := <-lines:
+		case c, ok := <-chunks:
 			if !ok {
 				eof = true
+				if len(r.ask.buf) > 0 {
+					r.ask.buf = append(r.ask.buf, '\n')
+				}
 				continue
 			}
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			n, err := strconv.Atoi(line)
-			if err != nil || n < 1 {
-				fmt.Fprintln(out, "numéro invalide")
-				continue
-			}
-			pending = n
-			if dev, ok := pick(); ok {
-				stop()
-				return dev, nil
-			}
+			r.ask.buf = append(r.ask.buf, c...)
 		case err := <-done:
 			if err != nil && ctx.Err() == nil {
 				return nearbyDevice{}, fmt.Errorf("recherche impossible : %w", err)
@@ -903,9 +922,9 @@ scan:
 // pairOne pairs dev, the code being checked in the terminal. ok is false
 // when the pairing failed or was refused: nothing is left half paired.
 func (r *setupRun) pairOne(ctx context.Context, dev nearbyDevice) (ok bool, err error) {
-	out, mac := r.ask.out, r.a.show().mac(dev.Address)
+	out, mac := r.ask.out, maskMAC(dev.Address)
 	fmt.Fprintf(out, "Appairage de %s (%s)… accepte la demande sur le téléphone.\n", cmpOr(dev.Name, "(sans nom)"), mac)
-	stepf(r.a.verbose, "appairage de %s", display{true}.mac(dev.Address))
+	stepf(r.a.verbose, "appairage de %s", maskMAC(dev.Address))
 	shown := ""
 	prompts := pairPrompts{
 		confirm: func(ctx context.Context, passkey uint32) bool {
@@ -952,6 +971,7 @@ func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
 			rep.Folders = []string{}
 		}
 		rep.Next = []string{"bsms send", "bsms inbox"}
+		rep.number = r.number
 		if serveUnitInstalled() {
 			rep.Next = append(rep.Next, setupServeCmd)
 		}
@@ -984,14 +1004,17 @@ func userUnitDirs() []string {
 	return dirs
 }
 
-// writeSetup writes the report for a human (contracts/cli.md).
+// writeSetup writes the report for a human (contracts/cli.md). setup
+// always masks the end of the Bluetooth addresses, its output being the one
+// shared to ask for help; only the export line, meant to be copied, shows
+// the address whole (--mask aside).
 func writeSetup(w io.Writer, d display, r setupReport) {
 	st := humanStyles(w)
 	for _, c := range r.Conditions {
 		title := c.Title
 		switch {
 		case c.ID == condPhone && c.detail != "":
-			title += " : " + c.detail + " (" + d.mac(r.Device) + ")"
+			title += " : " + c.detail + " (" + maskMAC(r.Device) + ")"
 		case c.detail != "" && c.ID == condAdapter:
 			title += " " + c.detail
 		case c.detail != "":
@@ -1015,7 +1038,13 @@ func writeSetup(w io.Writer, d display, r setupReport) {
 	}
 	printHuman(w)
 	printHuman(w, "Installation terminée. Essaie :")
-	printHuman(w, "  bsms send +687000001 \"Bonjour\"")
+	// The phone's own number makes a real first try (an SMS to oneself);
+	// masked, the fictitious example is clearer than a masked number.
+	example := "+687000001"
+	if r.number != "" && !d.masked {
+		example = r.number
+	}
+	printHuman(w, "  bsms send "+example+" \"Bonjour\"")
 	printHuman(w, "  bsms inbox")
 	for _, n := range r.Next {
 		switch {

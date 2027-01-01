@@ -126,3 +126,23 @@ func TestATOperatorCleaned(t *testing.T) {
 		t.Errorf("bornes : %+v", s)
 	}
 }
+
+func TestATOwnNumber(t *testing.T) {
+	for _, c := range []struct{ resp, want string }{
+		{"\r\n+CNUM: ,\"+687000009\",145,,4\r\n\r\nOK\r\n", "+687000009"},
+		{"\r\n+CNUM: \"Moi\",\"687000009\",145\r\n\r\nOK\r\n", "+687000009"},
+		{"\r\n+CNUM: ,\"0612345678\",129\r\n\r\nOK\r\n", "0612345678"},
+		{"\r\nOK\r\n", ""},
+		{"\r\nERROR\r\n", ""},
+		{"\r\n+CNUM: ,\"abc\",129\r\n\r\nOK\r\n", ""},
+	} {
+		script := atScript("0,0,1,4,0,3,0", "\r\n+COPS: 0,0,\"X\"\r\n\r\nOK\r\n")
+		script["AT+CNUM"] = c.resp
+		conn, _ := atPhone(t, script)
+		var number string
+		s, err := atReadNetwork(withOwnNumber(context.Background(), &number), conn, time.Second)
+		if err != nil || number != c.want || s.Operator != "X" {
+			t.Errorf("%q : %q, %+v, %v", c.resp, number, s, err)
+		}
+	}
+}

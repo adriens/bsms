@@ -281,7 +281,7 @@ func TestSetupCompleteOffTerminal(t *testing.T) {
 	bt.st.Paired[0].Connected = false
 	out, _, code := e.run(setupPhone(bt), nil, "setup")
 	for _, want := range []string{
-		"✓ Service Bluetooth", "✓ Adaptateur hci0", "✓ Téléphone : Téléphone de test (" + testPhone + ")",
+		"✓ Service Bluetooth", "✓ Adaptateur hci0", "✓ Téléphone : Téléphone de test (AA:BB:CC:••:••:••)",
 		"! Connecté : non connecté", "✓ Accès aux messages (dossiers : inbox, outbox, sent)",
 		"Installation terminée", "bsms inbox",
 	} {
@@ -376,7 +376,7 @@ func TestSetupPairNewPhone(t *testing.T) {
 	if code != 0 || !slices.Equal(bt.done(), want) {
 		t.Fatalf("code %d, actions %q :\n%s%s", code, bt.done(), out, errOut)
 	}
-	for _, s := range []string{"✓ Bluetooth du PC allumé", "1) Téléphone voisin (" + testNear + ")",
+	for _, s := range []string{"✓ Bluetooth du PC allumé", "1) Téléphone voisin (11:22:33:••:••:••)",
 		"Code d'appairage : 123456", "✓ téléphone appairé", "✓ téléphone marqué de confiance"} {
 		if !strings.Contains(errOut, s) {
 			t.Errorf("%q absent :\n%s", s, errOut)
@@ -384,6 +384,10 @@ func TestSetupPairNewPhone(t *testing.T) {
 	}
 	if !strings.Contains(out, "✓ Téléphone : Téléphone voisin") || !strings.Contains(out, "Installation terminée") {
 		t.Errorf("résumé :\n%s", out)
+	}
+	// setup masks the end of the addresses, its output being shared.
+	if strings.Contains(out+errOut, testNear) {
+		t.Errorf("adresse complète affichée :\n%s%s", out, errOut)
 	}
 	if bt.discovering {
 		t.Error("recherche non arrêtée")
@@ -604,11 +608,15 @@ type netPhone struct {
 	mu      sync.Mutex
 	results []func() (networkState, error)
 	reads   int
+	number  string // answered to AT+CNUM
 }
 
-func (p *netPhone) readNetwork(context.Context, string) (networkState, error) {
+func (p *netPhone) readNetwork(ctx context.Context, _ string) (networkState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if sink, ok := ctx.Value(ownNumberKey{}).(*string); ok {
+		*sink = p.number
+	}
 	r := p.results[min(p.reads, len(p.results)-1)]
 	p.reads++
 	return r()
@@ -647,7 +655,10 @@ func fakeAudio(t *testing.T) (string, *int, func()) {
 		t.Fatal(err)
 	}
 	restarts := 0
+	settle := audioSettle
+	t.Cleanup(func() { audioSettle = settle })
 	install := func() {
+		audioSettle = time.Millisecond
 		probes.procRoot = proc
 		probes.userSystemd = func() bool { return true }
 		probes.restartAudio = func(context.Context) error { restarts++; return nil }
@@ -674,6 +685,23 @@ func TestSetupNetwork(t *testing.T) {
 	out, _, code := env().run(withNet(setupPhone(readyBT()), netOK), nil, "setup")
 	if code != 0 || !strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
 		t.Errorf("relevé : code %d :\n%s", code, out)
+	}
+
+	// The phone's own number in the closing hint, never in JSON nor masked.
+	withNumber := func() *fakePhone {
+		f := withNet(setupPhone(readyBT()), netOK)
+		f.wrap.(*netPhone).number = "+687000009"
+		return f
+	}
+	if out, _, _ := env().run(withNumber(), nil, "setup"); !strings.Contains(out, `bsms send +687000009 "Bonjour"`) {
+		t.Errorf("numéro du téléphone absent :\n%s", out)
+	}
+	if out, _, _ := env().run(withNumber(), nil, "setup", "--mask"); strings.Contains(out, "687000009") ||
+		!strings.Contains(out, `bsms send +687000001 "Bonjour"`) {
+		t.Errorf("masqué :\n%s", out)
+	}
+	if out, _, _ := env().run(withNumber(), nil, "setup", "--json"); strings.Contains(out, "687000009") {
+		t.Errorf("numéro dans le JSON :\n%s", out)
 	}
 
 	// Off a terminal: reported, nothing written.
@@ -704,6 +732,10 @@ func TestSetupNetwork(t *testing.T) {
 	if code != 0 || err != nil || string(raw) != wireplumberConf || *restarts != 1 || reads(p) != 2 ||
 		!strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
 		t.Errorf("libération : code %d, relances %d, relevés %d, %v :\n%s%s", code, *restarts, reads(p), err, out, errOut)
+	}
+	// The phone does not come back by itself: setup asks for the connection.
+	if !slices.Contains(p.setup.done(), "connect "+testPhone) {
+		t.Errorf("reconnexion non demandée : %q", p.setup.done())
 	}
 
 	// The roles are now set by a user file: no second offer.

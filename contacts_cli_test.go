@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,16 +279,12 @@ func TestGroupWizard(t *testing.T) {
 
 	// A member removed while the wizard waits for the confirmation.
 	st := e.open()
-	lines := make(chan string, 4)
-	for _, l := range []string{"amis", "", "paul", "o"} {
-		lines <- l
-	}
 	out2 := &onWrite{trigger: "Enregistrer", fn: func() {
 		if _, err := st.removeContact("paul"); err != nil {
 			t.Error(err)
 		}
 	}}
-	if _, err := groupWizard(t.Context(), &prompter{lines: lines, out: out2}, display{}, st); err == nil ||
+	if _, err := groupWizard(t.Context(), newPrompter(strings.NewReader("amis\n\npaul\no\n"), out2), display{}, st); err == nil ||
 		!strings.Contains(err.Error(), "contact introuvable : paul") {
 		t.Errorf("membre disparu : %v", err)
 	}
@@ -436,5 +434,42 @@ func TestContactFieldsCLI(t *testing.T) {
 	e.mustRun(f, nil, "contact", "edit", "jeanne", "--sms-opt-out=false")
 	if m := decode(t, e.mustRun(f, nil, "contact", "show", "jeanne", "--json"))["contact"].(map[string]any); m["sms_opt_out"] != false || m["sms_opt_out_at"] != nil {
 		t.Errorf("refus levé : %v", m)
+	}
+}
+
+// On a terminal a yes/no question takes a single key, without Enter.
+func TestConfirmKey(t *testing.T) {
+	for _, c := range []struct {
+		keys    string
+		def     bool
+		want    []bool
+		aborted bool
+	}{
+		{keys: "o", want: []bool{true}},
+		{keys: "N", def: true, want: []bool{false}},
+		{keys: "\r", def: true, want: []bool{true}},
+		{keys: "\r", want: []bool{false}},
+		{keys: "x\x1b[Ay", want: []bool{true}},
+		{keys: "on", want: []bool{true, false}},
+		{keys: "\x03", aborted: true},
+		{keys: "", aborted: true},
+	} {
+		var out strings.Builder
+		p := newPrompter(strings.NewReader(c.keys), &out)
+		restored := 0
+		p.raw = func() (func(), error) { return func() { restored++ }, nil }
+		var got []bool
+		var err error
+		for range max(len(c.want), 1) {
+			var yes bool
+			if yes, err = p.confirm(t.Context(), "? ", c.def); err != nil {
+				break
+			}
+			got = append(got, yes)
+		}
+		if c.aborted != errors.Is(err, errAborted) || !c.aborted && !slices.Equal(got, c.want) ||
+			restored != max(len(c.want), 1) {
+			t.Errorf("%q : %v, %v, restauré %d fois, %q", c.keys, got, err, restored, out.String())
+		}
 	}
 }

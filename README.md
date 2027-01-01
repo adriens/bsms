@@ -90,7 +90,7 @@ vérifie chaque condition dans l'ordre et guide jusqu'au premier envoi, sans
 ✓ Service de transfert (obexd)
 ✓ Adaptateur hci0
 ✓ Adaptateur allumé
-✓ Téléphone : Téléphone de test (AA:BB:CC:DD:EE:FF)
+✓ Téléphone : Téléphone de test (AA:BB:CC:••:••:••)
 ✓ Accès aux messages annoncé
 ✓ Appareil de confiance
 ✓ Connecté
@@ -110,10 +110,21 @@ Installation terminée. Essaie :
 - Ce qui demande des droits (paquet manquant, service arrêté, Bluetooth
   bloqué) est expliqué avec la commande à lancer pour sa distribution ; Entrée
   revérifie, « n » abandonne.
+- Les questions `[o/N]` et `[O/n]` se répondent d'une seule touche, sans
+  Entrée (Entrée donne la réponse en majuscule) ; hors terminal, une ligne est
+  lue. Les confirmations qui effacent, envoient à un groupe ou valident un code
+  d'appairage demandent toujours de taper `o` puis Entrée.
+- La fin de l'adresse Bluetooth est toujours masquée (`AA:BB:CC:••:••:••`),
+  pour partager la sortie sans l'identifiant du téléphone ; seule la ligne
+  `export BSMS_DEVICE=…`, faite pour être copiée, la montre entière (`bsms
+  devices` aussi).
+- Si le téléphone donne son propre numéro, l'exemple final l'utilise : un SMS
+  à soi-même fait un premier essai réel. Ce numéro n'est qu'affiché, jamais
+  enregistré ni dans `--json` ; avec `--mask`, l'exemple reste fictif.
 - Il lit enfin le réseau du téléphone : condition facultative, qui ne rend
   jamais l'installation incomplète. Si le service audio réserve le profil
-  mains-libres, il propose de le libérer (voir [Réseau du
-  téléphone](#réseau-du-téléphone)).
+  mains-libres, il propose de le libérer puis reconnecte le téléphone (voir
+  [Réseau du téléphone](#réseau-du-téléphone)).
 - Relancer `bsms setup` reprend là où il s'était arrêté ; déjà prêt, il se
   contente de le confirmer. Un appairage n'est supprimé qu'après confirmation.
 - Hors terminal (ou avec `--json`), il ne pose aucune question et ne modifie
@@ -639,7 +650,8 @@ monitor.bluez.properties = {
 ```
 
 puis relance WirePlumber (`systemctl --user restart wireplumber`) : le
-téléphone se déconnecte quelques secondes, une seule fois. Le PC ne sert plus
+téléphone se déconnecte, une seule fois ; il ne revient pas de lui-même, bsms
+le reconnecte (sinon : `bluetoothctl connect <adresse>`). Le PC ne sert plus
 de kit mains-libres pour les appels ; la musique et les autres profils ne
 changent pas. **Retour arrière** :
 

@@ -139,13 +139,21 @@ func readNetworkConfig(q querier) (networkConfig, error) {
 	return c, err
 }
 
-// signalBars draws the signal 0 to 5 on four bars.
+// signalLevel turns the HFP signal (0 to 5) into the phone's bars (0 to 4):
+// Android sends 0 without network, else its own level (0 to 4) + 1.
+func signalLevel(n int) int {
+	return min(max(n-1, 0), 4)
+}
+
+// signalText is the signal as shown by the phone, e.g. "▂▄▆_ 3/4".
+func signalText(n int) string {
+	return signalBars(n) + " " + strconv.Itoa(signalLevel(n)) + "/4"
+}
+
+// signalBars draws the signal 0 to 5 on four bars, like the phone.
 func signalBars(n int) string {
 	bars := []rune("▂▄▆█")
-	lit := (n*4 + 4) / 5 // 0→0, 1→1, 2→2, 3→3, 4→4, 5→4
-	if n >= 5 {
-		lit = 4
-	}
+	lit := signalLevel(n)
 	out := make([]rune, 4)
 	for i := range out {
 		out[i] = '_'
@@ -169,7 +177,7 @@ func (s networkState) summary() string {
 	if s.Operator != "" {
 		parts = append(parts, s.Operator)
 	}
-	parts = append(parts, fmt.Sprintf("signal %d/5", s.Signal))
+	parts = append(parts, fmt.Sprintf("signal %d/4", signalLevel(s.Signal)))
 	if s.Roaming {
 		parts = append(parts, "itinérance")
 	}

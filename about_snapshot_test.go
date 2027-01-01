@@ -260,7 +260,7 @@ func TestAboutNetwork(t *testing.T) {
 		n["stale"] != nil || n["reason"] != nil {
 		t.Errorf("network : %v", n)
 	}
-	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "Démo Télécom · ▂▄▆█ 4/5 · il y a") {
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "Démo Télécom · ▂▄▆_ 3/4 · il y a") {
 		t.Errorf("ligne réseau : %q", out)
 	}
 

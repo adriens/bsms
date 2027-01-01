@@ -23,6 +23,8 @@
 - Q: Comment répondre naturellement si les canaux sont exclus ? → A: bsms transfère aussi les SMS en message direct aux nœuds de confiance ; répondre dans cette conversation directe vise l'expéditeur du SMS.
 - Q: Connexion au nœud pendant `serve` : permanente ou périodique ? → A: Permanente, uniquement au nœud de bsms (`mesh.node`, celui de la maison), pendant que `bsms serve` tourne avec les réponses actives. bsms ne se connecte jamais aux nœuds de confiance (le nœud de poche de l'utilisateur reste à son appli). Amendement de la constitution (principe I, 1.5.0) : connexion sortante permanente permise dans ce cas, toujours sans écoute de port.
 - Q: Quels SMS sont transférés en message direct ? → A: Un nouveau préfixe `mesh:` sans canal (`mesh: Tu es bien arrivé ?`) : transfert en direct aux nœuds de confiance seulement. `mesh:<canal>` reste le transfert sur un canal de la 025, inchangé.
+- Q: Préfixe pour écrire à un contact : `sms:paul` ou `bsms:paul` ? → A: `sms:paul`, symétrique de `mesh:` (le préfixe dit où va le message) ; `bsms:` reste libre pour d'éventuelles commandes futures.
+- Q: Quels accusés ? → A: Trois niveaux : l'accusé radio natif du message direct (le nœud de la maison l'a reçu), une réaction emoji sur le message de l'utilisateur (⏳ en file, ✅ accepté par le téléphone), et un texte court seulement en cas de refus ou d'échec, avec la cause. Les accusés passent avant la file mesh et hors de son plafond horaire.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -32,14 +34,14 @@ L'utilisateur a déclaré son nœud de poche comme nœud de confiance. Maman env
 
 **Why this priority**: c'est le besoin exprimé (répondre à ce qu'on vient de lire), avec le destinataire déduit sans rien taper et un émetteur prouvé.
 
-**Independent Test**: sur le banc sans matériel, le nœud B (celui de l'appli) est déclaré de confiance. Un SMS fictif `mesh: Tu es bien arrivé ?` de `Maman` est transféré en direct à B. Depuis l'appli, on répond : un SMS vers le numéro fictif de Maman est mis dans la file SMS (téléphone simulé en test, aucun SMS réel), et un accusé revient dans la conversation.
+**Independent Test**: sur le banc sans matériel, le nœud B (celui de l'appli) est déclaré de confiance. Un SMS fictif `mesh: Tu es bien arrivé ?` de `Maman` est transféré en direct à B. Depuis l'appli, on répond : un SMS vers le numéro fictif de Maman est mis dans la file SMS (téléphone simulé en test, aucun SMS réel), et la réaction ⏳ apparaît sur la réponse.
 
 **Acceptance Scenarios**:
 
 1. **Given** un SMS de Maman transféré en direct au nœud de confiance, **When** l'utilisateur y répond dans l'appli, **Then** un SMS « Oui, tout va bien » est mis en file vers Maman et envoyé dès que possible, et le journal relie la réponse au SMS d'origine.
 2. **Given** une réponse à un morceau `2/3` d'un message transféré, **When** elle arrive, **Then** elle vise le même contact que le message entier.
 3. **Given** une réponse à un message que bsms n'a pas envoyé, ou trop ancien, **When** elle arrive, **Then** aucun SMS ne part, un avertissement est journalisé et l'accusé dit pourquoi.
-4. **Given** un SMS parti, **When** le téléphone l'a accepté, **Then** un court accusé arrive dans la conversation directe (`✓ SMS à Maman`) ; sinon l'accusé dit pourquoi (`⏳ SMS à Maman en file : téléphone injoignable`, `✗ …`).
+4. **Given** une réponse acceptée par bsms, **When** le SMS est mis en file puis accepté par le téléphone, **Then** l'appli montre sur le message de l'utilisateur l'accusé radio, puis la réaction ⏳, puis ✅ ; si le SMS échoue ou reste au résultat inconnu, la réaction devient ❌ et un texte court donne la cause (`✗ SMS à Maman : résultat inconnu, vérifier avant de renvoyer`).
 5. **Given** la même réponse reçue deux fois, **When** la seconde arrive, **Then** aucun second SMS ne part.
 6. **Given** un contact sans droit au direct, ou aucun nœud de confiance, **When** il envoie `mesh: …`, **Then** rien n'est transféré et un avertissement dit pourquoi ; aucun SMS de réponse ne lui est envoyé.
 
@@ -55,7 +57,7 @@ Sans message auquel répondre, l'utilisateur écrit en direct au nœud de bsms :
 
 **Acceptance Scenarios**:
 
-1. **Given** un contact `paul` avec un numéro, **When** `sms:paul J'arrive vers 18 h` arrive en direct d'un nœud de confiance, **Then** un SMS « J'arrive vers 18 h » part vers Paul et un accusé revient.
+1. **Given** un contact `paul` avec un numéro, **When** `sms:paul J'arrive vers 18 h` arrive en direct d'un nœud de confiance, **Then** un SMS « J'arrive vers 18 h » part vers Paul, avec les réactions ⏳ puis ✅ sur le message.
 2. **Given** un alias inconnu ou ambigu, un numéro brut ou un groupe, **When** `sms:<cible> …` arrive, **Then** aucun SMS ne part, un avertissement est journalisé et l'accusé dit pourquoi (pour un alias introuvable, au plus 3 alias proches).
 3. **Given** `sms:paul` sans texte, **When** il arrive, **Then** rien ne part (texte vide).
 4. **Given** un message direct sans préfixe `sms:` qui n'est pas une réponse, **When** il arrive, **Then** rien ne part et l'accusé rappelle l'usage (`répondre à un SMS transféré, ou sms:<alias> <texte>`).
@@ -111,7 +113,11 @@ L'utilisateur déclare son nœud (`bsms mesh trust !abcd1234`), vérifie l'empre
 - **FR-009**: Un même message mesh (même nœud émetteur, même identifiant de paquet) MUST produire au plus un SMS, même reçu plusieurs fois ou après un redémarrage.
 - **FR-010**: bsms MUST NOT traiter comme réponse ses propres messages (transferts, accusés).
 - **FR-011**: Les SMS nés du mesh MUST être plafonnés à 10 par heure glissante par défaut (réglable de 1 à 60). Au-delà, les messages sont refusés (pas mis en attente), avec un avertissement une seule fois par blocage.
-- **FR-012**: Pour chaque message direct d'un nœud de confiance, bsms MUST renvoyer un accusé court en message direct, en réponse à ce message : accepté par le téléphone, en file (cause) ou refusé (cause). Aucun accusé n'est envoyé à un nœud non de confiance ni pour un message de canal. Les accusés passent par la file mesh (espacement, plafond).
+- **FR-012**: Pour chaque message direct d'un nœud de confiance, bsms MUST accuser réception sur trois niveaux :
+  - **radio** : l'accusé natif du message direct (le nœud de la maison l'a reçu), quel que soit le résultat ;
+  - **réaction** emoji sur le message de l'utilisateur : ⏳ dès que le SMS est mis en file, ✅ quand le téléphone l'a accepté (jamais présenté comme une livraison, principe III), ❌ en cas d'échec ou de résultat inconnu ;
+  - **texte** court, en réponse au message, **seulement en cas de refus ou d'échec**, avec la cause (réponses désactivées, destinataire introuvable ou ambigu et au plus 3 alias proches, texte vide, plafond atteint, échec, résultat inconnu).
+  Un doublon ne produit aucun nouvel accusé. Aucun accusé (ni réaction ni texte) n'est envoyé à un nœud non de confiance, pour un message non authentifié ou pour un message de canal. Les accusés passent avant les autres messages de la file mesh et ne comptent pas dans son plafond horaire ; ils restent soumis à l'espacement minimal entre deux messages.
 - **FR-013**: Les réponses MUST être désactivées par défaut, s'activer et se désactiver explicitement (syntaxe au choix du plan), et s'arrêter avec le transfert (`mesh off`, échéance). `bsms mesh status` MUST montrer leur état, les nœuds de confiance, le nombre de SMS nés du mesh sur l'heure et le plafond. `bsms mesh on` avec réponses actives MUST avertir s'il n'y a aucun nœud de confiance.
 - **FR-014**: bsms MUST conserver le lien entre chaque message transféré en direct (chaque morceau `k/n`) et le SMS d'origine aussi longtemps que le journal, pour reconnaître une réponse. Une réponse à un message plus ancien est refusée.
 - **FR-015**: Chaque message direct reçu, SMS mis en file, refus (cause : réponses inactives, nœud non autorisé, clé changée, non chiffré, destinataire introuvable ou ambigu, plafond, texte vide, doublon) et accusé MUST être un événement du journal de la famille `mesh_`, avec le nœud émetteur et le contact, **sans le texte** (principe II). Les refus sont au niveau avertissement.
@@ -131,17 +137,18 @@ L'utilisateur déclare son nœud (`bsms mesh trust !abcd1234`), vérifie l'empre
 
 ### Measurable Outcomes
 
-- **SC-001**: Sur le banc sans matériel, une réponse écrite dans l'appli à un SMS transféré en direct produit un SMS en file vers le bon contact en moins de 15 s, et l'accusé apparaît dans la conversation.
+- **SC-001**: Sur le banc sans matériel, une réponse écrite dans l'appli à un SMS transféré en direct produit un SMS en file vers le bon contact en moins de 15 s, et la réaction ⏳ apparaît sur le message dans l'appli.
 - **SC-002**: 100 % des messages qui ne viennent pas d'un nœud de confiance authentifié (canal, nœud inconnu, clé changée, message non chiffré par clé publique) ne produisent aucun SMS ni accusé.
 - **SC-003**: 100 % des messages sans destinataire sûr (alias inconnu ou ambigu, numéro brut, groupe, réponse non reconnue) ne produisent aucun SMS.
 - **SC-004**: Un même message reçu 2 fois ou plus produit exactement un SMS, y compris à travers un redémarrage de `bsms serve`.
 - **SC-005**: Avec le plafond par défaut, pas plus de 10 SMS nés du mesh en une heure glissante.
 - **SC-006**: Aucun texte de message dans les journaux, événements ou réponses API.
-- **SC-007**: Aucune boucle : un SMS transféré puis une réponse produisent exactement un message direct par nœud de confiance, un SMS et un accusé.
+- **SC-007**: Aucune boucle : un SMS transféré puis une réponse produisent exactement un message direct par nœud de confiance, un SMS et ses réactions (⏳ puis ✅ ou ❌), sans aucun texte d'accusé en cas de succès.
 
 ## Assumptions
 
 - Les nœuds de l'utilisateur et celui de bsms ont un firmware Meshtastic 2.5 ou plus (messages directs chiffrés par clé publique). Le nœud de bsms transmet à bsms, pour chaque message direct reçu, l'indication du chiffrement par clé publique et la clé de l'émetteur ; c'est à vérifier au plan sur le banc.
+- L'appli Meshtastic affiche les réactions emoji (tapback) sur un message et l'accusé radio d'un message direct ; à vérifier au plan sur le banc. Une appli qui n'affiche pas les réactions montre au moins l'accusé radio et les textes de refus.
 - La fonction « répondre » de l'appli Meshtastic indique l'identifiant du message visé ; une réponse faite en recopiant le texte n'est pas reconnue (utiliser `sms:<alias>`).
 - L'émetteur étant authentifié comme l'utilisateur lui-même, tout contact du carnet avec un numéro peut être destinataire ; aucun droit par contact n'est exigé en plus (les droits de la 025 restent ceux du sens SMS → mesh).
 - Les SMS nés du mesh partent du téléphone relié à bsms, donc du numéro de l'utilisateur. Le texte part tel quel, sans signature ajoutée.

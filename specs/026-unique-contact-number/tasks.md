@@ -34,25 +34,25 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 ### Tests
 
-- [ ] T005 [P] [US1] Tests dans contacts_test.go :
+- [X] T005 [P] [US1] Tests dans contacts_test.go :
   - add et edit refusés pour un numéro pris ;
   - même règle pour un numéro local normalisé avec le pays réglé ;
   - e-mail pris, casse différente comprise ;
   - edit sans changer le numéro accepté ;
   - erreur venue de l'index (insertion directe concurrente) traduite.
-- [ ] T006 [P] [US1] Tests dans contacts_cli_test.go : code 2, message qui nomme le propriétaire, `--json` avec `field` et `owner` (contracts/cli.md, Refus)
-- [ ] T007 [P] [US1] Test dans vcard_test.go : fiche dont l'e-mail appartient à un autre contact ignorée avec « e-mail déjà présent : <alias> » ; `--replace` du même alias accepté
+- [X] T006 [P] [US1] Tests dans contacts_cli_test.go : code 2, message qui nomme le propriétaire, `--json` avec `field` et `owner` (contracts/cli.md, Refus)
+- [X] T007 [P] [US1] Test dans vcard_test.go : fiche dont l'e-mail appartient à un autre contact ignorée avec « e-mail déjà présent : <alias> » ; `--replace` du même alias accepté
 
 ### Implementation
 
-- [ ] T008 [US1] Dans contacts.go :
+- [X] T008 [US1] Dans contacts.go :
   - ajouter `takenError` (usage, code 2, champs `Field`, `Owner`) ;
   - ajouter `checkNumberFree(q, number, self)` et `checkEmailFree(q, email, self)`, ce dernier par `lower(email) = lower(?)` (research.md R6 ; data-model.md, Contact.number, Contact.email) ;
   - les appeler dans `addContact` et `updateContact`.
-- [ ] T009 [US1] Traduire dans contacts.go une erreur `UNIQUE constraint failed` sur `contact.number` ou `lower(email)` en `takenError`, en relisant le propriétaire, dans `addContact` et `updateContact` (research.md R6)
-- [ ] T010 [US1] Rendre `takenError` en JSON (`error`, `code`, `field`, `owner`) dans output.go, sur le modèle de `deleteError`
-- [ ] T011 [US1] Ajouter `emailOwner` (base puis fichier, clé en minuscules) à `planImport` dans vcard.go et ignorer la fiche avec « e-mail déjà présent : <alias> » (research.md R7)
-- [ ] T012 [US1] Vérifier que le formulaire de tui_form.go affiche le refus de `addContact`/`updateContact` sans fermer ; l'ajuster si besoin, avec un test dans tui_test.go
+- [X] T009 [US1] Traduire dans contacts.go une erreur `UNIQUE constraint failed` sur `contact.number` ou `lower(email)` en `takenError`, en relisant le propriétaire, dans `addContact` et `updateContact` (research.md R6)
+- [X] T010 [US1] Rendre `takenError` en JSON (`error`, `code`, `field`, `owner`) dans output.go, sur le modèle de `deleteError`
+- [X] T011 [US1] Ajouter `emailOwner` (base puis fichier, clé en minuscules) à `planImport` dans vcard.go et ignorer la fiche avec « e-mail déjà présent : <alias> » (research.md R7)
+- [X] T012 [US1] Vérifier que le formulaire de tui_form.go affiche le refus de `addContact`/`updateContact` sans fermer ; l'ajuster si besoin, avec un test dans tui_test.go
 
 **Checkpoint**: US1 testable seule (quickstart §1).
 

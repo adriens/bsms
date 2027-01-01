@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -471,5 +472,31 @@ func TestConfirmKey(t *testing.T) {
 			restored != max(len(c.want), 1) {
 			t.Errorf("%q : %v, %v, restauré %d fois, %q", c.keys, got, err, restored, out.String())
 		}
+	}
+}
+
+// 026 US1: the CLI refusal names the owner, code 2, and --json adds field
+// and owner.
+func TestContactTakenCLI(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "contact", "add", "maman", "+687000001", "--email", "maman@exemple.nc")
+	e.mustRun(f, nil, "contact", "add", "papa", "+687000002")
+	_, errOut, code := e.run(f, nil, "contact", "add", "claire", "+687000001")
+	if code != 2 || !strings.Contains(errOut, "numéro déjà utilisé par maman : modifie-le (bsms contact edit maman --number …)") {
+		t.Errorf("add : %d %q", code, errOut)
+	}
+	_, errOut, code = e.run(f, nil, "contact", "edit", "papa", "--email", "Maman@Exemple.nc")
+	if code != 2 || !strings.Contains(errOut, "e-mail déjà utilisé par maman") {
+		t.Errorf("edit : %d %q", code, errOut)
+	}
+	out, _, code := e.run(f, nil, "contact", "add", "claire", "+687000001", "--json")
+	var doc struct {
+		Code  int
+		Field string
+		Owner string
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 2 || doc.Code != 2 || doc.Field != "number" || doc.Owner != "maman" {
+		t.Errorf("--json : %d %q %v", code, out, err)
 	}
 }

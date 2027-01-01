@@ -122,7 +122,7 @@ dépendent toutes les histoires.
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T034 [P] README.md : section « Réception des SMS » (activation, `inbox fetch|list|show|stop|purge`, réglages, API `/inbox`, console onglet 6, carte web, confidentialité : rien n'est modifié sur le téléphone, journaux sans contenu, conservation)
+- [ ] T034 [P] README.md : section « Réception des SMS » (activation, `inbox fetch|list|show|stop|purge`, réglages, API `/inbox`, console onglet 6, carte web, confidentialité : rien n'est modifié sur le téléphone, journaux sans contenu, conservation ; pas de table d'archive : `inbox.retention 0` garde tout dans `inbox`, export par `inbox list --json` ou `GET /inbox` ; `inbox fetch --watch` ; serve relève même avec `--no-poll`)
 - [ ] T035 Relecture : `grep` de `slog` dans inbox*.go, queue.go, serve.go → aucun numéro ni texte ; tout affichage humain d'expéditeur ou de texte passe par `display` (014)
 - [ ] T036 Dérouler quickstart.md sections 1 et 2 ; `task lint && task test build && go test -race ./...` au vert ; section 3 (téléphone réel) seulement avec l'accord explicite de l'utilisateur
 

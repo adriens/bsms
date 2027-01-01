@@ -52,7 +52,8 @@ func newDemoCmd(a *app) *cobra.Command {
 		Short: "Lance une démonstration complète, sans téléphone ni aucun SMS réel",
 		Long: "Lance bsms serve en mode SIMULATION : aucun SMS n'est envoyé, aucun téléphone ni\n" +
 			"Bluetooth n'est utilisé. Un téléphone simulé accepte, refuse ou laisse en suspens les\n" +
-			"SMS, avec des coupures, et un générateur met en file des messages fictifs, pour voir\n" +
+			"SMS, avec des coupures, et un générateur met en file des messages fictifs et dépose\n" +
+			"des SMS reçus fictifs (réception activée sur la base de démo), pour voir\n" +
 			"l'accueil, le tableau de bord, l'API et la console vivre comme en production.\n\n" +
 			"La démo a sa propre base (~/.config/bsms/demo/bsms.db), avec un carnet fictif\n" +
 			"(numéros +687000001 à +687000030) et 7 jours d'historique ; BSMS_DB et --device sont\n" +
@@ -97,6 +98,10 @@ func newDemoCmd(a *app) *cobra.Command {
 				return err
 			}
 			defer st.Close()
+			// The demo shows the reception too (research R11).
+			if err := st.setInboxEnabled("true"); err != nil {
+				return err
+			}
 			a.simulate(a.demoDir)
 			o := serveOptions{port: port, poll: true,
 				demo: &demoOptions{pace: pace, interval: interval, rnd: rnd, quiet: console}}
@@ -110,7 +115,7 @@ func newDemoCmd(a *app) *cobra.Command {
 	f.IntVar(&port, "port", demoPort, "port d'écoute (0 : port libre au hasard)")
 	f.StringVar(&pace, "pace", "normal", "rythme du trafic fictif : calme, normal ou charge")
 	f.BoolVar(&noHistory, "no-history", false, "n'ajoute pas 7 jours d'historique à une base neuve")
-	f.BoolVar(&noTraffic, "no-traffic", false, "ne génère aucun message : seuls ceux soumis à l'API")
+	f.BoolVar(&noTraffic, "no-traffic", false, "ne génère aucun message, ni envoyé ni reçu : seuls ceux soumis à l'API")
 	f.BoolVar(&reset, "reset", false, "remplace la base de démo par une neuve")
 	f.BoolVar(&console, "console", false, "ouvre la console plein écran au lieu du journal")
 	return cmd

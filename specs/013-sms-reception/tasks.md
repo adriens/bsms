@@ -114,9 +114,9 @@ dépendent toutes les histoires.
 
 **Independent Test**: `demo` deux minutes → `inbox list` sur la base de démo montre des SMS fictifs.
 
-- [ ] T031 [P] [US5] demo_test.go : avec une horloge accélérée, la boîte simulée reçoit des SMS (contacts fictifs, inconnus +6870000xx, « INFO », « STOP ») et la démo les relève ; aucun numéro réel ; `GET /inbox` porte `"simulation": true`
-- [ ] T032 [US5] demo_phone.go : `simSession.Inbox`/`Message` réels sur une boîte en mémoire de `simPhone` (research.md R11)
-- [ ] T033 [US5] demo_traffic.go et demo.go : dépôt d'un SMS fictif toutes les 30 à 90 s ; la démo active `inbox.enabled` sur sa base et relève comme `serve`
+- [X] T031 [P] [US5] demo_test.go : avec une horloge accélérée, la boîte simulée reçoit des SMS (contacts fictifs, inconnus +6870000xx, « INFO », « STOP ») et la démo les relève ; aucun numéro réel ; `GET /inbox` porte `"simulation": true`
+- [X] T032 [US5] demo_phone.go : `simSession.Inbox`/`Message` réels sur une boîte en mémoire de `simPhone` (research.md R11)
+- [X] T033 [US5] demo_traffic.go et demo.go : dépôt d'un SMS fictif toutes les 30 à 90 s ; la démo active `inbox.enabled` sur sa base et relève comme `serve`
 
 ---
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -332,6 +333,10 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 					logs.traffic(ev)
 				}
 			}}
+		if p, ok := a.phone.(*simPhone); ok {
+			in := &demoInbound{phone: p, rnd: rand.New(rand.NewPCG(demo.rnd.Uint64(), 0x696e)), sleep: sleepCtx}
+			go in.run(loopCtx)
+		}
 		go func() {
 			if err := g.run(loopCtx); err != nil {
 				select {

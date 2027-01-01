@@ -157,7 +157,7 @@ func setupPhone(bt *fakeBT) *fakePhone {
 }
 
 // osRelease makes the next reads of os-release return content.
-func osRelease(t *testing.T, content string) {
+func writeOSRelease(t *testing.T, content string) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "os-release")
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
@@ -216,15 +216,15 @@ func TestSetupConditionsOffTerminal(t *testing.T) {
 	}{
 		{name: "bluetooth", bt: func(b *fakeBT) { b.st = setupState{} },
 			want: "✗ Service Bluetooth : démarre le service : sudo systemctl enable --now bluetooth", after: "· Service de transfert"},
-		{name: "obex debian", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=ubuntu\nID_LIKE=debian\n") },
+		{name: "obex debian", env: func(t *testing.T) { probes.buses = noObex; writeOSRelease(t, "ID=ubuntu\nID_LIKE=debian\n") },
 			want: "✗ Service de transfert (obexd) : sudo apt install bluez-obexd, puis systemctl --user start obex", after: "· Adaptateur"},
-		{name: "obex fedora", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=fedora\n") },
+		{name: "obex fedora", env: func(t *testing.T) { probes.buses = noObex; writeOSRelease(t, "ID=fedora\n") },
 			want: "sudo dnf install bluez-obexd"},
-		{name: "obex arch", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=\"arch\"\n") },
+		{name: "obex arch", env: func(t *testing.T) { probes.buses = noObex; writeOSRelease(t, "ID=\"arch\"\n") },
 			want: "sudo pacman -S bluez bluez-utils"},
-		{name: "obex nixos", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=nixos\n") },
+		{name: "obex nixos", env: func(t *testing.T) { probes.buses = noObex; writeOSRelease(t, "ID=nixos\n") },
 			want: "hardware.bluetooth.enable = true;"},
-		{name: "obex autre", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=gentoo\n") },
+		{name: "obex autre", env: func(t *testing.T) { probes.buses = noObex; writeOSRelease(t, "ID=gentoo\n") },
 			want: "installe le paquet obexd de ta distribution"},
 		{name: "sans bus de session", env: func(*testing.T) {
 			probes.buses = func(context.Context) busProbe { return busProbe{System: true} }

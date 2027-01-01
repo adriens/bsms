@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -47,11 +45,15 @@ func (p part[T]) MarshalJSON() ([]byte, error) {
 	return append([]byte(`{"available":true,`), b[1:]...), nil
 }
 
+// sysInfo describes the system without login nor machine name, so that the
+// output of bsms about can be shared as is.
 type sysInfo struct {
-	User   string `json:"user"`
-	Host   string `json:"host"`
-	Distro string `json:"distro,omitempty"`
-	Kernel string `json:"kernel"`
+	Distro        string `json:"distro,omitempty"`         // PRETTY_NAME
+	DistroID      string `json:"distro_id,omitempty"`      // ID
+	DistroVersion string `json:"distro_version,omitempty"` // VERSION_ID
+	Kernel        string `json:"kernel"`
+	Desktop       string `json:"desktop,omitempty"` // XDG_CURRENT_DESKTOP, whatever the desktop
+	Session       string `json:"session,omitempty"` // wayland, x11, tty or ssh
 }
 
 type btStack struct {
@@ -180,10 +182,9 @@ type busProbe struct {
 type aboutProbes struct {
 	timeout     time.Duration
 	osRelease   []string
-	hostname    func() (string, error)
-	username    func() string
 	kernel      func() string
-	bluetoothd  []string // "" entries are looked up in PATH
+	env         func(string) string // desktop and session variables
+	bluetoothd  []string            // "" entries are looked up in PATH
 	buses       func(ctx context.Context) busProbe
 	procRoot    string
 	dbusBinDirs []string
@@ -195,13 +196,7 @@ type aboutProbes struct {
 var probes = aboutProbes{
 	timeout:   800 * time.Millisecond,
 	osRelease: []string{"/etc/os-release", "/usr/lib/os-release"},
-	hostname:  os.Hostname,
-	username: func() string {
-		if u, err := user.Current(); err == nil && u.Username != "" {
-			return u.Username
-		}
-		return os.Getenv("USER")
-	},
+	env:       os.Getenv,
 	kernel: func() string {
 		var u syscall.Utsname
 		if syscall.Uname(&u) != nil {
@@ -281,34 +276,59 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 }
 
 func readSystem() part[sysInfo] {
-	info := sysInfo{User: probes.username(), Kernel: probes.kernel()}
-	info.Host, _ = probes.hostname()
-	for _, p := range probes.osRelease {
-		if d := prettyName(p); d != "" {
-			info.Distro = d
-			break
-		}
+	rel := osRelease()
+	info := sysInfo{Distro: rel["PRETTY_NAME"], DistroID: rel["ID"], DistroVersion: rel["VERSION_ID"], Kernel: probes.kernel()}
+	if info.Distro == "" {
+		info.Distro = strings.TrimSpace(rel["NAME"] + " " + rel["VERSION"])
 	}
+	info.Desktop, info.Session = desktopSession()
 	return okPart(info)
 }
 
-// prettyName reads PRETTY_NAME from an os-release file.
-func prettyName(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), "PRETTY_NAME="); ok {
-			if u, err := strconv.Unquote(v); err == nil {
-				return u
-			}
-			return strings.Trim(v, `"'`)
+// osRelease reads the first readable os-release file of probes.osRelease.
+func osRelease() map[string]string {
+	for _, p := range probes.osRelease {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
 		}
+		fields := map[string]string{}
+		for _, line := range strings.Split(string(data), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if !ok || strings.HasPrefix(k, "#") {
+				continue
+			}
+			if u, err := strconv.Unquote(v); err == nil {
+				v = u
+			}
+			fields[k] = strings.Trim(v, `"'`)
+		}
+		return fields
 	}
-	return ""
+	return nil
+}
+
+// desktopSession names the desktop and the session type from the standard
+// XDG variables, identical under GNOME, KDE, XFCE… or no desktop at all.
+func desktopSession() (desktop, session string) {
+	if probes.env == nil {
+		return "", ""
+	}
+	desktop = strings.ReplaceAll(probes.env("XDG_CURRENT_DESKTOP"), ":", "/")
+	if desktop == "" {
+		desktop = probes.env("DESKTOP_SESSION")
+	}
+	if v := probes.env("KDE_SESSION_VERSION"); v != "" && strings.Contains(strings.ToUpper(desktop), "KDE") {
+		desktop = "KDE Plasma " + v
+	}
+	session = strings.ToLower(probes.env("XDG_SESSION_TYPE"))
+	switch {
+	case probes.env("SSH_CONNECTION") != "" || probes.env("SSH_TTY") != "":
+		session = "ssh"
+	case session == "" && desktop == "":
+		session = "tty"
+	}
+	return desktop, session
 }
 
 var versionRe = regexp.MustCompile(`[0-9]+(\.[0-9]+)*`)

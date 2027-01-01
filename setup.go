@@ -460,25 +460,8 @@ func obexHint(noSession bool) string {
 
 // osReleaseIDs reads ID and ID_LIKE from the first os-release file found.
 func osReleaseIDs() []string {
-	for _, p := range probes.osRelease {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var ids []string
-		for _, line := range strings.Split(string(data), "\n") {
-			k, v, ok := strings.Cut(line, "=")
-			if !ok || (k != "ID" && k != "ID_LIKE") {
-				continue
-			}
-			if u, err := strconv.Unquote(v); err == nil {
-				v = u
-			}
-			ids = append(ids, strings.Fields(strings.ToLower(strings.Trim(v, `"'`)))...)
-		}
-		return ids
-	}
-	return nil
+	rel := osRelease()
+	return strings.Fields(strings.ToLower(rel["ID"] + " " + rel["ID_LIKE"]))
 }
 
 // rfkillBlocked reads the Bluetooth radio block in dir (/sys/class/rfkill).

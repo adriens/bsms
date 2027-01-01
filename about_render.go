@@ -53,7 +53,7 @@ func renderAbout(s snapshot, width int, d display, st styles, colored bool, now 
 	infoW := width - left
 
 	var right []string
-	header := aboutHeader(s, d)
+	header := aboutHeader(s)
 	header = ansi.Truncate(header, infoW, "…")
 	right = append(right, paint(st.header, header), paint(st.border, strings.Repeat("─", ansi.StringWidth(header))))
 	for _, r := range aboutRows(s, d, now, paint) {
@@ -113,14 +113,13 @@ func renderAbout(s snapshot, width int, d display, st styles, colored bool, now 
 	return strings.Join(out, "\n")
 }
 
-func aboutHeader(s snapshot, d display) string {
-	switch {
-	case !s.System.ok:
-		return "—@—"
-	case d.masked:
-		return "•••@•••"
+// aboutHeader never shows the login nor the machine name: the output is
+// meant to be shared.
+func aboutHeader(s snapshot) string {
+	if s.System.ok && s.System.v.DistroID != "" {
+		return "bsms@" + s.System.v.DistroID
 	}
-	return s.System.v.User + "@" + s.System.v.Host
+	return "bsms@linux"
 }
 
 func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, string) string) []aboutRow {
@@ -143,12 +142,13 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 	b := s.buildInfo
 	rows := []aboutRow{{"bsms", dot(versionLabel(b.Version), b.Commit, b.Go, b.OS+"/"+b.Arch)}, {"interfaces", interfacesNote}}
 
-	sys := "—"
+	sys, desk := "—", "—"
 	if s.System.ok {
 		v := s.System.v
 		sys = dot(v.Distro, "noyau "+v.Kernel)
+		desk = dot(cmpOr(v.Desktop, "aucun"), map[string]string{"wayland": "Wayland", "x11": "X11", "tty": "console", "ssh": "SSH"}[v.Session])
 	}
-	rows = append(rows, aboutRow{"système", sys})
+	rows = append(rows, aboutRow{"système", sys}, aboutRow{"bureau", desk})
 
 	bt := reason(false, s.Bluetooth.reason)
 	if s.Bluetooth.ok {

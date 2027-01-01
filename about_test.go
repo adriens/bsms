@@ -30,7 +30,7 @@ func TestVersionAndAbout(t *testing.T) {
 
 	out, _, code = runCLI(t, &fakePhone{}, nil, "about")
 	for _, want := range []string{"v1.2.3", "github.com/adriens/bsms", "adriens/tap/bsms", "rastadidi/bsms",
-		"licence    " + licenseNote, "interfaces " + interfacesNote, "test@pc", "Test OS 1.0 · noyau 7.0.0-test", "obexd actif (bus de session)"} {
+		"licence    " + licenseNote, "interfaces " + interfacesNote, "bsms@linux", "Test OS 1.0 · noyau 7.0.0-test", "bureau     aucun · console", "obexd actif (bus de session)"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("about : code %d, %q absent de %q", code, want, out)
 		}
@@ -68,7 +68,7 @@ func fullSnapshot() snapshot {
 	b := currentBuild()
 	b.Version, b.Commit = "0.20.0", "a1b2c3d"
 	return snapshot{buildInfo: b, License: licenseID,
-		System:    okPart(sysInfo{User: "test", Host: "pc", Distro: "Ubuntu 26.04.1 LTS", Kernel: "7.0.0-56-generic"}),
+		System:    okPart(sysInfo{Distro: "Ubuntu 26.04.1 LTS", DistroID: "ubuntu", DistroVersion: "26.04", Kernel: "7.0.0-56-generic", Desktop: "KDE Plasma 6", Session: "wayland"}),
 		Bluetooth: okPart(btStack{Stack: "BlueZ", Version: "5.85", Adapter: "hci0", Powered: true}),
 		Obex:      okPart(obexInfo{Activatable: true}),
 		DBus:      okPart(dbusInfo{SystemBus: true, SessionBus: true, Daemon: "dbus-daemon", Version: "1.16.2", Godbus: "v5.2.4"}),
@@ -84,7 +84,7 @@ func fullSnapshot() snapshot {
 func TestRenderAbout(t *testing.T) {
 	now := time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)
 	s := fullSnapshot()
-	keys := []string{"bsms", "interfaces", "système", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "base", "file", "reçus",
+	keys := []string{"bsms", "interfaces", "système", "bureau", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "base", "file", "reçus",
 		"service", "journal", "licence", "liens"}
 	for _, width := range []int{40, 59, 60, 80, 200} {
 		for _, colored := range []bool{false, true} {
@@ -119,7 +119,8 @@ func TestRenderAbout(t *testing.T) {
 
 	out := renderAbout(s, 200, display{}, styles{}, false, now)
 	for _, want := range []string{
-		"test@pc\n", "───────\n",
+		"bsms@ubuntu\n", "───────────\n",
+		"bureau     KDE Plasma 6 · Wayland",
 		"bsms       v0.20.0 · a1b2c3d · ",
 		"bluetooth  BlueZ 5.85 · hci0 allumé",
 		"obex       obexd démarrable à la demande",
@@ -145,7 +146,7 @@ func TestRenderAbout(t *testing.T) {
 	s.Database = noPart[dbInfo](reasonBadDB)
 	s.Queue = noPart[queueInfo](reasonBadDB)
 	out = renderAbout(s, 200, display{masked: true}, styles{}, false, now)
-	for _, want := range []string{"—@—", "système    —", "base       base illisible", "file       —", "téléphone  téléphone masqué"} {
+	for _, want := range []string{"bsms@linux\n", "système    —", "bureau     —", "base       base illisible", "file       —", "téléphone  téléphone masqué"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q absent de\n%s", want, out)
 		}

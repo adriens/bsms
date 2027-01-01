@@ -1,0 +1,126 @@
+---
+name: bsms
+description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, ou diagnostiquer bsms.
+---
+
+# bsms : SMS depuis Linux
+
+bsms envoie et reçoit des SMS via un téléphone Android appairé en Bluetooth (profil MAP).
+Tout envoi passe par une **file d'attente** locale (SQLite). Dépôt : https://github.com/adriens/bsms
+
+## Règles (non négociables)
+
+1. **Jamais d'envoi sans confirmation explicite.** Avant tout `bsms send` (ou `mesh send`),
+   montrer le destinataire et le texte exacts, puis attendre le « oui » de l'utilisateur.
+   Un envoi à un **groupe** demande une seconde confirmation (nombre de destinataires).
+2. **Vérifier d'abord avec `--dry-run`** : `bsms send --dry-run --json <dest> "<texte>"`
+   donne le numéro résolu, l'encodage et le nombre de segments, sans rien envoyer.
+   Pour un groupe, il liste les destinataires (`recipients`) : les annoncer avant de confirmer.
+3. **Vie privée** : ne pas recopier numéros, noms ni textes de SMS dans la réponse sans
+   besoin. Pour une capture ou une démo, utiliser `--mask` (affichage texte seulement :
+   la sortie `--json` reste complète).
+4. **Code de sortie 3 = résultat inconnu : ne jamais relancer l'envoi.** Demander à
+   l'utilisateur de vérifier sur le téléphone, sinon le SMS risque de partir deux fois.
+5. **Ne jamais contourner** les refus (opt-out) : pas de `--ignore-opt-out` ni de
+   `--force` sans demande explicite de l'utilisateur.
+6. **Tests et démos** : données fictives uniquement (ex. `+687000001`), ou `bsms demo`
+   (aucun téléphone, aucun SMS réel).
+7. **Lecture** : `bsms inbox show <id>` marque le SMS comme lu ; ajouter `--keep-unread`
+   si l'utilisateur ne l'a pas demandé.
+
+## Toujours utiliser `--json`
+
+Toutes les commandes acceptent `--json` : sortie sur stdout, **erreurs comprises**
+(`{"error":"…","code":N}`). Lire le code de sortie :
+
+| Code | Sens |
+|---|---|
+| 0 | Succès (`send` : accepté par le téléphone, pas forcément livré) |
+| 1 | Échec (pas de téléphone, refus, SMS rejeté…) |
+| 2 | Erreur d'usage (option, numéro ou texte invalide) |
+| 3 | Résultat inconnu : **ne pas relancer**, vérifier sur le téléphone |
+| 4 | Encore en attente (téléphone injoignable) : le SMS reste en file et partira plus tard |
+
+## Envoyer
+
+```bash
+bsms send --dry-run --json +687000001 "Bonjour"      # vérifier, rien n'est envoyé
+bsms send --json +687000001 "Bonjour"                # met en file puis traite la file
+bsms send --json rastadidi "Bonjour"                 # alias du carnet
+bsms send --json famille "Repas dimanche" --force    # groupe (après double confirmation)
+bsms send --json --no-poll rastadidi "Plus tard"     # mise en file seule
+bsms send --json --priority urgent --ttl 2h rastadidi "Alerte"
+echo "texte" | bsms send --json +687000001 -         # texte depuis stdin
+bsms send --json +687000001 -- "-1 °C ce matin"      # texte commençant par -
+```
+
+- Destinataire : numéro international (`+687…`, espaces et tirets acceptés), alias de
+  contact ou nom de groupe. Sans destinataire : envoi à soi-même (`phone.number`).
+- `send` **traite toute la file** (par priorité), pas seulement le nouveau SMS.
+- Priorités : `low` (défaut), `high`, `urgent`. Validité : `--ttl` (défaut 24h).
+- Réponse : `{"queued":true,"sms":{"id":…,"state":"pending",…}}`, puis l'issue de la passe.
+
+## File d'attente
+
+```bash
+bsms queue list --json                      # en attente : {"queue":…,"sms":[…]}
+bsms queue history --json --state sent --limit 5
+bsms queue cancel <id> --json               # annule un SMS en attente
+bsms queue poll --json                      # envoie ce qui peut l'être
+```
+
+États : `pending`, `sent`, `rejected`, `unknown`, `expired`, `cancelled`.
+Champs utiles d'un SMS : `id`, `number`, `alias`, `group`, `text`, `priority`, `state`,
+`attempts`, `last_error`, `enqueued_at`, `deadline`, `finished_at`.
+
+## SMS reçus
+
+```bash
+bsms inbox fetch --json                     # relève les nouveaux SMS du téléphone
+bsms inbox list --json --unread             # {"sms":[…],"total":N,"unread":N}
+bsms inbox list --json --from rastadidi --since 7d
+bsms inbox show <id> --json --keep-unread
+```
+
+Champs d'un SMS reçu : `id`, `received_at`, `from.sender`, `from.number`,
+`from.contact.alias`, `text`, `read`, `stop_request` (demande de désinscription).
+
+## Contacts et groupes
+
+```bash
+bsms contact list --json [fragment]         # {"contacts":[{"alias","number","name",…}]}
+bsms contact show <alias> --json
+bsms group list --json
+bsms group show <groupe> --json
+```
+
+Ne créer ou modifier un contact (`contact add`, `contact edit`) qu'à la demande de l'utilisateur.
+
+## Journal et diagnostic
+
+```bash
+bsms events --json --limit 20               # {"events":[{"time","event","source","level",…}]}
+bsms events --json --sms <id>               # histoire d'un SMS envoyé
+bsms events --json --level warn --since 24h
+bsms about --json                           # version, système, Bluetooth, téléphone, file, service
+bsms devices --json                         # téléphones appairés compatibles
+bsms check --json                           # teste l'accès aux messages, sans rien envoyer
+```
+
+En cas de problème : `bsms about`, puis `bsms check`. Si le téléphone n'est pas prêt,
+conseiller `bsms setup` (assistant interactif, à lancer par l'utilisateur lui-même).
+
+## Meshtastic
+
+```bash
+bsms mesh send --channel <canal> --dry-run "texte"   # découpage, rien en file
+bsms mesh send --channel <canal> "texte"             # après confirmation
+```
+
+## À ne pas faire
+
+- Lancer `bsms setup`, `bsms console` ou `bsms serve` : interactifs ou permanents,
+  ils sont pour l'utilisateur.
+- Lancer `queue delete`, `queue purge`, `inbox purge` ou `config set` sans demande
+  explicite : effacement ou changement de réglage.
+- Lire ou afficher `api.password`.

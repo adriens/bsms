@@ -27,7 +27,5 @@ personnelles.
 
 ## Analyse automatisée
 
-bsms est inscrit à
-[Anthropic oss-scanner](https://github.com/anthropics/oss-scanner) : ses
-rapports, générés par un modèle, arrivent en privé par les GitHub Security
-Advisories depuis le compte `oss-scanner`.
+Chaque changement passe par CodeQL ; OpenSSF Scorecard évalue chaque semaine
+les pratiques de sécurité du dépôt.

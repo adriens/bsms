@@ -234,8 +234,26 @@ func seedDemoBook(st *store) error {
 			return fmt.Errorf("groupe %s : %w", g.name, err)
 		}
 	}
-	_, err := st.createGroup("tous", "Tous les contacts fictifs", all)
-	return err
+	if _, err := st.createGroup("tous", "Tous les contacts fictifs", all); err != nil {
+		return err
+	}
+	return seedDemoMesh(st)
+}
+
+// seedDemoMesh turns the mesh forwarding on, towards the simulated node:
+// the team may forward to famille, demo-02 to the public channel.
+func seedDemoMesh(st *store) error {
+	for name, value := range map[string]string{meshEnabledS: "true", meshSinceS: ts(st.now()), meshChannelS: "famille"} {
+		if err := putSetting(st.db, name, value); err != nil {
+			return err
+		}
+	}
+	for _, r := range [][2]string{{"@equipe", "famille"}, {demoAlias(2), meshPublic}} {
+		if _, _, err := st.setMeshRight(r[0], r[1], true); err != nil {
+			return fmt.Errorf("droit mesh %s : %w", r[0], err)
+		}
+	}
+	return nil
 }
 
 // demoHourWeights shape a working day: almost nothing at night, peaks

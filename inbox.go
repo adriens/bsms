@@ -245,6 +245,9 @@ func (st *store) insertReceived(device, handle, sender string, at time.Time, tex
 				return err
 			}
 			rec(event{Event: "sms_received", ID: id})
+			if err := meshRoute(tx, rec, id, number, at, st.now(), text); err != nil {
+				return err
+			}
 		case err != nil:
 			return err
 		}

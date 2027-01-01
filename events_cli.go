@@ -51,7 +51,7 @@ func newEventsCmd(a *app) *cobra.Command {
 	fl.Int64Var(&sms, "sms", 0, "seulement le SMS envoyé #id (mise en file, issue, rejeu)")
 	fl.Int64Var(&received, "received", 0, "seulement le SMS reçu #id")
 	fl.StringVar(&level, "level", "", "niveau minimal : info, warn ou error")
-	fl.StringArrayVar(&names, "name", nil, "seulement cet événement (répétable, liste ci-dessus)")
+	fl.StringArrayVar(&names, "name", nil, "seulement cet événement (répétable, liste ci-dessus ; * final : mesh_*)")
 	fl.StringArrayVar(&sources, "source", nil, "seulement cette origine (répétable)")
 	fl.IntVar(&limit, "limit", 50, "nombre maximal d'événements affichés")
 	fl.BoolVar(&follow, "follow", false, "suit les nouveaux événements jusqu'à Ctrl-C")
@@ -65,10 +65,9 @@ func newEventsCmd(a *app) *cobra.Command {
 		if _, ok := levelRanks[level]; level != "" && !ok {
 			return usagef("--level invalide : %q (info, warn ou error)", level)
 		}
-		for _, n := range names {
-			if _, ok := eventKinds[n]; !ok {
-				return usagef("--name inconnu : %q (voir bsms events --help)", n)
-			}
+		names, bad := expandEventNames(names)
+		if bad != "" {
+			return usagef("--name inconnu : %q (voir bsms events --help)", bad)
 		}
 		for _, s := range sources {
 			if !slices.Contains(eventSources, s) {

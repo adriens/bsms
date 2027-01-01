@@ -114,7 +114,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 		Short: "Un PC Linux, un téléphone : ta passerelle SMS.",
 		Long: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth (profil MAP),\n" +
 			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue), ou par une API\n" +
-			"HTTP locale compatible SMS Gateway (bsms serve). bsms demo montre tout, sans téléphone\n" +
+			"HTTP locale compatible SMS Gateway (bsms serve). bsms mesh envoie sur un réseau\n" +
+			"Meshtastic et y transfère les SMS mesh:<canal>. bsms demo montre tout, sans téléphone\n" +
 			"ni aucun SMS réel.\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
@@ -128,6 +129,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
   bsms send --queue --priority urgent +687000001 "Alerte"
   bsms queue list
   bsms contact add rastadidi +687000001 --name "Rastadidi"
+  bsms mesh send --channel pub "Hello world from github.com/adriens/bsms"
   bsms serve
   bsms console
   bsms demo`,
@@ -168,7 +170,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	pf.BoolVar(&opts.verbose, "verbose", false, "affiche les étapes et la trace D-Bus sur stderr")
 	pf.BoolVar(&opts.mask, "mask", envMask, "masque noms de famille, numéros et champs personnels à l'affichage (défaut : $BSMS_MASK) ; le JSON reste complet")
 
-	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
+	root.AddCommand(newSendCmd(a), newMeshCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
 		newContactCmd(a), newGroupCmd(a), newInboxCmd(a), newEventsCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newCompatCmd(a), newSetupCmd(a), newVersionCmd(a))
 	return root
 }

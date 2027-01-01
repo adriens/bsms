@@ -465,3 +465,51 @@ func TestServeCleanup(t *testing.T) {
 		t.Error("SMS pas effacé")
 	}
 }
+
+// serve forwards the mesh: SMS received → packet on the fake node; node
+// cut then back → sent; a restart loses nothing (SC-004).
+func TestServeMesh(t *testing.T) {
+	_, st, n := meshPassEnv(t)
+	e := newTestEnv(t)
+	e.db = st.path
+	e.clock = &fakeClock{t: st.now()}
+	every, retry := meshLoopEvery, meshRetry
+	meshLoopEvery, meshRetry = 20*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { meshLoopEvery, meshRetry = every, retry })
+	seedBook(t, st)
+	putSetting(st.db, meshEnabledS, "true")
+	putSetting(st.db, meshSinceS, ts(st.now().Add(-time.Hour)))
+	st.setMeshRight("@famille", "famille", true)
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll")
+	st.insertReceived("tel", "1", "+687000001", st.now(), "mesh:famille Tu es bien arrivé ?")
+	waitFor("SMS reçu → paquet", func() bool { return len(n.packets()) == 1 })
+	if p := n.packets()[0]; string(p.Payload) != "Jeanne Fictive : Tu es bien arrivé ?" || p.Channel != 1 {
+		t.Fatalf("%+v", p)
+	}
+
+	n.set(func(n *simNode) { n.Unreachable = true })
+	st.insertReceived("tel", "2", "+687000003", st.now(), "mesh:famille nœud coupé")
+	waitFor("nœud perdu", func() bool { return countEvents(t, st, "mesh_node_lost") == 1 })
+	stop()
+
+	n.set(func(n *simNode) { n.Unreachable = false })
+	_, stop = startServe(t, e, &fakePhone{}, "--no-poll")
+	defer stop()
+	waitFor("reprise après redémarrage", func() bool { return len(n.packets()) == 2 })
+	waitFor("nœud de retour", func() bool { return countEvents(t, st, "mesh_node_back") == 1 })
+	waitFor("deux remis, rien d'autre", func() bool {
+		got := meshStates(t, st)
+		return got["sent"] == 2 && len(got) == 1
+	})
+}

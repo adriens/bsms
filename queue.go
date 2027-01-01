@@ -94,6 +94,8 @@ type event struct {
 	Events   int     `json:"events,omitempty"`
 	// Network is the state of the phone, for the network events (019).
 	Network *networkState `json:"network,omitempty"`
+	// Channel is the key of the mesh channel, for the mesh events (025).
+	Channel string `json:"channel,omitempty"`
 }
 
 // passSummary is the outcome of one processing pass.

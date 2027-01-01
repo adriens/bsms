@@ -207,7 +207,7 @@ ALTER TABLE event ADD COLUMN network TEXT;
 DROP INDEX IF EXISTS contact_number;
 CREATE UNIQUE INDEX contact_number ON contact (number);
 CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON contact (lower(email)) WHERE email IS NOT NULL;
-`}
+`, meshMigration}
 
 // backfillEvents records one outcome event per finished SMS without one, in
 // the order they finished (research R9): once in migration 6, and after the
@@ -734,7 +734,8 @@ func (st *store) maxID() (int64, error) {
 
 // cleanup deletes the finished SMS and the events older than the retention
 // period, then the API messages left without any SMS, and records
-// history_pruned when it erased something (research R8). The events go by
+// history_pruned when it erased something (research R8). The finished mesh
+// chunks go with the same retention. The events go by
 // prefix, so that their seq stay continuous even if the clock went back. The
 // received SMS keep their own retention.
 func (st *store) cleanup() error {
@@ -750,6 +751,12 @@ func (st *store) cleanup() error {
 		}
 		if err := st.pruneMessages(tx); err != nil {
 			return err
+		}
+		if st.schema >= meshSchema {
+			if _, err := tx.Exec(`DELETE FROM mesh_message WHERE state NOT IN ('pending', 'sending')
+				AND coalesce(sent_at, created_at) < ?`, cutoff); err != nil {
+				return err
+			}
 		}
 		if st.schema < 6 { // no journal yet, only seen by the migration tests
 			return nil

@@ -39,3 +39,20 @@ func TestLogSink(t *testing.T) {
 		}
 	}
 }
+
+// A mesh event shows its mesh message, channel and SMS, never a queue.
+func TestMeshEventText(t *testing.T) {
+	for _, c := range []struct {
+		e    event
+		want string
+	}{
+		{event{Event: "mesh_enqueued", Ref: 7, Channel: "famille", Count: 3, ID: 40, Queue: "default"}, "mesh #7 · canal famille · 3 messages · reçu #40"},
+		{event{Event: "mesh_truncated", Ref: 7, Channel: "pub", Count: 39, Queue: "default"}, "mesh #7 · canal pub"},
+		{event{Event: "mesh_rights_changed", State: "deny", Channel: "pub", Count: 1}, "deny · canal pub"},
+	} {
+		got := eventText(c.e, styles{}, "")
+		if !strings.Contains(got, c.want) || strings.Contains(got, "file default") || strings.Contains(got, "SMS") {
+			t.Errorf("%s : %q", c.e.Event, got)
+		}
+	}
+}

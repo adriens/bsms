@@ -380,8 +380,15 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	})
 	go reconnect.loop(loopCtx)
 
+	meshDone := make(chan struct{})
 	go func() {
-		t := time.NewTicker(cleanupEvery)
+		defer close(meshDone)
+		served.meshLoop(loopCtx, func(s string) { logs.warn(scrubNumbers(s)) })
+	}()
+
+	every := cleanupEvery // read here: the tests change it between two serve
+	go func() {
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -426,6 +433,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	stopLoop()
 	<-loopDone
 	<-networkDone
+	<-meshDone
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)

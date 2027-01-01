@@ -586,7 +586,12 @@ func TestAPIEvents(t *testing.T) {
 	if p := eventsPage(t, w); len(p.Events) != 0 || p.LastSeq != 200 || !p.More {
 		t.Errorf("filtres : %s", w.Body.String())
 	}
-	for _, q := range []string{"after=-1", "after=x", "limit=0", "limit=1001", "level=debug", "name=x",
+	at.st.record(event{Event: "mesh_node_lost", Channel: "pub"})
+	_, _, w = at.do("GET", "/events?after=300&name=mesh_*", nil)
+	if p := eventsPage(t, w); len(p.Events) != 1 || p.Events[0].Event != "mesh_node_lost" || p.Events[0].Channel != "pub" {
+		t.Errorf("name=mesh_* : %s", w.Body.String())
+	}
+	for _, q := range []string{"after=-1", "after=x", "limit=0", "limit=1001", "level=debug", "name=x", "name=zz*",
 		"source=web", "sms=0", "since=hier"} {
 		if code, doc, _ := at.do("GET", "/events?"+q, nil); code != 400 || doc["message"] == "" {
 			t.Errorf("%s → %d %v", q, code, doc)

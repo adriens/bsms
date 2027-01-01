@@ -1,0 +1,586 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeBT is the Bluetooth of bsms setup in the tests: a scriptable state,
+// the nearby devices found by a search, and the actions done.
+type fakeBT struct {
+	mu          sync.Mutex
+	st          setupState
+	nearby      []nearbyDevice
+	powerErr    error
+	connectErr  error
+	actions     []string
+	discovering bool
+}
+
+const (
+	testPhone  = "AA:BB:CC:DD:EE:FF"
+	testPhone2 = "AA:BB:CC:DD:EE:01"
+	testNear   = "11:22:33:44:55:66"
+	testNear2  = "11:22:33:44:55:77"
+	testOther  = "11:22:33:44:55:88"
+)
+
+// readyBT is a complete installation: one trusted, connected phone with
+// message access.
+func readyBT() *fakeBT {
+	return &fakeBT{st: setupState{Bluetooth: true, Adapter: "hci0", Powered: true, Paired: []pairedDevice{
+		{Address: testPhone, Name: "Téléphone de test", Phone: true, MAP: true, Trusted: true, Connected: true},
+	}}}
+}
+
+func (b *fakeBT) do(action string) {
+	b.mu.Lock()
+	b.actions = append(b.actions, action)
+	b.mu.Unlock()
+}
+
+func (b *fakeBT) done() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.actions)
+}
+
+func (b *fakeBT) device(addr string) *pairedDevice {
+	for i := range b.st.Paired {
+		if b.st.Paired[i].Address == addr {
+			return &b.st.Paired[i]
+		}
+	}
+	return nil
+}
+
+func (f *fakePhone) setupState(context.Context) (setupState, error) {
+	if f.setup == nil {
+		return setupState{}, nil
+	}
+	f.setup.mu.Lock()
+	defer f.setup.mu.Unlock()
+	st := f.setup.st
+	st.Paired = slices.Clone(st.Paired)
+	return st, nil
+}
+
+func (f *fakePhone) powerOn(context.Context) error {
+	b := f.setup
+	b.do("power")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.powerErr != nil {
+		return b.powerErr
+	}
+	b.st.Powered = true
+	return nil
+}
+
+func (f *fakePhone) discover(ctx context.Context, found chan<- nearbyDevice) error {
+	b := f.setup
+	b.do("discover")
+	b.mu.Lock()
+	b.discovering = true
+	nearby := b.nearby
+	b.mu.Unlock()
+	for _, d := range nearby {
+		select {
+		case found <- d:
+		case <-ctx.Done():
+		}
+	}
+	<-ctx.Done()
+	b.mu.Lock()
+	b.discovering = false
+	b.mu.Unlock()
+	return nil
+}
+
+// pair asks to confirm the code 123456, like BlueZ would; a refusal
+// leaves nothing paired.
+func (f *fakePhone) pair(ctx context.Context, addr string, p pairPrompts) error {
+	b := f.setup
+	b.do("pair " + addr)
+	if !p.confirm(ctx, 123456) {
+		return errors.New("org.bluez.Error.AuthenticationRejected")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, d := range b.nearby {
+		if d.Address == addr {
+			b.st.Paired = append(b.st.Paired, pairedDevice{Address: addr, Name: d.Name, Phone: true, MAP: true})
+		}
+	}
+	return nil
+}
+
+func (f *fakePhone) trust(_ context.Context, addr string) error {
+	b := f.setup
+	b.do("trust " + addr)
+	b.mu.Lock()
+	b.device(addr).Trusted = true
+	b.mu.Unlock()
+	return nil
+}
+
+func (f *fakePhone) connect(_ context.Context, addr string) error {
+	b := f.setup
+	b.do("connect " + addr)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.connectErr != nil {
+		return b.connectErr
+	}
+	b.device(addr).Connected = true
+	return nil
+}
+
+func (f *fakePhone) remove(_ context.Context, addr string) error {
+	b := f.setup
+	b.do("remove " + addr)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.st.Paired = slices.DeleteFunc(b.st.Paired, func(d pairedDevice) bool { return d.Address == addr })
+	return nil
+}
+
+func setupPhone(bt *fakeBT) *fakePhone {
+	return &fakePhone{setup: bt, folders: []string{"inbox", "outbox", "sent"}}
+}
+
+// osRelease makes the next reads of os-release return content.
+func osRelease(t *testing.T, content string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "os-release")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probes.osRelease = []string{p}
+}
+
+// rfkill makes a Bluetooth radio with the given soft and hard blocks.
+func rfkill(t *testing.T, soft, hard string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, v := range map[string]string{"type": "bluetooth", "soft": soft, "hard": hard} {
+		p := filepath.Join(dir, "rfkill0", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probes.rfkill = dir
+}
+
+func TestDeviceKind(t *testing.T) {
+	for _, c := range []struct {
+		class uint32
+		icon  string
+		want  string
+	}{
+		{0x5a020c, "phone", kindPhone}, // smartphone
+		{0x000200, "", kindPhone},      // major class phone, no icon
+		{0, "phone", kindPhone},
+		{0, "", kindUnknown},
+		{0x240404, "audio-headset", ""}, // headset
+		{0x000704, "", ""},              // wearable
+		{0x5a010c, "computer", ""},
+	} {
+		if got := deviceKind(c.class, c.icon); got != c.want {
+			t.Errorf("deviceKind(%#x, %q) = %q, attendu %q", c.class, c.icon, got, c.want)
+		}
+	}
+}
+
+// Off a terminal, each missing condition gives its hint, the next ones
+// are unchecked, nothing is changed and the exit code is 1 (US4, SC-002).
+func TestSetupConditionsOffTerminal(t *testing.T) {
+	noObex := func(context.Context) busProbe { return busProbe{System: true, Session: true} }
+	for _, c := range []struct {
+		name  string
+		bt    func(*fakeBT)
+		env   func(t *testing.T)
+		open  error
+		want  string
+		after string // first unchecked condition
+	}{
+		{name: "bluetooth", bt: func(b *fakeBT) { b.st = setupState{} },
+			want: "✗ Service Bluetooth : démarre le service : sudo systemctl enable --now bluetooth", after: "· Service de transfert"},
+		{name: "obex debian", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=ubuntu\nID_LIKE=debian\n") },
+			want: "✗ Service de transfert (obexd) : sudo apt install bluez-obexd, puis systemctl --user start obex", after: "· Adaptateur"},
+		{name: "obex fedora", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=fedora\n") },
+			want: "sudo dnf install bluez-obexd"},
+		{name: "obex arch", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=\"arch\"\n") },
+			want: "sudo pacman -S bluez bluez-utils"},
+		{name: "obex nixos", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=nixos\n") },
+			want: "hardware.bluetooth.enable = true;"},
+		{name: "obex autre", env: func(t *testing.T) { probes.buses = noObex; osRelease(t, "ID=gentoo\n") },
+			want: "installe le paquet obexd de ta distribution"},
+		{name: "sans bus de session", env: func(*testing.T) {
+			probes.buses = func(context.Context) busProbe { return busProbe{System: true} }
+		}, want: "aucun bus de session D-Bus"},
+		{name: "adaptateur", bt: func(b *fakeBT) { b.st.Adapter = "" },
+			want: "✗ Adaptateur : aucun adaptateur Bluetooth", after: "· Adaptateur allumé"},
+		{name: "éteint", bt: func(b *fakeBT) { b.st.Powered = false },
+			want: "✗ Adaptateur allumé : Bluetooth du PC éteint : lance bsms setup dans un terminal", after: "· Téléphone"},
+		{name: "rfkill logiciel", bt: func(b *fakeBT) { b.st.Powered = false }, env: func(t *testing.T) { rfkill(t, "1", "0") },
+			want: "rfkill unblock bluetooth"},
+		{name: "rfkill matériel", bt: func(b *fakeBT) { b.st.Powered = false }, env: func(t *testing.T) { rfkill(t, "1", "1") },
+			want: "l'interrupteur ou la touche du PC"},
+		{name: "aucun téléphone", bt: func(b *fakeBT) { b.st.Paired = nil },
+			want: "✗ Téléphone : aucun téléphone appairé : lance bsms setup dans un terminal", after: "· Accès aux messages annoncé"},
+		{name: "deux téléphones", bt: func(b *fakeBT) {
+			b.st.Paired = append(b.st.Paired, pairedDevice{Address: testPhone2, Name: "Autre", MAP: true})
+		}, want: "2 téléphones appairés : précise --device"},
+		{name: "sans MAP", bt: func(b *fakeBT) { b.st.Paired[0].MAP = false },
+			want: "✗ Accès aux messages annoncé : sur le téléphone, Bluetooth → ⚙", after: "· Appareil de confiance"},
+		{name: "pas de confiance", bt: func(b *fakeBT) { b.st.Paired[0].Trusted = false },
+			want: "✗ Appareil de confiance : relance bsms setup dans un terminal", after: "· Connecté"},
+		{name: "accès refusé", open: errors.New("ouverture refusée"),
+			want: "✗ Accès aux messages : " + compatAccessHint},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			bt := readyBT()
+			if c.bt != nil {
+				c.bt(bt)
+			}
+			if c.env != nil {
+				c.env(t)
+			}
+			f := setupPhone(bt)
+			f.openErr = c.open
+			out, errOut, code := e.run(f, nil, "setup")
+			if code != 1 || !strings.Contains(out, c.want) || !strings.Contains(out, c.after) ||
+				!strings.Contains(errOut, "installation incomplète") {
+				t.Errorf("code %d, attendu %q puis %q :\n%s%s", code, c.want, c.after, out, errOut)
+			}
+			if a := bt.done(); len(a) != 0 {
+				t.Errorf("actions sans terminal : %q", a)
+			}
+			f.assertNoEffect(t)
+		})
+	}
+}
+
+// A complete installation succeeds off a terminal, in text and JSON; the
+// connection is only a warning (US4, FR-015).
+func TestSetupCompleteOffTerminal(t *testing.T) {
+	e := newTestEnv(t)
+	bt := readyBT()
+	bt.st.Paired[0].Connected = false
+	out, _, code := e.run(setupPhone(bt), nil, "setup")
+	for _, want := range []string{
+		"✓ Service Bluetooth", "✓ Adaptateur hci0", "✓ Téléphone : Téléphone de test (" + testPhone + ")",
+		"! Connecté : non connecté", "✓ Accès aux messages (dossiers : inbox, outbox, sent)",
+		"Installation terminée", "bsms inbox",
+	} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("code %d, %q absent :\n%s", code, want, out)
+		}
+	}
+	if strings.Contains(out, "bsms-serve") || strings.Contains(out, "BSMS_DEVICE") {
+		t.Errorf("suite inattendue :\n%s", out)
+	}
+	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--json")
+	m := decode(t, out)
+	conds, _ := m["conditions"].([]any)
+	if code != 0 || m["complete"] != true || m["device"] != testPhone || len(conds) != 9 {
+		t.Errorf("JSON : code %d, %v", code, m)
+	}
+	first, _ := conds[0].(map[string]any)
+	if first["id"] != condBluetooth || first["result"] != resultOK || first["title"] != "Service Bluetooth" {
+		t.Errorf("condition : %v", first)
+	}
+	bt = readyBT()
+	bt.st.Powered = false
+	out, _, code = e.run(setupPhone(bt), nil, "setup", "--json")
+	m = decode(t, out)
+	conds, _ = m["conditions"].([]any)
+	powered, _ := conds[3].(map[string]any)
+	phone, _ := conds[4].(map[string]any)
+	if code != 1 || m["code"] != 1.0 || m["complete"] != false || powered["result"] != resultMissing ||
+		powered["hint"] == nil || phone["result"] != resultUnchecked {
+		t.Errorf("JSON incomplet : code %d, %v", code, m)
+	}
+}
+
+// The next steps name bsms-serve when its unit is installed, and
+// BSMS_DEVICE when several phones are compatible (FR-012, US3).
+func TestSetupNextSteps(t *testing.T) {
+	e := newTestEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, setupServeUnit), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probes.unitDirs = func() []string { return []string{filepath.Join(dir, "absent"), dir} }
+	bt := readyBT()
+	bt.st.Paired = append(bt.st.Paired, pairedDevice{Address: testPhone2, Name: "Autre", MAP: true})
+	out, _, code := e.run(setupPhone(bt), nil, "setup", "--device", testPhone)
+	if code != 0 || !strings.Contains(out, "  "+setupServeCmd) || !strings.Contains(out, "export BSMS_DEVICE="+testPhone) {
+		t.Errorf("code %d :\n%s", code, out)
+	}
+	out, _, _ = e.run(setupPhone(bt), nil, "setup", "--device", testPhone, "--mask")
+	if strings.Contains(out, testPhone) {
+		t.Errorf("adresse non masquée :\n%s", out)
+	}
+}
+
+func TestSetupUsageAndDemo(t *testing.T) {
+	e := newTestEnv(t)
+	for _, args := range [][]string{
+		{"setup", "--scan", "0s"},
+		{"setup", "de-trop"},
+		{"setup", "--device", testNear},
+	} {
+		bt := readyBT()
+		if _, errOut, code := e.run(setupPhone(bt), nil, args...); code != 2 || len(bt.done()) != 0 {
+			t.Errorf("%q : code %d, %s", args, code, errOut)
+		}
+	}
+	markDemo(t, e)
+	bt := readyBT()
+	f := setupPhone(bt)
+	if _, errOut, code := e.run(f, nil, "setup"); code != 1 || !strings.Contains(errOut, "démo") || f.opened != 0 {
+		t.Errorf("démo : code %d, %s", code, errOut)
+	}
+}
+
+// setupStderr runs bsms setup in a simulated terminal.
+func setupInteractive(t *testing.T, f *fakePhone, stdin string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	e := newTestEnv(t)
+	setInteractive(t, true)
+	return e.run(f, strings.NewReader(stdin), append([]string{"setup"}, args...)...)
+}
+
+// A new phone is paired from the terminal: power on, search, number typed
+// during the search, code confirmed, trust, connection, access (US1, US2).
+func TestSetupPairNewPhone(t *testing.T) {
+	bt := readyBT()
+	bt.st.Powered, bt.st.Paired = false, nil
+	bt.nearby = []nearbyDevice{{Address: testNear2, Kind: kindUnknown}, {Address: testNear, Name: "Téléphone voisin", Kind: kindPhone}}
+	f := setupPhone(bt)
+	out, errOut, code := setupInteractive(t, f, "1\noui\n", "--verbose")
+	want := []string{"power", "discover", "pair " + testNear, "trust " + testNear, "connect " + testNear}
+	if code != 0 || !slices.Equal(bt.done(), want) {
+		t.Fatalf("code %d, actions %q :\n%s%s", code, bt.done(), out, errOut)
+	}
+	for _, s := range []string{"✓ Bluetooth du PC allumé", "1) Téléphone voisin (" + testNear + ")",
+		"Code d'appairage : 123456", "✓ téléphone appairé", "✓ téléphone marqué de confiance"} {
+		if !strings.Contains(errOut, s) {
+			t.Errorf("%q absent :\n%s", s, errOut)
+		}
+	}
+	if !strings.Contains(out, "✓ Téléphone : Téléphone voisin") || !strings.Contains(out, "Installation terminée") {
+		t.Errorf("résumé :\n%s", out)
+	}
+	if bt.discovering {
+		t.Error("recherche non arrêtée")
+	}
+	// The --verbose steps never name the nearby devices (FR-017, SC-004).
+	for _, line := range strings.Split(errOut, "\n") {
+		if strings.HasPrefix(line, "bsms: ") && (strings.Contains(line, "voisin") ||
+			strings.Contains(line, testNear) || strings.Contains(line, testNear2)) {
+			t.Errorf("voisin dans la trace : %q", line)
+		}
+	}
+	f.assertNoEffect(t)
+}
+
+// Phones are listed first, in order, then the devices of unknown type,
+// after the search; other devices are never offered (FR-006).
+func TestSetupSearchOrder(t *testing.T) {
+	bt := readyBT()
+	bt.st.Paired = nil
+	bt.nearby = []nearbyDevice{
+		{Address: testOther, Kind: kindUnknown},
+		{Address: testNear, Name: "Premier", Kind: kindPhone},
+		{Address: testNear2, Name: "Second", Kind: kindPhone},
+		{Address: testNear, Name: "Premier", Kind: kindPhone},
+	}
+	out, errOut, code := setupInteractive(t, setupPhone(bt), "3\no\n", "--scan", "100ms")
+	i1, i2, i3 := strings.Index(errOut, "1) Premier"), strings.Index(errOut, "2) Second"),
+		strings.Index(errOut, "3) (sans nom) — type inconnu")
+	if code != 0 || i1 < 0 || i2 < i1 || i3 < i2 || strings.Contains(errOut, "4)") ||
+		!slices.Contains(bt.done(), "pair "+testOther) {
+		t.Errorf("code %d, actions %q :\n%s%s", code, bt.done(), out, errOut)
+	}
+}
+
+// A refused code cancels the pairing; declining a new search ends in
+// failure with the search stopped (FR-008, SC-005).
+func TestSetupPairRefused(t *testing.T) {
+	bt := readyBT()
+	bt.st.Paired = nil
+	bt.nearby = []nearbyDevice{{Address: testNear, Name: "Voisin", Kind: kindPhone}}
+	_, errOut, code := setupInteractive(t, setupPhone(bt), "1\nnon\nn\n")
+	if code != 1 || !strings.Contains(errOut, "rien n'est resté appairé") || !strings.Contains(errOut, "aucun téléphone appairé") ||
+		len(bt.st.Paired) != 0 || bt.discovering || slices.Contains(bt.done(), "trust "+testNear) {
+		t.Errorf("code %d, actions %q :\n%s", code, bt.done(), errOut)
+	}
+}
+
+// Nothing found: the search is offered again, then the user gives up.
+func TestSetupNothingFound(t *testing.T) {
+	bt := readyBT()
+	bt.st.Paired = nil
+	_, errOut, code := setupInteractive(t, setupPhone(bt), "o\nn\n", "--scan", "20ms")
+	if code != 1 || strings.Count(errOut, "Aucun téléphone trouvé") != 2 ||
+		!slices.Equal(bt.done(), []string{"discover", "discover"}) {
+		t.Errorf("code %d, actions %q :\n%s", code, bt.done(), errOut)
+	}
+}
+
+// An installation already done succeeds without search nor pairing; an
+// untrusted phone is trusted and connected (US3).
+func TestSetupKeepPairedPhone(t *testing.T) {
+	bt := readyBT()
+	out, errOut, code := setupInteractive(t, setupPhone(bt), "\n")
+	if code != 0 || len(bt.done()) != 0 || !strings.Contains(errOut, "Le garder ? [O/n]") {
+		t.Errorf("complet : code %d, actions %q :\n%s%s", code, bt.done(), out, errOut)
+	}
+	bt = readyBT()
+	bt.st.Paired[0].Trusted, bt.st.Paired[0].Connected = false, false
+	_, errOut, code = setupInteractive(t, setupPhone(bt), "\n")
+	if want := []string{"trust " + testPhone, "connect " + testPhone}; code != 0 || !slices.Equal(bt.done(), want) {
+		t.Errorf("confiance : code %d, actions %q :\n%s", code, bt.done(), errOut)
+	}
+	bt = readyBT()
+	bt.connectErr = errors.New("indisponible")
+	bt.st.Paired[0].Connected = false
+	_, errOut, code = setupInteractive(t, setupPhone(bt), "\n")
+	if code != 0 || !strings.Contains(errOut, "connexion impossible pour l'instant") {
+		t.Errorf("connexion non bloquante : code %d :\n%s", code, errOut)
+	}
+}
+
+// With several paired phones, a number chooses one, the last entry pairs a
+// new one; --device skips the choice (US3, FR-013).
+func TestSetupChoosePairedPhone(t *testing.T) {
+	two := func() *fakeBT {
+		bt := readyBT()
+		bt.st.Paired = append(bt.st.Paired, pairedDevice{Address: testPhone2, Name: "Autre", Phone: true, MAP: true, Trusted: true})
+		return bt
+	}
+	bt := two()
+	out, errOut, code := setupInteractive(t, setupPhone(bt), "9\n2\n")
+	if code != 0 || !strings.Contains(errOut, "3) appairer un nouveau téléphone") || !strings.Contains(errOut, "numéro invalide") ||
+		!strings.Contains(out, "✓ Téléphone : Autre") || !strings.Contains(out, "export BSMS_DEVICE="+testPhone2) {
+		t.Errorf("code %d :\n%s%s", code, out, errOut)
+	}
+	bt = two()
+	bt.nearby = []nearbyDevice{{Address: testNear, Name: "Neuf", Kind: kindPhone}}
+	_, errOut, code = setupInteractive(t, setupPhone(bt), "3\n1\no\n")
+	if code != 0 || !slices.Contains(bt.done(), "pair "+testNear) {
+		t.Errorf("nouveau : code %d, actions %q :\n%s", code, bt.done(), errOut)
+	}
+	bt = two()
+	_, errOut, code = setupInteractive(t, setupPhone(bt), "", "--device", testPhone2)
+	if code != 0 || strings.Contains(errOut, "Numéro") {
+		t.Errorf("--device : code %d :\n%s", code, errOut)
+	}
+}
+
+// A refused access shows the hint and is tried again after Enter (US2).
+func TestSetupAccessRetry(t *testing.T) {
+	f := setupPhone(readyBT())
+	tries := 0
+	f.openHook = func() error {
+		if tries++; tries == 1 {
+			return errors.New("refusé")
+		}
+		return nil
+	}
+	out, errOut, code := setupInteractive(t, f, "\n\n")
+	if code != 0 || tries != 2 || !strings.Contains(errOut, compatAccessHint) ||
+		!strings.Contains(out, "✓ Accès aux messages (dossiers") {
+		t.Errorf("code %d, essais %d :\n%s%s", code, tries, out, errOut)
+	}
+	f.assertNoEffect(t)
+}
+
+// A phone without message access: its pairing is removed only after an
+// explicit yes (FR-010).
+func TestSetupRemoveOnlyConfirmed(t *testing.T) {
+	for _, c := range []struct {
+		stdin  string
+		remove bool
+	}{{"\nn\n", false}, {"\n\n", false}, {"\no\n", true}} {
+		bt := readyBT()
+		bt.st.Paired[0].MAP = false
+		_, errOut, code := setupInteractive(t, setupPhone(bt), c.stdin, "--scan", "20ms")
+		if removed := slices.Contains(bt.done(), "remove "+testPhone); code != 1 || removed != c.remove {
+			t.Errorf("%q : code %d, actions %q :\n%s", c.stdin, code, bt.done(), errOut)
+		}
+	}
+}
+
+// A missing prerequisite is checked again after Enter; end of input
+// aborts with the report (FR-002, edge cases).
+func TestSetupRecheckAndAbort(t *testing.T) {
+	f := setupPhone(readyBT())
+	calls := 0
+	e := newTestEnv(t)
+	probes.buses = func(context.Context) busProbe {
+		calls++
+		return busProbe{System: true, Session: true, ObexActivatable: calls > 1}
+	}
+	setInteractive(t, true)
+	out, errOut, code := e.run(f, strings.NewReader("\n\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, "✗ Service de transfert (obexd)") || !strings.Contains(out, "Installation terminée") {
+		t.Errorf("revérification : code %d :\n%s%s", code, out, errOut)
+	}
+	bt := readyBT()
+	bt.st.Bluetooth = false
+	out, errOut, code = setupInteractive(t, setupPhone(bt), "")
+	if code != 1 || !strings.Contains(errOut, "abandon") || !strings.Contains(out, "✗ Service Bluetooth") {
+		t.Errorf("abandon : code %d :\n%s%s", code, out, errOut)
+	}
+	bt = readyBT()
+	bt.st.Powered, bt.powerErr = false, errors.New("org.bluez.Error.Blocked")
+	_, errOut, code = setupInteractive(t, setupPhone(bt), "n\n")
+	if code != 1 || !strings.Contains(errOut, "allumage impossible") {
+		t.Errorf("allumage : code %d :\n%s", code, errOut)
+	}
+}
+
+// Ctrl+C during the search stops it and ends with code 1 (SC-005).
+func TestSetupInterruptSearch(t *testing.T) {
+	bt := readyBT()
+	bt.st.Paired = nil
+	e := newTestEnv(t)
+	setInteractive(t, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	e.ctx = ctx
+	go func() {
+		for {
+			bt.mu.Lock()
+			d := bt.discovering
+			bt.mu.Unlock()
+			if d {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	pr, pw, _ := os.Pipe()
+	defer pw.Close()
+	_, errOut, code := e.run(setupPhone(bt), pr, "setup")
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	if code != 1 || bt.discovering {
+		t.Errorf("code %d, recherche %v :\n%s", code, bt.discovering, errOut)
+	}
+}

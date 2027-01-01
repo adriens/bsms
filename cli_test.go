@@ -51,6 +51,11 @@ type fakePhone struct {
 	bt     *btInfo
 	btErr  error
 	btHook func(ctx context.Context) (btInfo, error)
+
+	// setup is the fake Bluetooth of bsms setup (018); openHook, if set,
+	// decides the outcome of each Open instead of openErr.
+	setup    *fakeBT
+	openHook func() error
 }
 
 // assertNoEffect fails the test if a SMS was sent, downloaded or changed
@@ -131,8 +136,12 @@ func (f *fakePhone) Open(context.Context, string) (session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opened++
-	if f.openErr != nil {
-		return nil, f.openErr
+	err := f.openErr
+	if f.openHook != nil {
+		err = f.openHook()
+	}
+	if err != nil {
+		return nil, err
 	}
 	f.active++
 	f.maxActive = max(f.maxActive, f.active)

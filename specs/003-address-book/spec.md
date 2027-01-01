@@ -218,7 +218,7 @@ mêmes validations qu'en ligne de commande.
   soit toujours sans ambiguïté un numéro ou un alias.
 - Alias qui correspond à une commande ou une option (`--queue`, `-`) : refusé.
 - Deux contacts avec le même numéro sous des alias différents : permis ; l'affichage indique
-  l'alias utilisé.
+  l'alias utilisé. *Remplacé par 026 : un numéro (et un e-mail) n'appartient qu'à un contact.*
 - Contact supprimé ou modifié alors qu'un SMS vers lui est en file : le SMS part au numéro
   enregistré lors de la mise en file.
 - Carnet vide et alias saisi : erreur « contact introuvable » avec la commande d'ajout.

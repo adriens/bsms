@@ -66,7 +66,7 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 ### Tests
 
-- [ ] T013 [P] [US2] Tests dans merge_test.go (base de schéma 7 construite avec `migrations[:7]`) :
+- [X] T013 [P] [US2] Tests dans merge_test.go (base de schéma 7 construite avec `migrations[:7]`) :
   - contact le plus ancien gardé, départage par id ;
   - groupes réunis ;
   - champs vides complétés dans l'ordre d'ancienneté ;
@@ -76,13 +76,13 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
   - trois contacts sur un numéro ;
   - e-mail en double sur des numéros différents ;
   - historique `sms` et `inbox` intacts.
-- [ ] T014 [P] [US2] Tests dans store_test.go :
+- [X] T014 [P] [US2] Tests dans store_test.go :
   - copie `*.avant-fusion-*` et `.txt` en 0600 seulement s'il y a des doublons ;
   - événement `contacts_merged` (count, events) ;
   - échec forcé de l'étape qui laisse le schéma 7 intact ;
   - deuxième ouverture sans message ;
   - base saine sans copie.
-- [ ] T015 [P] [US2] Tests dans cli_test.go : message une fois sur la sortie d'erreur. Nombres et chemins hors terminal ; détail sur un terminal simulé, numéros masqués avec `--mask` (contracts/cli.md, Mise à jour).
+- [X] T015 [P] [US2] Tests dans cli_test.go : message une fois sur la sortie d'erreur. Nombres et chemins hors terminal ; détail sur un terminal simulé, numéros masqués avec `--mask` (contracts/cli.md, Mise à jour).
 
 ### Implementation
 
@@ -90,7 +90,7 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 - [X] T017 [US2] Dans merge.go, insérer l'événement `contacts_merged` dans la transaction de migration, sans nom ni numéro (data-model.md, Événement contacts_merged)
 - [X] T018 [US2] Dans store.go, avant la transaction de migration, lire `schema_version`. S'il est inférieur à 8 et qu'un numéro ou un e-mail est en double, faire `VACUUM INTO` vers `<db>.avant-fusion-<AAAAMMJJ-HHMMSS>`, puis `chmod 0600`. Si la transaction trouve des doublons sans copie, elle échoue (research.md R4).
 - [X] T019 [US2] Dans store.go/merge.go, après le commit, écrire le compte rendu dans `<copie>.txt` (0600) et le garder dans `st.upgrade` (research.md R5)
-- [ ] T020 [US2] Dans cli.go, afficher `st.upgrade` une fois dans `withStore` et `withExistingStore` : nombres et chemins ; détail seulement si `isTerminal(a.stderr)`, via `a.show()` pour `--mask` (contracts/cli.md)
+- [X] T020 [US2] Dans cli.go, afficher `st.upgrade` une fois dans `withStore` et `withExistingStore` : nombres et chemins ; détail seulement si `isTerminal(a.stderr)`, via `a.show()` pour `--mask` (contracts/cli.md)
 
 **Checkpoint**: US2 testable seule (quickstart §2 à §4).
 
@@ -113,10 +113,10 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 ## Phase 6: Polish
 
-- [ ] T025 [P] README.md : règle d'unicité (alias, numéro, e-mail), refus, fusion à la mise à jour, copie et compte rendu, `ambiguous` obsolète
-- [ ] T026 [P] specs/003-address-book/spec.md : noter sous l'edge case des doublons qu'il est remplacé par 026
-- [ ] T027 [P] Vérifier que demo.go ne crée aucun doublon de numéro ni d'e-mail (test existant de démo vert)
-- [ ] T028 Dérouler quickstart.md, puis `gofmt -l .`, `go vet ./...` et `go test ./...` (race compris), tout vert
+- [X] T025 [P] README.md : règle d'unicité (alias, numéro, e-mail), refus, fusion à la mise à jour, copie et compte rendu, `ambiguous` obsolète
+- [X] T026 [P] specs/003-address-book/spec.md : noter sous l'edge case des doublons qu'il est remplacé par 026
+- [X] T027 [P] Vérifier que demo.go ne crée aucun doublon de numéro ni d'e-mail (test existant de démo vert)
+- [X] T028 Dérouler quickstart.md, puis `gofmt -l .`, `go vet ./...` et `go test ./...` (race compris), tout vert
 
 ---
 

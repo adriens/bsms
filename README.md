@@ -328,6 +328,23 @@ bsms send rastadidi "À ce soir"               # alias au lieu du numéro
   `--name` reste accepté comme synonyme de `--display-name`.
 - Modifier un contact ne change pas les SMS déjà en file.
 
+### Unicité : alias, numéro, e-mail
+
+Un alias, un numéro et un e-mail (casse ignorée) n'appartiennent qu'à **un seul
+contact** ; la base elle-même l'impose (index uniques). `contact add`,
+`contact edit`, la console et l'assistant refusent un doublon (code 2) en
+nommant le propriétaire ; `--json` ajoute `field` (`number` ou `email`) et
+`owner`. L'import vCard ignore la fiche (« e-mail déjà présent : maman »).
+
+Une base d'avant cette règle est **fusionnée une fois, à l'ouverture** : les
+contacts d'un même numéro fusionnent dans le plus ancien (groupes réunis, champs
+vides complétés, refus des SMS le plus ancien) et un e-mail en double reste au
+plus ancien contact. bsms copie d'abord la base (`bsms.db.avant-fusion-<date>`,
+0600) et écrit à côté un compte rendu `.txt` (0600) ; stderr donne les nombres
+et les chemins (le détail seulement sur un terminal), le journal l'événement
+`contacts_merged`. Un SMS reçu n'a donc plus d'expéditeur ambigu :
+`from.ambiguous` reste `[]` (obsolète).
+
 ### Refus des SMS (opt-out)
 
 ```bash

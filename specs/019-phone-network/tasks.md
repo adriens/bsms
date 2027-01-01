@@ -114,6 +114,8 @@ temporaire, sans aucun effet réel.
 - [X] T036 Réglage `phone.number` (`contacts.go`, `contacts_cli.go`) ; `setup.go` le demande s'il manque (`askNumber`) et l'utilise pour l'exemple final (FR-016), `TestSetupPhoneNumber`
 - [X] T037 Indicatif proposé par `setup` (FR-019) : MCC lu dans `network_at.go` (`phoneIdentity`), tables et fuseau dans `country.go`, `askCountry` dans `setup.go` ; `TestATNetworkMCC`, `TestCountryGuess`, `TestSetupCountry`
 - [X] T038 Ligne `numéro` de `bsms about` (FR-020) : `numberInfo` et `readNumberInfo` (`about_snapshot.go`), rendu (`about_render.go`), `formatNumber`/`maskFormatted`/`numberCountry` avec `nyaruka/phonenumbers` (`country.go`) ; `TestNumberFormat`, `TestAboutNumber`, `TestRenderAbout`
+- [X] T039 Reconnexion (FR-021) : `reconnectLoop` (`reconnect.go`), `isConnected` (`setup_bluez.go`), réglage `phone.reconnect` (`contacts.go`), réveil de la file, de la relève et du relevé (`serve.go`, `inbox_fetch.go`, `network.go`), `network_state` au retour (`networkWatch.observe`) ; `TestReconnectLoop`, `TestNetworkWatchRules` ; README, aides de `serve` et `config`
+- [X] T040 [P] Date ISO sur chaque ligne de `serve` (`logs.go`) et de `bsms events` (`events_cli.go`) (FR-022), `TestLogSink`
 
 ---
 

@@ -193,6 +193,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseSendInterval(s)
 		return err
 	},
+	phoneReconnectS: func(s string) error {
+		_, err := parseReconnect(s)
+		return err
+	},
 	"inbox.enabled": func(s string) error {
 		if _, err := strconv.ParseBool(s); err != nil {
 			return usagef("réception invalide : %q (true ou false)", s)

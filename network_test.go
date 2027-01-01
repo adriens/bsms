@@ -143,6 +143,9 @@ func TestNetworkWatchRules(t *testing.T) {
 		{"indisponible une fois par cause", []any{&networkError{cause: netReserved}, &networkError{cause: netReserved},
 			&networkError{cause: netUnreachable}, ok, &networkError{cause: netUnreachable}},
 			"network_unavailable:reserved network_unavailable:unreachable network_state network_unavailable:unreachable"},
+		{"retour hors de portée, même état", []any{ok, &networkError{cause: netUnreachable},
+			&networkError{cause: netUnreachable}, ok, ok},
+			"network_state network_unavailable:unreachable network_state"},
 		{"appel en cours", []any{errCallActive, ok, errCallActive, netState(false, 0, "", false, 80)},
 			"network_state network_lost"},
 	}

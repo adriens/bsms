@@ -210,7 +210,9 @@ func (w *networkWatch) observe(s networkState, err error, threshold int) []event
 		if cause == w.unavailable {
 			return nil
 		}
-		w.unavailable = cause
+		// The next reading that succeeds records the state again: it marks
+		// the return of the phone.
+		w.unavailable, w.last, w.candidate = cause, nil, nil
 		return []event{{Event: "network_unavailable", Cause: cause}}
 	}
 	w.unavailable = ""
@@ -328,6 +330,13 @@ func (l *networkLoop) tick(ctx context.Context) {
 	default:
 		l.state = &s
 	}
+}
+
+// now makes the next tick read, whatever the interval.
+func (l *networkLoop) now() {
+	l.mu.Lock()
+	l.next = time.Time{}
+	l.mu.Unlock()
 }
 
 // networkTick is how often the loop checks whether a reading is due.

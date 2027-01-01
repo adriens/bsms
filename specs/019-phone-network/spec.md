@@ -37,6 +37,12 @@ lire sans jamais prendre en charge un appel ni son audio (essai du 2027-01-01, v
   gardent la saisie suivie d'Entrée.
 - Q: Adresse Bluetooth dans `setup` ? → A: fin toujours masquée (`AA:BB:CC:••:••:••`), sauf
   dans la ligne `export BSMS_DEVICE=…` à copier ; `devices` et `check` inchangés.
+- Q: Téléphone hors de portée puis de retour ? → A: `serve` redemande la connexion Bluetooth
+  (30 s, puis jusqu'à 5 min, sans limite), consigne les échecs (`connect_failed`) et le retour
+  (`phone_back`, puis `network_state` même si l'état n'a pas changé) ; ce qui attendait (file,
+  relève, relevé du réseau) est traité aussitôt. Réglage `phone.reconnect`, true par défaut.
+- Q: Date dans la sortie de `serve` et `bsms events` ? → A: date et heure ISO sur chaque ligne
+  (`2027-01-01 17:39:41`).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -241,6 +247,14 @@ version ; sans serveur audio, « aucun serveur audio ».
   chiffres masqués après les 2 premiers suivant l'indicatif. Sans numéro valide, l'indicatif
   vient de `country` et le pays d'un indicatif partagé du fuseau horaire, sinon du pays principal.
   Le numéro MUST NOT apparaître en clair, ni en texte ni en `--json` ; `--mask` le retire.
+- **FR-021**: Tant que `bsms serve` tourne, un téléphone déconnecté MUST être reconnecté
+  (`Device1.Connect`) après 30 s puis à intervalle doublé jusqu'à 5 min, sans limite de durée,
+  chaque échec consigné `connect_failed` (une seule fois si la file le consigne déjà) ; le retour
+  MUST consigner `phone_back` puis relancer aussitôt la file, la relève et le relevé du réseau,
+  dont le premier relevé réussi après `network_unavailable` consigne `network_state`.
+  `phone.reconnect false` l'arrête.
+- **FR-022**: La sortie humaine de `serve` et de `bsms events` MUST dater chaque ligne au format
+  ISO (`AAAA-MM-JJ HH:MM:SS`, heure locale).
 - **FR-017**: Dans un terminal, les questions oui/non de `setup` et des assistants MUST accepter
   une seule touche (o, y, n, Entrée = réponse par défaut) sans Entrée ; Ctrl+C abandonne ; hors
   terminal, une ligne est lue.

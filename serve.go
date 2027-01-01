@@ -171,6 +171,10 @@ func newServeCmd(a *app) *cobra.Command {
 			"Toutes les 5 min (network.interval), serve lit le réseau du téléphone par une brève\n" +
 			"connexion mains-libres, sans déconnecter le téléphone, et consigne les changements\n" +
 			"(réseau perdu ou retrouvé, opérateur, itinérance, batterie faible) ; voir /health.\n" +
+			"Téléphone déconnecté (hors de portée…), serve redemande la connexion après 30 s,\n" +
+			"puis jusqu'à toutes les 5 min, sans limite (connect_failed) ; à son retour\n" +
+			"(phone_back), la file part, la relève et le relevé du réseau ont lieu aussitôt.\n" +
+			"bsms config set phone.reconnect false l'arrête.\n" +
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
@@ -367,6 +371,14 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		defer close(networkDone)
 		network.loop(loopCtx)
 	}()
+	// Back in range, the phone gets its connection back and what waited is
+	// handled at once: queue, reception, network.
+	reconnect := a.newReconnectLoop(served, func() {
+		inbox.now()
+		network.now()
+		api.wake()
+	})
+	go reconnect.loop(loopCtx)
 
 	go func() {
 		t := time.NewTicker(cleanupEvery)

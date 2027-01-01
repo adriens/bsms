@@ -694,6 +694,8 @@ func newConfigCmd(a *app) *cobra.Command {
 			"network.enabled : relevé du réseau du téléphone par bsms serve, true par défaut.\n" +
 			"network.interval : délai entre deux relevés, de 1m à 24h, 5m par défaut.\n" +
 			"network.battery_low : seuil de batterie faible, de 5 à 50 (%), 20 par défaut.\n\n" +
+			"phone.reconnect : bsms serve redemande la connexion Bluetooth du téléphone perdue (hors\n" +
+			"de portée…), après 30 s puis jusqu'à toutes les 5 min, sans limite ; true par défaut.\n\n" +
 			"phone.number : numéro du téléphone émetteur, enregistré comme celui d'un contact (country\n" +
 			"s'applique) ; bsms setup le demande s'il manque et s'en sert pour l'exemple final. Jamais\n" +
 			"dans le journal ni l'API ; masqué avec --mask.",
@@ -717,7 +719,8 @@ func newConfigCmd(a *app) *cobra.Command {
 			"send.interval\tpause entre deux envois", "inbox.enabled\trelève des SMS reçus",
 			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus",
 			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
-			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur"}, cobra.ShellCompDirectiveNoFileComp
+			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur",
+			"phone.reconnect\treconnexion du téléphone par bsms serve"}, cobra.ShellCompDirectiveNoFileComp
 	}
 	show := func(st *store, only string) error {
 		all, err := st.settings()

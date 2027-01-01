@@ -645,6 +645,25 @@ audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
   bsms config set network.battery_low 15   # seuil de batterie faible, 5 à 50 % (20)
   ```
 
+### Coupures et reconnexion
+
+Tant que `bsms serve` tourne (API comprise), une coupure, même longue, ne
+demande aucune intervention. Le téléphone s'éloigne : `network_unavailable`
+(`unreachable`) est consigné une fois, puis `serve` redemande la connexion
+Bluetooth (`Device1.Connect`, comme `bluetoothctl connect`) après 30 s, puis
+1 min, 2 min… jusqu'à toutes les 5 min, sans limite ; chaque échec donne un
+`connect_failed`. De retour à portée, le téléphone est reconnecté (au plus
+5 min plus tard) : `phone_back` (« ↻ téléphone de retour »), puis aussitôt
+l'envoi de la file, la relève des SMS reçus (si `inbox.enabled`) et un
+relevé du réseau (`network_state`). Un SMS dont l'échéance (`--ttl`) passe
+pendant la coupure expire, comme d'habitude.
+
+```bash
+bin/bsms serve                 # terminal 1
+bin/bsms events --follow       # terminal 2 : la coupure, les essais, le retour
+bsms config set phone.reconnect false   # ne pas redemander la connexion
+```
+
 ### Profil mains-libres réservé
 
 Sur la plupart des postes, le service audio (PipeWire avec WirePlumber) réserve

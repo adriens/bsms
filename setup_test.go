@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -843,5 +844,187 @@ func TestSetupCountry(t *testing.T) {
 	}
 	if _, errOut, _ = e.run(phone("546", false), nil, "setup", "--json"); strings.Contains(errOut, question) {
 		t.Errorf("--json :\n%s", errOut)
+	}
+}
+
+// bsms setup offers the number given by the phone, else asks it, and saves
+// it in the international format (020, US1).
+func TestSetupGuidedNumber(t *testing.T) {
+	setInteractive(t, true)
+	phone := func(given string) *fakePhone {
+		f := withNet(setupPhone(readyBT()), netOK)
+		f.wrap.(*netPhone).number = given
+		return f
+	}
+	env := func() *testEnv {
+		e := newTestEnv(t)
+		e.mustRun(phone(""), nil, "config", "set", "country", "+687")
+		return e
+	}
+	number := func(e *testEnv) string { return e.mustRun(phone(""), nil, "config", "get", phoneNumberS) }
+
+	// Given by the phone: Enter keeps it, shown in the local format.
+	e := env()
+	_, errOut, code := e.run(phone("+687000009"), strings.NewReader("\n\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, "Numéro de ce téléphone : +687 00.00.09. Le garder ? [O/n]") ||
+		!strings.Contains(number(e), "+687000009") {
+		t.Errorf("proposé : code %d :\n%s", code, errOut)
+	}
+	// « n »: typed instead, in any format.
+	e = env()
+	e.run(phone("+687000009"), strings.NewReader("\nn\n+687 00.00.42\n"), "setup")
+	if got := number(e); !strings.Contains(got, "+687000042") {
+		t.Errorf("refusé puis saisi : %s", got)
+	}
+	// Invalid from the phone: typed.
+	e = env()
+	_, errOut, _ = e.run(phone("abc"), strings.NewReader("\n+687000043\n"), "setup")
+	if strings.Contains(errOut, "Numéro de ce téléphone : ") || !strings.Contains(number(e), "+687000043") {
+		t.Errorf("invalide du téléphone :\n%s", errOut)
+	}
+	// Skipped: a warning ends the report, exit code 0.
+	e = env()
+	out, _, code := e.run(phone(""), strings.NewReader("\n\n"), "setup")
+	if code != 0 || !strings.Contains(out, "! Numéro du téléphone : non réglé : bsms config set phone.number <numéro>") {
+		t.Errorf("passé : code %d :\n%s", code, out)
+	}
+	// Off a terminal and in JSON: neither question nor warning.
+	for _, args := range [][]string{{"setup", "--json"}} {
+		e = env()
+		out, errOut, _ := e.run(phone("+687000009"), strings.NewReader("\n"), args...)
+		if strings.Contains(errOut, "Numéro de ce téléphone") || strings.Contains(out, "non réglé") ||
+			!strings.Contains(number(e), "non défini") {
+			t.Errorf("%v :\n%s%s", args, out, errOut)
+		}
+	}
+	setInteractive(t, false)
+	e = env()
+	if out, errOut, _ := e.run(phone("+687000009"), nil, "setup"); strings.Contains(errOut, "Numéro de ce téléphone") ||
+		strings.Contains(out, "non réglé") {
+		t.Errorf("hors terminal :\n%s%s", out, errOut)
+	}
+}
+
+// bsms setup sends, on request, a test SMS to the phone itself and waits for
+// its reception, without writing the inbox (020, US2).
+func TestSetupTestSMS(t *testing.T) {
+	setInteractive(t, true)
+	defer func(w, e time.Duration) { testSMSWait, testSMSEvery = w, e }(testSMSWait, testSMSEvery)
+	testSMSWait, testSMSEvery = 300*time.Millisecond, 20*time.Millisecond
+	const question = "Envoyer un SMS de test à +687 00.00.09 ? [O/n]"
+	env := func() *testEnv {
+		e := newTestEnv(t)
+		f := setupPhone(readyBT())
+		e.mustRun(f, nil, "config", "set", "country", "+687")
+		e.mustRun(f, nil, "config", "set", phoneNumberS, "+687000009")
+		return e
+	}
+	phone := func() *fakePhone { return withNet(setupPhone(readyBT()), netOK) }
+
+	// Accepted and received (the phone gives the sender in its own format).
+	f := phone()
+	f.onSend = func(_ context.Context, number, text string) error {
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			f.receive("+687 00.00.09", time.Now(), text)
+		}()
+		return nil
+	}
+	e := env()
+	out, errOut, code := e.run(f, strings.NewReader("\n\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, question) || !strings.Contains(errOut, "✓ SMS de test accepté par le téléphone") ||
+		!strings.Contains(errOut, "✓ Réception du SMS de test") || strings.Contains(out, "bsms send") ||
+		!strings.Contains(out, "Installation terminée.\n") || !strings.Contains(out, "Essaie :") {
+		t.Errorf("reçu : code %d :\n%s%s", code, out, errOut)
+	}
+	if len(f.sent) != 1 || f.sent[0] != "+687000009|"+testSMSText || len(f.changes) != 0 {
+		t.Errorf("envois %q, changements %q", f.sent, f.changes)
+	}
+	if got := e.mustRun(f, nil, "inbox", "list", "--json"); strings.Contains(got, testSMSText) {
+		t.Errorf("écrit dans la boîte :\n%s", got)
+	}
+
+	// Accepted, never received.
+	f = phone()
+	_, errOut, code = env().run(f, strings.NewReader("\no\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, "! Réception du SMS de test : non retrouvé en 0 s ; vérifie le téléphone, puis bsms inbox fetch") {
+		t.Errorf("non reçu : code %d :\n%s", code, errOut)
+	}
+
+	// Unknown outcome: no retry; refused: the cause. The example stays.
+	for _, c := range []struct {
+		err  error
+		want string
+	}{{errUnknown, "! SMS de test : résultat inconnu, pas de nouvel essai"}, {errRefused, "! SMS de test : "}} {
+		f = phone()
+		f.sendErr = c.err
+		out, errOut, code = env().run(f, strings.NewReader("\n\n"), "setup")
+		if code != 0 || !strings.Contains(errOut, c.want) || len(f.sent) > 1 || !strings.Contains(out, "bsms send +687000009") {
+			t.Errorf("%v : code %d :\n%s%s", c.err, code, out, errOut)
+		}
+	}
+
+	// Declined, JSON, or no number: nothing sent.
+	f = phone()
+	out, _, _ = env().run(f, strings.NewReader("\nn\n"), "setup")
+	f.assertNoEffect(t)
+	if !strings.Contains(out, "bsms send +687000009") {
+		t.Errorf("refusé :\n%s", out)
+	}
+	f = phone()
+	if _, errOut, _ := env().run(f, strings.NewReader("\n"), "setup", "--json"); strings.Contains(errOut, "SMS de test") {
+		t.Errorf("JSON :\n%s", errOut)
+	}
+	f.assertNoEffect(t)
+	f = phone()
+	if _, errOut, _ := newTestEnv(t).run(f, strings.NewReader("\n\n\n\n"), "setup"); strings.Contains(errOut, "SMS de test") {
+		t.Errorf("sans numéro :\n%s", errOut)
+	}
+	f.assertNoEffect(t)
+}
+
+// findTestSMS matches the sender and the exact text, and leaves an unread
+// SMS unread.
+func TestFindTestSMS(t *testing.T) {
+	f := &fakePhone{}
+	s := &fakeSession{f: f}
+	now := time.Now()
+	f.receive("+687000009", now, "autre texte")
+	f.receive("+687000010", now, testSMSText)
+	f.receive("+687000009", now.Add(-time.Hour), testSMSText)
+	if ok, err := findTestSMS(context.Background(), s, "+687000009", "+687", now.Add(-time.Minute)); ok || err != nil {
+		t.Errorf("trouvé à tort : %v, %v", ok, err)
+	}
+	f.receive("+687 00.00.09", now, testSMSText)
+	if ok, err := findTestSMS(context.Background(), s, "+687000009", "+687", now.Add(-time.Minute)); !ok || err != nil {
+		t.Errorf("non trouvé : %v, %v", ok, err)
+	}
+	if len(f.changes) != 0 {
+		t.Errorf("changements : %q", f.changes)
+	}
+}
+
+// bsms setup animates its steps in a terminal only (020, US3).
+func TestSetupAnimation(t *testing.T) {
+	setInteractive(t, true)
+	run := func(tty bool, args ...string) string {
+		saved := isTTY
+		isTTY = func(io.Writer) bool { return tty }
+		defer func() { isTTY = saved }()
+		t.Setenv("TERM", "xterm-256color")
+		e := newTestEnv(t)
+		_, errOut, _ := e.run(withNet(setupPhone(readyBT()), netOK), strings.NewReader("\n\n\n"), append([]string{"setup"}, args...)...)
+		return errOut
+	}
+	if got := run(true); !strings.Contains(got, cursorHide) || !strings.Contains(got, "Lecture du réseau du téléphone") {
+		t.Errorf("terminal : pas d'animation :\n%q", got)
+	}
+	for _, c := range []struct {
+		tty  bool
+		args []string
+	}{{false, nil}, {true, []string{"--json"}}} {
+		if got := run(c.tty, c.args...); strings.Contains(got, cursorHide) || strings.Contains(got, "\r") {
+			t.Errorf("%v %v : séquences de contrôle :\n%q", c.tty, c.args, got)
+		}
 	}
 }

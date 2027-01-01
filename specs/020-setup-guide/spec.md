@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Je veux que l'on guide le user jusqu'au bout dans le processus de setup, y compris pour la saisie de son numéro : prends cela en charge." Périmètre retenu (option B) : numéro du téléphone + SMS de test de fin d'installation (issue #68).
+**Input**: User description: "Je veux que l'on guide le user jusqu'au bout dans le processus de setup, y compris pour la saisie de son numéro : prends cela en charge." Périmètre retenu : numéro du téléphone + SMS de test de fin d'installation (issue #68) + animations de setup (issue #72, première partie).
 
 ## Contexte
 
@@ -19,6 +19,8 @@ dont `bsms send <numéro> "Test appairage bsms"` à copier-coller. Deux manques 
   l'utilisateur, quand le téléphone ne le donne pas, est enregistré.
 - **L'envoi et la réception ne sont jamais vérifiés** de bout en bout : l'utilisateur doit
   lancer l'essai lui-même et vérifier la réception à la main (#68).
+- **Setup paraît figé** pendant les étapes longues (lecture du réseau, vérifications) : aucune
+  animation ne montre qu'il travaille (#72).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -87,6 +89,36 @@ les lignes « ✓ Envoi du SMS de test » puis « ✓ Réception du SMS de test 
 7. **Given** `--json`, une sortie hors terminal, un setup incomplet ou `phone.number` vide,
    **When** setup se termine, **Then** aucun SMS n'est proposé ni envoyé.
 
+---
+
+### User Story 3 - Setup montre qu'il travaille (Priority: P3)
+
+Pendant les étapes qui attendent le téléphone ou Bluetooth (vérification de l'installation,
+connexion, test d'accès aux messages, lecture du réseau, envoi et réception du SMS de test),
+setup affiche le même indicateur animé que les autres commandes de bsms, remplacé par le
+résultat de l'étape. L'utilisateur ne se demande plus si setup est bloqué.
+
+**Why this priority**: confort ; le parcours fonctionne sans, mais paraît figé (retour de
+l'utilisateur, #72).
+
+**Independent Test**: lancer `bsms setup` dans un terminal : chaque étape d'attente montre
+l'indicateur animé puis son résultat ; `bsms setup | cat` et `bsms setup --json` n'en
+montrent aucun.
+
+**Acceptance Scenarios**:
+
+1. **Given** un terminal, **When** setup lit le réseau du téléphone, **Then** l'indicateur
+   animé accompagne « Lecture du réseau du téléphone… » jusqu'au résultat, qui le remplace.
+2. **Given** un terminal, **When** setup vérifie l'installation (Bluetooth, service de
+   transfert, adaptateur, téléphone, accès aux messages), **Then** l'indicateur animé est
+   affiché pendant la vérification, puis la liste des vérifications (✓, !, ✗) le remplace.
+3. **Given** un terminal, **When** setup se connecte, teste l'accès aux messages, envoie ou
+   attend le SMS de test, **Then** chaque étape a son indicateur animé remplacé par son résultat.
+4. **Given** une sortie hors terminal ou `--json`, **When** setup se déroule, **Then** aucun
+   caractère d'animation ni de retour en début de ligne n'est écrit.
+5. **Given** une question posée à l'utilisateur, **When** elle s'affiche, **Then** aucune
+   animation ne tourne en même temps (la question reste lisible).
+
 ### Edge Cases
 
 - Le téléphone fournit un numéro différent de `phone.number` déjà réglé : le réglage prime,
@@ -141,8 +173,13 @@ les lignes « ✓ Envoi du SMS de test » puis « ✓ Réception du SMS de test 
   dans l'historique des envois, et dans les messages reçus seulement si la réception est activée.
 - **FR-014**: Les questions MUST utiliser la réponse en une touche existante ; Ctrl+C MUST
   abandonner proprement.
-- **FR-015**: La documentation (README, aide de setup) MUST décrire le numéro guidé et le SMS de
-  test.
+- **FR-015**: Dans un terminal, chaque étape de setup qui attend le téléphone ou Bluetooth MUST
+  afficher l'indicateur animé commun de bsms, remplacé par le résultat de l'étape ; la
+  vérification de l'installation MUST en avoir un jusqu'à l'affichage de la liste.
+- **FR-016**: Setup MUST NOT écrire d'animation hors terminal ni avec `--json`, ni en faire
+  tourner pendant qu'une question attend une réponse.
+- **FR-017**: La documentation (README, aide de setup) MUST décrire le numéro guidé, le SMS de
+  test et les animations.
 
 ### Key Entities
 
@@ -163,7 +200,9 @@ les lignes « ✓ Envoi du SMS de test » puis « ✓ Réception du SMS de test 
   la réponse oui.
 - **SC-004**: Aucun SMS n'est envoyé par setup sans réponse positive, dans 100 % des cas
   (`--json`, hors terminal, refus).
-- **SC-005**: Résultat identique sous KDE, un autre bureau et une session SSH sans bureau.
+- **SC-005**: Aucune étape de setup de plus d'une seconde ne reste sans indication visible dans
+  un terminal ; aucune séquence d'animation n'apparaît dans une sortie redirigée.
+- **SC-006**: Résultat identique sous KDE, un autre bureau et une session SSH sans bureau.
 
 ## Assumptions
 
@@ -173,5 +212,6 @@ les lignes « ✓ Envoi du SMS de test » puis « ✓ Réception du SMS de test 
   est oui (choix de l'utilisateur, #68).
 - La lecture ponctuelle des messages reçus utilise l'accès aux messages déjà vérifié par setup.
 - Délai d'attente de réception : 60 secondes.
-- Hors périmètre : animations de setup et `bsms send "texte"` vers soi-même (#72), service
-  systemd (#70).
+- Les animations reprennent l'indicateur existant des autres commandes ; les lignes de
+  vérification ne sont pas retardées artificiellement pour l'effet.
+- Hors périmètre : `bsms send "texte"` vers soi-même (#72, seconde partie), service systemd (#70).

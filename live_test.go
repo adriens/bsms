@@ -37,6 +37,7 @@ func TestLiveLine(t *testing.T) {
 		{liveStatus{Phase: phaseRetrying, RetryAt: now.Add(-time.Second)}, "nouvel essai dans 0 s"},
 		{liveStatus{Phase: phasePausing, Done: 2, Total: 5, RetryAt: now.Add(1200 * time.Millisecond)}, "pause  2/5 traités, suivant dans 2 s"},
 		{liveStatus{Phase: phaseStopping}, "arrêt…"},
+		{liveStatus{Phase: phaseStep, Label: "Lecture du réseau du téléphone…", Since: now.Add(-2 * time.Second)}, "Lecture du réseau du téléphone…  2,0 s"},
 	} {
 		d.Set(tt.s)
 		if got := d.line(); !strings.HasSuffix(got, tt.want) {

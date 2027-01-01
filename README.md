@@ -103,8 +103,13 @@ vérifie chaque condition dans l'ordre et guide jusqu'au premier envoi, sans
 ✓ Accès aux messages (dossiers : inbox, outbox, sent)
 ✓ Réseau du téléphone (Démo Télécom, 4/5)
 
-Installation terminée. Essaie :
-  bsms send +687000001 "Test appairage bsms"
+Installation terminée.
+
+Envoyer un SMS de test à +687 00.00.01 ? [O/n]
+✓ SMS de test accepté par le téléphone
+✓ Réception du SMS de test (7 s)
+
+Essaie :
   bsms inbox
 ```
 
@@ -129,13 +134,23 @@ Installation terminée. Essaie :
   horaire du poste : `Indicatif du pays, pour les numéros locaux : +33
   (réseau du téléphone). Le garder ? [O/n]`. « n » permet d'en saisir un
   autre (Entrée pour passer) ; `bsms config set country` le change ensuite.
-- L'exemple final utilise le numéro du téléphone émetteur : un SMS à soi-même
-  fait un premier essai réel. C'est le réglage `phone.number` s'il est défini,
-  sinon le numéro que donne le téléphone ; si aucun des deux n'est connu,
-  `setup` le demande (facultatif, Entrée pour passer) et l'enregistre dans
-  `phone.number` (`bsms config set phone.number +687…` pour le changer). Ce
-  numéro n'apparaît ni dans le journal, ni dans l'API, ni dans `--json` ; avec
-  `--mask`, l'exemple reste fictif et `config get` le masque.
+- Si `phone.number` n'est pas réglé, `setup` propose le numéro que donne le
+  téléphone (`Numéro de ce téléphone : +687 00.00.01. Le garder ? [O/n]`) ;
+  sinon, ou après « n », il le demande (Entrée pour passer, redemandé tant
+  qu'il est invalide). Il l'enregistre au format international dans
+  `phone.number` (`bsms config set phone.number +687…` pour le changer).
+  Passé, une ligne `! Numéro du téléphone : non réglé` le rappelle et la
+  question revient au prochain `setup`. Ce numéro n'apparaît ni dans le
+  journal, ni dans l'API, ni dans `--json` ; `--mask` et `config get --mask`
+  le masquent.
+- Installation complète et numéro connu, il propose d'envoyer un SMS de test
+  au téléphone lui-même, puis attend sa réception (60 s au plus, sans rien
+  écrire dans l'historique : `bsms inbox fetch` le stocke ensuite si la boîte
+  est activée). Un résultat inconnu n'est jamais renvoyé. Refusé, l'exemple
+  `bsms send <numéro> "Test appairage bsms"` reste dans « Essaie : ».
+- Dans un terminal, chaque étape longue (vérification, connexion, test
+  d'accès, lecture du réseau, envoi et attente du SMS de test) s'anime ;
+  jamais pendant une question, ni hors terminal, ni avec `--json`.
 - Il lit enfin le réseau du téléphone : condition facultative, qui ne rend
   jamais l'installation incomplète. Si le service audio réserve le profil
   mains-libres, il propose de le libérer puis reconnecte le téléphone (voir

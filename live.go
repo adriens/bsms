@@ -25,6 +25,7 @@ const (
 	phaseRetrying   livePhase = "retrying"
 	phasePausing    livePhase = "pausing"
 	phaseStopping   livePhase = "stopping"
+	phaseStep       livePhase = "step" // a step of bsms setup, named by Label
 )
 
 // liveStatus is what a pass publishes for the animated line. It never holds
@@ -37,6 +38,7 @@ type liveStatus struct {
 	Total    int // Done + SMS still active
 	Since    time.Time
 	RetryAt  time.Time
+	Label    string // fixed wording of a phaseStep, never personal data
 }
 
 const (
@@ -167,6 +169,8 @@ func statusText(s liveStatus, now time.Time) string {
 		return fmt.Sprintf("pause  %d/%d traités, suivant dans %d s", s.Done, s.Total, max(left, 0))
 	case phaseStopping:
 		return "arrêt…"
+	case phaseStep:
+		return s.Label + "  " + elapsed(now.Sub(s.Since))
 	}
 	return ""
 }

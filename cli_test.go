@@ -53,6 +53,17 @@ type fakePhone struct {
 	btHook func(ctx context.Context) (btInfo, error)
 }
 
+// assertNoEffect fails the test if a SMS was sent, downloaded or changed
+// on the fake phone.
+func (f *fakePhone) assertNoEffect(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sent) != 0 || len(f.gets) != 0 || len(f.changes) != 0 {
+		t.Errorf("effet sur le téléphone : envois %q, téléchargements %q, changements %q", f.sent, f.gets, f.changes)
+	}
+}
+
 // receive puts an unread SMS in the fake phone's inbox.
 func (f *fakePhone) receive(sender string, at time.Time, text string) string {
 	f.mu.Lock()

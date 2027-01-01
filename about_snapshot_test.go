@@ -129,7 +129,7 @@ func TestAboutPhone(t *testing.T) {
 		reason string
 		by     string
 	}{
-		{"seul", &fakePhone{bt: &btInfo{Adapter: "hci0", Powered: true, Devices: []btDevice{{one, &battery}}}}, nil, "", "only"},
+		{"seul", &fakePhone{bt: &btInfo{Adapter: "hci0", Powered: true, Devices: []btDevice{{device: one, Battery: &battery}}}}, nil, "", "only"},
 		{"aucun", &fakePhone{}, nil, reasonNoPhone, ""},
 		{"deux", &fakePhone{devices: []device{one, two}}, nil, "2 téléphones compatibles : précise --device", ""},
 		{"choisi", &fakePhone{devices: []device{one, two}}, []string{"--device", "aa:bb:cc:dd:ee:ff"}, "", "device"},
@@ -156,7 +156,7 @@ func TestAboutPhone(t *testing.T) {
 		})
 	}
 
-	out, _, _ := runCLI(t, &fakePhone{bt: &btInfo{Adapter: "hci0", Devices: []btDevice{{one, &battery}}}}, nil, "about")
+	out, _, _ := runCLI(t, &fakePhone{bt: &btInfo{Adapter: "hci0", Devices: []btDevice{{device: one, Battery: &battery}}}}, nil, "about")
 	for _, want := range []string{"Pixel de test · connecté · ▕████░▏╸ 76 %", "BlueZ · hci0 éteint"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q absent de %q", want, out)

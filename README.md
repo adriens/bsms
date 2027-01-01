@@ -155,6 +155,15 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   conseil. Dans un terminal, une courte animation joue pendant la collecte (une
   touche la passe) ; `--json` ajoute une partie par domaine aux champs de
   `bsms version`.
+- `bsms compat` prépare un retour pour [COMPATIBILITE.md](COMPATIBILITE.md), sans
+  envoyer de SMS ni en marquer comme lu : il vérifie le téléphone (`devices`,
+  `check`, lecture de la boîte de réception), relève ce qui est déjà connu
+  (marque selon l'identifiant constructeur Bluetooth, type, profils, batterie,
+  versions de bsms et BlueZ, distribution, bureau), demande le modèle et la
+  version d'Android (options `--brand`, `--model`, `--android` ; aucune
+  question hors terminal), puis affiche un rapport sans donnée personnelle et un
+  lien vers une issue pré-remplie. Rien ne part sur le réseau : le lien est
+  seulement affiché. Code 0 même si une vérification échoue ; `--json` disponible.
 - `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm ; sinon
   `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|powershell|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.

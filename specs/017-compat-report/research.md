@@ -146,9 +146,8 @@ standard suffit.
 
 **Decision**: `compat` refuse dans deux cas, avec `errDemoStore` (code 1) :
 - le téléphone est un `simPhone` ;
-- la base existante est une base de démo : ouverture par `withExistingStore`, puis
-  `a.demoSeen`.
+- la base existante est une base de démo : `isDemoDB`, en lecture seule.
 
-Sans base, rien n'est créé.
+Sans base, rien n'est créé ; aucune base n'est ouverte en écriture ni migrée.
 
 **Rationale**: FR-012, et même comportement que les autres refus liés à la démo.

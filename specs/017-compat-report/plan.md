@@ -35,7 +35,7 @@ d'issue reçoit le champ `rapport`. Refus en mode démo (R8). Aucune dépendance
 - bibliothèque standard (`net/url`).
 
 **Storage**: aucune écriture. La base n'est ouverte, si elle existe, que pour détecter une
-base de démo (`withExistingStore`).
+base de démo (`isDemoDB`, en lecture seule).
 
 **Testing**: `go test`. Les tests reposent sur :
 - `fakePhone`, étendu : `bluetoothInfo` avec Modalias, Class et UUIDs ; erreurs d'ouverture ;

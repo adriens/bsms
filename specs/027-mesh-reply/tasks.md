@@ -52,7 +52,8 @@ Aucun nœud réel, aucun SMS réel.
   - `mesh.rate` ne compte que `origin IN ('send', 'sms')` ;
   - l'espacement s'applique aux accusés ;
   - résolution d'un morceau `direct` vers son nœud (plus de nœud de confiance → `cancelled`) ;
-  - purge : morceaux directs `sent` gardés `max(retention, mesh.reply_window)` (data-model.md `Message mesh.dest`, « Rétention »)
+  - purge : morceaux directs `sent` gardés `max(retention, mesh.reply_window)` (data-model.md `Message mesh.dest`, « Rétention ») ;
+  - purge des lignes `mesh_rx` avec la rétention de l'historique (data-model.md `Message direct reçu.received_at`, « Effacement »), `sms.mesh_rx_id` passé à NULL
 - [ ] T011 Écrire le test puis `meshLink` (goroutine de connexion permanente, `mesh_pass.go`, research.md R4) :
   - démarre quand `serve` tourne, le transfert est actif et au moins un nœud de confiance existe ; sinon `meshLoop` de la 025 ;
   - tient `<base>.mesh.lock` toute la session ; la CLI (`mesh send`) suit alors `serve` ;
@@ -84,7 +85,8 @@ Aucun nœud réel, aucun SMS réel.
   - `reply_id` absent, inconnu, d'un autre nœud, ou plus vieux que `mesh.reply_window` → refus avec texte d'usage ;
   - contact supprimé, numéro changé, droit `direct` retiré, contact désinscrit → refus, jamais d'envoi ;
   - texte vide ou blanc → refus ; texte commençant par `mesh:` envoyé tel quel ;
-  - réponses désactivées → refus « réponses désactivées »
+  - réponses désactivées → refus « réponses désactivées » ;
+  - chaque refus d'un nœud de confiance écrit une ligne `mesh_rx` (data-model.md `Message direct reçu.result` = `refused`, `Message direct reçu.cause` sans donnée personnelle), aucun SMS, `mesh_rx_refused`
 - [ ] T016 [US1] Écrire dans `mesh_reply_test.go` les cas de mise en file et de doublon (research.md R6, R7) :
   - SMS en file (data-model.md `SMS né du mesh.mesh_rx_id`), queue `default`, échéance 24 h, segments ≤ 3, texte sans nom ajouté (FR-007) ;
   - `mesh_rx` écrit (data-model.md `Message direct reçu.result` = `queued`, `.batch`, `.sms_id`) ;
@@ -108,16 +110,17 @@ Aucun nœud réel, aucun SMS réel.
 - [ ] T023 [US2] Écrire les tests puis `mesh:stop` dans `mesh_route.go` (research.md R8, R12) : casse et espaces ignorés ; contact avec droit `direct` (direct ou hérité) → coupure (`Réglages et état.mesh.replies_cause` = `stop`, `Réglages et état.mesh.replies_by`, `mesh_replies_off` avec `inbox_id`, sans nom) ; inconnu ou sans droit → `mesh_stop_refused` ; `mesh:stop merci` → refus « nom réservé » ; jamais transféré ni confirmé par SMS ; `mesh allow … stop` refusé ; canal du nœud nommé `direct` ou `stop` marqué réservé
 - [ ] T024 [US2] Écrire `TestMeshStatus` (cas 027) puis étendre `mesh status` dans `mesh_cli.go` : lignes `réponses`, `confiance`, `sms mesh`, `derniers`, `lien` de contracts/cli.md ; nom et numéro de l'auteur d'un `mesh:stop` affichés ici seulement, masqués avec `--mask` ; `--json` (`replies`, `trusted`, `link`)
 - [ ] T025 [P] [US2] Écrire `mesh_api_test.go` (cas 027) puis `mesh_api.go` et `api.go` (contracts/api.md) : champs ajoutés à `GET /mesh` (sans contact), `GET /mesh/trusted`, `GET /mesh/replies` (sans texte, `result`, `limit` ≤ 500), `mesh_rx_id` dans `/messages`, `dest` / `reply_to` / `emoji` dans `/mesh/messages` ; aucune écriture (405) ; aucune connexion au nœud ; `openapi.json` à jour
-- [ ] T026 [P] [US2] Démo (research.md R14) dans `demo.go`, `demo_traffic.go` et `mesh_sim.go` : nœud de confiance simulé `!00de0001` « Poche (démo) », `@equipe` autorisé au direct, SMS `mesh: …` dans le trafic, réponse à un transfert direct sur deux après 5 à 20 s ; garde-fou dans `demo_test.go` : aucune ouverture réseau ni série, aucun SMS réel (FR-017)
+- [ ] T026 [P] [US2] Écrire le test puis afficher l'origine mesh en CLI (FR-008) dans `queue_cli.go` (`pendingRow`, `historyRow`) : marque `mesh !0000000b` pour un SMS dont `sms.mesh_rx_id` n'est pas NULL (data-model.md `SMS né du mesh.mesh_rx_id`), `mesh_rx_id` et `mesh_node` dans `--json` ; tests dans `queue_cli_test.go`
+- [ ] T027 [P] [US2] Démo (research.md R14) dans `demo.go`, `demo_traffic.go` et `mesh_sim.go` : nœud de confiance simulé `!00de0001` « Poche (démo) », `@equipe` autorisé au direct, SMS `mesh: …` dans le trafic, réponse à un transfert direct sur deux après 5 à 20 s ; garde-fou dans `demo_test.go` : aucune ouverture réseau ni série, aucun SMS réel (FR-017)
 
 **Checkpoint**: les deux histoires fonctionnent et sont observables en CLI, API et démo.
 
 ## Phase 5: Polish & Cross-Cutting
 
-- [ ] T027 [P] README : section « Répondre depuis Meshtastic » (sécurité par clé publique, `mesh trust` et empreinte, `mesh on --replies`, fenêtre, plafonds, `mesh:stop`, accusés, limites, démo) ; aide de `bsms mesh` dans `cli.go`
-- [ ] T028 [P] `docs/mesh-banc.md` : config `Lora: Module: sim` au lieu de `-s`, `ignore_mqtt` réglé seul puis vérifié, échange de NodeInfo, piège « legacy DM », et réglages des nœuds stockés dans le conteneur (redémarrer plutôt que recréer) (research.md R15)
-- [ ] T029 `gofmt -l .` vide, `go vet ./...`, `go test -p 1 -count=1 .`, `CGO_ENABLED=0 go build` pour amd64, arm64 et armv7
-- [ ] T030 Valider quickstart.md étapes 0 à 4 sur le banc (mesh-c/mesh-d en `Lora: Module: sim`) ; l'étape 5 (auto-test réel) est laissée à l'utilisateur (constitution IV)
+- [ ] T028 [P] README : section « Répondre depuis Meshtastic » (sécurité par clé publique, `mesh trust` et empreinte, `mesh on --replies`, fenêtre, plafonds, `mesh:stop`, accusés, limites, démo) ; aide de `bsms mesh` dans `cli.go`
+- [ ] T029 [P] `docs/mesh-banc.md` : config `Lora: Module: sim` au lieu de `-s`, `ignore_mqtt` réglé seul puis vérifié, échange de NodeInfo, piège « legacy DM », et réglages des nœuds stockés dans le conteneur (redémarrer plutôt que recréer) (research.md R15)
+- [ ] T030 `gofmt -l .` vide, `go vet ./...`, `go test -p 1 -count=1 .`, `CGO_ENABLED=0 go build` pour amd64, arm64 et armv7
+- [ ] T031 Valider quickstart.md étapes 0 à 4 sur le banc (mesh-c/mesh-d en `Lora: Module: sim`), y compris l'affichage de ⏳ dans l'appli à travers le pont MQTT (SC-001, vérification manuelle) ; l'étape 5 (auto-test réel) est laissée à l'utilisateur (constitution IV)
 
 ## Dependencies & Execution Order
 
@@ -131,8 +134,8 @@ Aucun nœud réel, aucun SMS réel.
 
 - Phase 2 : T002, T005, T006 en parallèle (après T004 pour T005, T006) ; T007 en parallèle de T003.
 - US1 : T014, T015, T016 (écriture des tests) en parallèle, même fichier mais sections indépendantes si écrites d'un coup.
-- US2 : T025 (API) et T026 (démo) en parallèle de T020 à T024.
-- Polish : T027 et T028 en parallèle.
+- US2 : T025 (API), T026 (CLI queue) et T027 (démo) en parallèle de T020 à T024.
+- Polish : T028 et T029 en parallèle.
 
 ## Implementation Strategy
 

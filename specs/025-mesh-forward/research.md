@@ -95,8 +95,8 @@ Sources : protobufs officiels `meshtastic/protobufs` (`mesh.proto`, `channel.pro
   étrangères `ON DELETE CASCADE`, `channel` (clé minuscule). Droits effectifs d'un contact =
   droits directs ∪ droits des groupes dont il est membre (`group_member`), calculés à chaque SMS.
   L'expéditeur est résolu par `resolveSender` (inbox.go) dans la transaction de réception :
-  aucun contact → refus « expéditeur inconnu » ; plusieurs contacts → refus « expéditeur
-  ambigu » (clarification, #84) ; un contact → droits.
+  aucun contact → refus « expéditeur inconnu » ; sinon un seul contact (026 : numéro
+  unique, imposé par la base) → droits.
 - **Rationale**: FR-007, FR-012 ; la cascade retire les droits avec le contact ou le groupe,
   le retrait d'un groupe retire les droits hérités sans rien écrire.
 

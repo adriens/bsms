@@ -35,8 +35,7 @@ Jamais de clé de chiffrement.
   {"kind": "group", "name": "famille", "channels": ["famille"]},
   {"kind": "contact", "name": "maman", "channels": [
      {"channel": "bsms-prive", "via": null},
-     {"channel": "famille", "via": "famille"}],
-   "ambiguous": false}],
+     {"channel": "famille", "via": "famille"}]}],
  "unknown_channels": []}
 ```
 

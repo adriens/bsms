@@ -84,7 +84,7 @@ et pas `--offline`.
 - `allow` déjà présent / `deny` absent : sans effet, signalé, code 0. Événement
   `mesh_rights_changed` (compte, canal ; pas d'alias).
 - `rights` : une ligne par contact ou groupe ; droits hérités marqués `via @groupe` ; canaux
-  absents du nœud marqués `(absent du nœud)` ; contacts ambigus (numéro partagé) signalés.
+  absents du nœud marqués `(absent du nœud)`.
 
 ```text
 $ bsms mesh rights

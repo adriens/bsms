@@ -21,7 +21,7 @@
 - Q: Combien de temps un message mesh peut-il attendre dans la file avant d'expirer ? → A: 6 h par défaut, réglable.
 - Q: Quel écart minimal entre deux messages mesh successifs, morceaux `k/n` compris ? → A: 10 s par défaut, réglable.
 - Q: Connexion permanente au nœud ou à la demande ? → A: À la demande (connexion, envoi, déconnexion). Quand la file n'est pas vide et le nœud injoignable, nouvelle vérification chaque minute. Un nœud TCP `meshtasticd` n'accepte qu'un client à la fois.
-- Q: Numéro partagé par plusieurs contacts du carnet ? → A: Jamais transféré, refus journalisé « expéditeur ambigu », quels que soient les droits. Les doublons de numéro seront interdits dans le carnet par une feature séparée.
+- Q: Numéro partagé par plusieurs contacts du carnet ? → A: Impossible depuis 026 (v0.28.0) : un numéro n'appartient qu'à un contact, la base l'impose. Plus de cas « expéditeur ambigu ».
 - Q: Gestion des droits dans `bsms console` ? → A: Hors de la 025 (CLI seulement) ; une vue console « Canaux » (grille canaux × contacts/groupes) fera l'objet d'une feature séparée (#85).
 - Q: Le mesh dans l'API de `serve` ? → A: Lecture seule dans la 025 : état, canaux connus, droits, file mesh. Aucune écriture (envoi, droits) par l'API avant un mot de passe fort (024).
 
@@ -94,7 +94,6 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - Accents et emoji : conservés, y compris les emoji composés (👨‍👩‍👧) qui ne sont jamais coupés en deux. La limite de taille d'un message mesh se compte en octets UTF-8, pas en caractères ni en segments SMS.
 - Nœud redémarré ou canaux renommés : les noms sont relus dans le nœud. Un nom qui a disparu devient « canal inconnu ».
 - Plusieurs SMS à la suite : envoyés dans l'ordre d'arrivée, espacés pour respecter le temps d'antenne.
-- Numéro partagé par plusieurs contacts : l'expéditeur est ambigu, le SMS n'est pas transféré (refus journalisé « expéditeur ambigu », sans SMS de réponse), même si l'un des contacts a le droit.
 - Base de démo : aucune émission vers un vrai nœud, comme aucun vrai SMS n'est envoyé.
 - Mode masqué : numéros masqués dans la sortie et les événements. Le message mesh lui-même porte le nom du contact, pas son numéro.
 - Canal public : jamais utilisé par défaut. Il faut `--channel pub` pour `mesh send`, ou un droit explicite pour le transfert.

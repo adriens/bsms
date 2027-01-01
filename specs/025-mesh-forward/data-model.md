@@ -93,7 +93,7 @@ les autres états internes) ; `mesh on/off` les écrit et journalise.
 
 ## Événement (table `event`, existante)
 
-- Colonne ajoutée : `channel TEXT` (clé du canal), migration 8.
+- Colonne ajoutée : `channel TEXT` (clé du canal), migration 9.
 - Famille `mesh_*` (research R13) : `ref` = id du message mesh (`batch`), `inbox_id` pour un
   SMS reçu, `count` = morceaux, `cause` pour les refus. Aucun nom, numéro ni texte.
 

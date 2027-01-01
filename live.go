@@ -239,6 +239,12 @@ var eventSymbols = map[string]string{
 	"connect_failed": "⚠",
 	"phone_back":     "↻",
 	"stopped":        "■",
+
+	"sms_received":          "✉",
+	"inbox_fetched":         "⇣",
+	"inbox_failed":          "⚠",
+	"inbox_unread_restored": "●",
+	"inbox_pruned":          "⌫",
 }
 
 // liveEventLine formats an event as a definitive line: short time, level,

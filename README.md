@@ -13,7 +13,11 @@
 [![godbus](https://img.shields.io/badge/godbus%2Fdbus-v5-00ADD8?logo=go&logoColor=white)](https://github.com/godbus/dbus)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](COMPATIBILITE.md)
 
-Envoie des SMS depuis Linux via un téléphone Android appairé en **Bluetooth** :
+**Un PC Linux, un téléphone : ta passerelle SMS.**
+
+*Pur Go · Bluetooth · API compatible [SMS Gateway](https://docs.sms-gate.app/)*
+
+bsms envoie et lit les SMS d'un téléphone Android appairé en **Bluetooth** :
 ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
 
     bsms → D-Bus → obexd (BlueZ) → Bluetooth MAP → téléphone → SMS
@@ -475,6 +479,54 @@ l'onglet contacts. Le bandeau compte alors contacts, refus et groupes.
 - Les onglets contacts et groupes n'envoient rien et ne mettent rien en file ;
   `c`, `o` et `r` y sont sans effet.
 
+## Réception des SMS
+
+bsms relève aussi les SMS **reçus** par le téléphone (Bluetooth MAP, en lecture
+seule) et les garde dans la base locale, avec le contact du carnet qui les a
+envoyés. La réception est **désactivée par défaut** :
+
+```bash
+bsms config set inbox.enabled true  # seuls les SMS reçus après l'activation sont relevés
+bsms inbox fetch                    # relève une fois, sans serve
+bsms inbox fetch --since 7d         # rattrape aussi les 7 derniers jours (au plus inbox.retention)
+bsms inbox fetch --watch            # relève en continu, un nouveau SMS par ligne, jusqu'à Ctrl-C
+bsms inbox list --unread            # liste sans marquer lu (--from, --since, --until, --stop, --limit)
+bsms inbox show 7                   # texte complet, marque lu
+bsms inbox stop 6                   # applique une demande « STOP » au contact (refus des SMS)
+bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 ; --force hors terminal)
+```
+
+- **`bsms serve` relève tout seul** toutes les `inbox.interval` (60s par défaut),
+  **même avec `--no-poll`**, entre deux SMS envoyés : l'envoi et la relève ne se
+  gênent jamais. Pendant qu'un `serve` tourne, `bsms inbox fetch` est refusé
+  (code 1) : `bsms inbox list` lit ce qu'il a relevé.
+- **`--watch`** relève toutes les `--interval` (de 10s à 1h, `inbox.interval`
+  par défaut) et affiche `15:04  expéditeur  texte` ; en `--json`, une ligne
+  JSON par SMS. Une erreur (téléphone hors de portée) est signalée sur stderr et
+  la relève continue.
+- **Désinscriptions** : un SMS qui se réduit à « STOP », « STOP SMS »,
+  « ARRÊT », « DÉSABONNER » ou « UNSUBSCRIBE » (casse, accents et ponctuation
+  ignorés) est marqué `⚑` ; rien n'est appliqué sans `bsms inbox stop`, et le
+  contact passe alors en refus des SMS.
+- **Conservation** : `inbox.retention` (30d par défaut) ; au-delà, les SMS reçus
+  sont effacés de la base à l'ouverture et par `serve` après chaque relève
+  (événement `inbox_pruned` dans son journal, avec le nombre seulement). Il n'y
+  a pas de table d'archive : `bsms config set inbox.retention 0` garde tout, et
+  l'export passe par `bsms inbox list --json` ou `GET /inbox`. Un SMS effacé
+  n'est jamais relevé à nouveau.
+- **API** : `GET /inbox` (`from`, `since`, `until`, `unread`, `stop`, `limit`,
+  `offset`) et `GET /inbox/{id}`, même authentification que `/messages` ; l'API
+  ne marque jamais un SMS lu. `/health` ajoute `inbox` (activée, dernière relève,
+  dernière erreur), sans contenu.
+- **Console** : onglet `6` (`:inbox`) « reçus (N non lus) », en lecture seule ;
+  `Entrée` ouvre le SMS et le marque lu. **Tableau de bord** : carte « SMS reçus »
+  sur la période choisie, avec l'écart (un nombre, jamais d'expéditeur ni de
+  texte).
+- **Confidentialité** : rien n'est jamais effacé sur le téléphone ; un SMS non
+  lu y reste non lu (si le téléphone le marque lu à la lecture, bsms rétablit
+  l'état « non lu ») ; les journaux ne contiennent ni numéro ni texte ;
+  `--mask` masque les expéditeurs à l'affichage.
+
 ## API HTTP locale (`bsms serve`)
 
 `bsms serve` expose une API HTTP compatible avec
@@ -659,7 +711,10 @@ http -a demo:demo POST :8090/messages textMessage[text]=Bonjour phoneNumbers[]=c
   +687000030, `@example.nc`, `CRM-0001`…), dont 3 en refus des SMS, les groupes
   `equipe`, `clients`, `astreinte` et `tous`, et 7 jours d'historique
   (`--no-history` pour une base vide). Un générateur met en file des messages
-  fictifs par le même chemin que l'API (`--no-traffic` pour l'arrêter).
+  fictifs par le même chemin que l'API, et la réception est activée : toutes
+  les 30 à 90 s, le téléphone simulé reçoit un SMS fictif (réponse d'un contact,
+  inconnu, « INFO », parfois « STOP ») que la démo relève comme `serve`
+  (`--no-traffic` arrête les deux).
 - **Base dédiée** : `~/.config/bsms/demo/bsms.db`, marquée comme base de démo
   et conservée d'une démo à l'autre. `BSMS_DB`, `--device` et `BSMS_DEVICE` sont
   ignorés : la vraie base n'est jamais ouverte. `bsms demo` refuse d'utiliser ou

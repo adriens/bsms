@@ -151,6 +151,30 @@ ALTER TABLE contact ADD COLUMN sms_opt_out_at TEXT CHECK ((sms_opt_out_at IS NUL
 CREATE UNIQUE INDEX contact_client_id ON contact (client_id) WHERE client_id IS NOT NULL;
 CREATE INDEX contact_opt_out ON contact (number) WHERE sms_opt_out = 1;
 ALTER TABLE sms ADD COLUMN ignore_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (ignore_opt_out IN (0, 1));
+`, `
+CREATE TABLE inbox (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	sender          TEXT NOT NULL,
+	number          TEXT,
+	received_at     TEXT NOT NULL,
+	fetched_at      TEXT NOT NULL,
+	text            TEXT NOT NULL,
+	fingerprint     TEXT NOT NULL UNIQUE,
+	stop_request    INTEGER NOT NULL DEFAULT 0 CHECK (stop_request IN (0, 1)),
+	stop_applied_at TEXT,
+	read_at         TEXT
+);
+CREATE INDEX inbox_received ON inbox (received_at DESC, id DESC);
+CREATE INDEX inbox_number ON inbox (number);
+CREATE INDEX inbox_unread ON inbox (read_at);
+CREATE TABLE inbox_seen (
+	device      TEXT NOT NULL,
+	handle      TEXT NOT NULL,
+	received_at TEXT NOT NULL,
+	inbox_id    INTEGER,
+	PRIMARY KEY (device, handle)
+) WITHOUT ROWID;
+CREATE INDEX inbox_seen_received ON inbox_seen (received_at);
 `}
 
 // openStore opens (creating it if needed) and migrates the database at path,
@@ -583,7 +607,11 @@ func (st *store) purge() error {
 		ts(st.now().Add(-st.retention))); err != nil {
 		return err
 	}
-	return st.pruneMessages(st.db)
+	if err := st.pruneMessages(st.db); err != nil {
+		return err
+	}
+	_, err := st.pruneInbox()
+	return err
 }
 
 // pruneMessages deletes the API messages left without any SMS.

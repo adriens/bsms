@@ -1,0 +1,306 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Bounds of one fetch (research R6): the rest comes at the next one.
+const (
+	inboxPage    = 100
+	inboxMaxNew  = 200
+	inboxMaxTime = 60 * time.Second
+	inboxMaxSeen = 100 * inboxPage // listing safety bound
+)
+
+// fetcher reads the new SMS of the phone's inbox into the database; it is
+// shared by inbox fetch, serve and the demo. It never changes the phone,
+// except to set unread again a message read by its download (research R2).
+type fetcher struct {
+	st      *store
+	phone   phone
+	pick    func(context.Context) (string, error)
+	lockDir string
+	// lockWait bounds the wait for the transfer lock; 0 waits until ctx is done.
+	lockWait time.Duration
+	step     time.Duration // timeout of each step: session, listing, one SMS
+	verbose  io.Writer
+	log      func(event)
+	// since replaces inbox.since for this fetch (inbox fetch --since).
+	since time.Time
+	// yield, if set, stops the fetch between two downloads when it returns
+	// true: an SMS waits to be sent (research R6).
+	yield func() bool
+	// maxNew and maxTime bound the fetch; 0 means inboxMaxNew, inboxMaxTime.
+	maxNew  int
+	maxTime time.Duration
+}
+
+// fetchResult is the outcome of a fetch (data-model.md, Relève); never a
+// number nor a text.
+type fetchResult struct {
+	Seen         int  `json:"seen"`
+	New          int  `json:"new"`
+	Skipped      int  `json:"skipped"`
+	Restored     int  `json:"restored_unread"`
+	StoppedEarly bool `json:"stopped_early"`
+}
+
+func (f fetcher) emit(name string, apply func(*event)) {
+	if f.log == nil {
+		return
+	}
+	e := event{Time: instant{f.st.now()}, Event: name, Queue: f.st.queue}
+	if apply != nil {
+		apply(&e)
+	}
+	f.log(e)
+}
+
+// start is the first reception date to list: the later of inbox.since (or
+// --since) and now − inbox.retention (research R5).
+func (f fetcher) start(c inboxConfig) time.Time {
+	since := c.Since
+	if !f.since.IsZero() {
+		since = f.since
+	}
+	if c.Retention > 0 {
+		if limit := f.st.now().Add(-c.Retention); since.Before(limit) {
+			since = limit
+		}
+	}
+	return since
+}
+
+// run fetches once. A failure, other than a busy lock (errTransferBusy) or
+// the end of ctx, is logged as inbox_failed; what was fetched before it
+// stays in the database.
+func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
+	defer func() {
+		if err != nil && !errors.Is(err, errTransferBusy) && ctx.Err() == nil {
+			f.emit("inbox_failed", func(e *event) { e.Cause = causeOf(err) })
+		}
+	}()
+	st := f.st
+	if _, sim := f.phone.(*simPhone); st.demo && !sim {
+		return res, errDemoStore
+	}
+	c, err := st.inboxConfig()
+	if err != nil {
+		return res, err
+	}
+	since := f.start(c)
+
+	lockCtx, cancelLock := ctx, context.CancelFunc(func() {})
+	if f.lockWait > 0 {
+		lockCtx, cancelLock = context.WithTimeout(ctx, f.lockWait)
+	}
+	release, err := acquireTransferLock(lockCtx, f.lockDir)
+	cancelLock()
+	if err != nil {
+		return res, err
+	}
+	defer release()
+
+	stepCtx, cancel := context.WithTimeout(ctx, f.step)
+	addr, err := f.pick(stepCtx)
+	var s session
+	if err == nil {
+		s, err = f.phone.Open(stepCtx, addr)
+	}
+	cancel()
+	if err != nil {
+		return res, err
+	}
+	defer s.Close()
+	stepf(f.verbose, "session MAP ouverte (relève)")
+
+	var entries []inboxEntry
+	for offset := 0; offset < inboxMaxSeen; offset += inboxPage {
+		stepCtx, cancel := context.WithTimeout(ctx, f.step)
+		page, err := s.Inbox(stepCtx, since, offset, inboxPage)
+		cancel()
+		if err != nil {
+			return res, err
+		}
+		entries = append(entries, page...)
+		if len(page) < inboxPage {
+			break
+		}
+	}
+	// Oldest first, so that an early stop leaves the most recent for later
+	// without a gap in the order of the ids.
+	slices.SortStableFunc(entries, func(a, b inboxEntry) int { return a.Received.Compare(b.Received) })
+	stepf(f.verbose, "%d messages listés", len(entries))
+
+	maxNew, maxTime := f.maxNew, f.maxTime
+	if maxNew <= 0 {
+		maxNew = inboxMaxNew
+	}
+	if maxTime <= 0 {
+		maxTime = inboxMaxTime
+	}
+	began := time.Now()
+	defer func() {
+		if res.New > 0 {
+			f.emit("inbox_fetched", func(e *event) { e.Count = res.New })
+		}
+		if res.Restored > 0 {
+			f.emit("inbox_unread_restored", func(e *event) { e.Count = res.Restored })
+		}
+	}()
+	for _, e := range entries {
+		if e.Received.Before(since.Truncate(time.Second)) {
+			continue
+		}
+		res.Seen++
+		seen, err := st.inboxSeen(addr, e.Handle)
+		if err != nil {
+			return res, err
+		}
+		if seen {
+			continue
+		}
+		if !e.isSMS() {
+			res.Skipped++
+			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
+				return res, err
+			}
+			continue
+		}
+		if res.New >= maxNew || time.Since(began) >= maxTime || (f.yield != nil && f.yield()) {
+			res.StoppedEarly = true
+			return res, nil
+		}
+		stepCtx, cancel := context.WithTimeout(ctx, f.step)
+		text, restored, err := s.Message(stepCtx, e.Handle, !e.Read)
+		cancel()
+		if restored {
+			res.Restored++
+		}
+		switch {
+		case errors.Is(err, errRestoreUnread):
+			f.emit("inbox_failed", func(ev *event) { ev.Cause = causeOf(err) })
+		case err != nil:
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			return res, err
+		}
+		if strings.TrimSpace(text) == "" {
+			res.Skipped++
+			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
+				return res, err
+			}
+			continue
+		}
+		id, isNew, err := st.insertReceived(addr, e.Handle, e.Sender, e.Received, text)
+		if err != nil {
+			return res, err
+		}
+		if isNew {
+			res.New++
+			stepf(f.verbose, "SMS reçu #%d enregistré", id)
+			f.emit("sms_received", func(ev *event) { ev.ID = id })
+		}
+	}
+	return res, nil
+}
+
+// inboxLockWait bounds serve's wait for the transfer lock: busy, the fetch
+// waits for the next loop.
+const inboxLockWait = 2 * time.Second
+
+// inboxLoop runs the fetches of serve, at most every inbox.interval, and
+// keeps the outcome of the last one for /health.
+type inboxLoop struct {
+	fetcher
+	mu        sync.Mutex
+	next      time.Time // zero: at once
+	lastFetch *instant
+	lastError *string
+}
+
+func (a *app) newInboxLoop(st *store, log func(event)) *inboxLoop {
+	l := &inboxLoop{fetcher: fetcher{st: st, phone: a.phone, pick: a.pick, lockDir: a.lockDir,
+		lockWait: inboxLockWait, step: a.opts.timeout, verbose: a.verbose, log: log}}
+	l.yield = func() bool {
+		pending, sending, err := st.countActive()
+		return err == nil && pending+sending > 0
+	}
+	return l
+}
+
+// tick fetches if the reception is enabled and the interval elapsed. A
+// fetch stopped early is followed by another one at the next tick.
+func (l *inboxLoop) tick(ctx context.Context) {
+	c, err := l.st.inboxConfig()
+	if err != nil || !c.Enabled {
+		return
+	}
+	now := l.st.now()
+	l.mu.Lock()
+	due := !now.Before(l.next)
+	l.mu.Unlock()
+	if !due {
+		return
+	}
+	res, err := l.run(ctx)
+	if ctx.Err() != nil || errors.Is(err, errTransferBusy) {
+		return
+	}
+	// serve runs for days: the retention applies without reopening the base.
+	n, perr := l.st.pruneInbox()
+	if perr != nil && err == nil {
+		err = perr
+	}
+	if n > 0 {
+		l.emit("inbox_pruned", func(e *event) { e.Count = n })
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.next = now.Add(c.Interval)
+	if res.StoppedEarly {
+		l.next = time.Time{}
+	}
+	l.lastFetch, l.lastError = &instant{now}, nil
+	if err != nil {
+		cause := causeOf(err)
+		l.lastError = &cause
+	}
+}
+
+// loop fetches until ctx is done, for serve --no-poll which has no
+// sending loop.
+func (l *inboxLoop) loop(ctx context.Context, every time.Duration) {
+	for ctx.Err() == nil {
+		l.tick(ctx)
+		if sleepCtx(ctx, every) != nil {
+			return
+		}
+	}
+}
+
+// inboxHealth is the reception in /health (contracts/api.md): never a
+// number nor a text.
+type inboxHealth struct {
+	Enabled   bool     `json:"enabled"`
+	LastFetch *instant `json:"last_fetch"`
+	LastError *string  `json:"last_error"`
+}
+
+func (l *inboxLoop) health() inboxHealth {
+	var h inboxHealth
+	if c, err := l.st.inboxConfig(); err == nil {
+		h.Enabled = c.Enabled
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h.LastFetch, h.LastError = l.lastFetch, l.lastError
+	return h
+}

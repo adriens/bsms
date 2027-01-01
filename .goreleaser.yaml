@@ -31,8 +31,8 @@ nfpms:
     homepage: https://github.com/adriens/bsms
     maintainer: adriens <adriens@users.noreply.github.com>
     description: |-
-      Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP).
-      CLI, file d'attente et API HTTP locale (bsms serve).
+      Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API.
+      Binaire statique en pur Go, API compatible SMS Gateway for Android.
     formats: [deb, rpm]
     section: utils
     dependencies:
@@ -65,7 +65,7 @@ dockers_v2:
       - linux/arm/v7
     annotations:
       "index,manifest:org.opencontainers.image.title": bsms
-      "index,manifest:org.opencontainers.image.description": "Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP)"
+      "index,manifest:org.opencontainers.image.description": "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
       "index,manifest:org.opencontainers.image.source": https://github.com/adriens/bsms
       "index,manifest:org.opencontainers.image.version": "{{ .Version }}"
       "index,manifest:org.opencontainers.image.revision": "{{ .FullCommit }}"
@@ -74,7 +74,7 @@ dockers_v2:
 homebrew_casks:
   - name: bsms
     homepage: https://github.com/adriens/bsms
-    description: "Envoi de SMS depuis Linux via un téléphone appairé en Bluetooth (MAP)"
+    description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
     manpages:
       - manpages/bsms.1.gz
     generate_completions_from_executable:

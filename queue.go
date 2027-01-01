@@ -86,6 +86,7 @@ type event struct {
 	State    string  `json:"state,omitempty"`
 	Cause    string  `json:"cause,omitempty"`
 	RetryIn  string  `json:"retry_in,omitempty"`
+	Count    int     `json:"count,omitempty"`
 }
 
 func (st *store) event(name string, m *queuedSMS) event {
@@ -178,6 +179,9 @@ type pass struct {
 	every time.Duration
 	// sleep waits between two SMS (setting send.interval); default sleepCtx.
 	sleep func(context.Context, time.Duration) error
+	// inbox, if set, fetches the received SMS when the queue is empty
+	// (serve, research R6).
+	inbox func(context.Context)
 }
 
 func (ps pass) publish(s liveStatus) {
@@ -439,6 +443,12 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 				idleSince, busy = time.Now(), false
 			}
 			show(liveStatus{Phase: phaseWaiting, Since: idleSince})
+			if ps.inbox != nil && sum.Pending == 0 && !sum.busy {
+				ps.inbox(ctx)
+				if ctx.Err() != nil {
+					return stopped()
+				}
+			}
 		}
 		for waited := minDuration; waited < wait; {
 			d := min(every, wait-waited)

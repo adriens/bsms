@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -192,6 +193,20 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseSendInterval(s)
 		return err
 	},
+	"inbox.enabled": func(s string) error {
+		if _, err := strconv.ParseBool(s); err != nil {
+			return usagef("réception invalide : %q (true ou false)", s)
+		}
+		return nil
+	},
+	"inbox.interval": func(s string) error {
+		_, err := parseInboxInterval(s)
+		return err
+	},
+	"inbox.retention": func(s string) error {
+		_, err := parseInboxRetention(s)
+		return err
+	},
 }
 
 // secretSettings are masked when all the settings are listed.
@@ -305,6 +320,9 @@ func (st *store) setSetting(name, value string) error {
 	}
 	if err := knownSettings[name](value); err != nil {
 		return err
+	}
+	if name == inboxEnabled {
+		return st.setInboxEnabled(value)
 	}
 	_, err := st.db.Exec(`INSERT INTO setting (name, value) VALUES (?, ?)
 		ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value)

@@ -287,3 +287,106 @@ func TestServeLockStaleState(t *testing.T) {
 		t.Errorf("état %v %v", s, ok)
 	}
 }
+
+// enableInbox enables the reception, then puts n SMS in the phone.
+func enableInbox(t *testing.T, e *testEnv, f *fakePhone, n int) {
+	t.Helper()
+	if err := e.open().setInboxEnabled("true"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		e.clock.add(time.Minute)
+		f.receive("+687000001", e.clock.now(), fmt.Sprint("Bonjour ", i))
+	}
+}
+
+func (e *testEnv) receivedCount(t *testing.T) int {
+	t.Helper()
+	list, _, _, err := e.open().listReceived(inboxFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
+}
+
+func (f *fakePhone) listedCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listed
+}
+
+// US1: serve fetches the received SMS, again after inbox.interval, and
+// reports the last fetch in /health.
+func TestServeFetchesInbox(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 1)
+	port, stop := startServe(t, e, f, "--json")
+	waitFor(t, "relève", func() bool { return e.receivedCount(t) == 1 })
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitFor(t, "santé", func() bool {
+		_, doc := request(t, "GET", base+"/health", "", "")
+		in, _ := doc["inbox"].(map[string]any)
+		return in["enabled"] == true && in["last_fetch"] != nil && in["last_error"] == nil
+	})
+	// Not due yet: no new fetch until the interval elapsed.
+	listed := f.listedCount()
+	f.receive("+687000001", e.clock.now(), "Bonjour 1")
+	time.Sleep(700 * time.Millisecond)
+	if f.listedCount() != listed || e.receivedCount(t) != 1 {
+		t.Errorf("relève avant l'intervalle : %d → %d", listed, f.listedCount())
+	}
+	e.clock.add(time.Hour)
+	waitFor(t, "seconde relève", func() bool { return e.receivedCount(t) == 2 })
+	out, errOut, code := stop()
+	if code != 0 || strings.Count(out, `"sms_received"`) != 2 || strings.Contains(out, "Bonjour") {
+		t.Errorf("code %d\n%s%s", code, out, errOut)
+	}
+}
+
+// Reception disabled: serve never lists the phone's messages.
+func TestServeInboxDisabled(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	port, _ := startServe(t, e, f)
+	time.Sleep(700 * time.Millisecond)
+	if f.listedCount() != 0 {
+		t.Errorf("%d listages", f.listedCount())
+	}
+	_, doc := request(t, "GET", fmt.Sprintf("http://127.0.0.1:%d/health", port), "", "")
+	if in, _ := doc["inbox"].(map[string]any); in["enabled"] != false || in["last_fetch"] != nil {
+		t.Errorf("santé %v", doc["inbox"])
+	}
+}
+
+// The queue goes first: the fetch waits until the queue is empty.
+func TestServeSendsBeforeFetch(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 1)
+	st := e.open()
+	for range 2 {
+		enqueue(t, st, "+687000002", low)
+	}
+	var listedAtSend []int
+	f.onSend = func(context.Context, string, string) error {
+		listedAtSend = append(listedAtSend, f.listedCount())
+		return nil
+	}
+	startServe(t, e, f)
+	waitFor(t, "relève", func() bool { return e.receivedCount(t) == 1 })
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sent) != 2 || fmt.Sprint(listedAtSend) != "[0 0]" {
+		t.Errorf("envois %v, listages au moment des envois %v", f.sent, listedAtSend)
+	}
+}
+
+// serve --no-poll sends nothing but still fetches.
+func TestServeNoPollFetches(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 1)
+	startServe(t, e, f, "--no-poll")
+	waitFor(t, "relève", func() bool { return e.receivedCount(t) == 1 })
+}

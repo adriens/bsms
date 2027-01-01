@@ -190,3 +190,55 @@ func (g *demoTraffic) run(ctx context.Context) error {
 		}
 	}
 }
+
+// Bounds of the wait between two fictitious SMS received (research R11).
+const (
+	demoInboundMin = 30 * time.Second
+	demoInboundMax = 90 * time.Second
+)
+
+// demoReplies are the fictitious SMS received from the demo contacts.
+var demoReplies = []string{
+	"Bien reçu, merci !",
+	"Oui, à demain.",
+	"Je serai en retard de 10 minutes.",
+	"C'est noté 👍",
+	"Pouvez-vous me rappeler ?",
+	"D'accord pour jeudi, à 8 h au dépôt.",
+	"Commande CRM-0001 bien réceptionnée.",
+}
+
+// demoInbound drops fictitious SMS in the simulated phone's inbox until
+// ctx ends: replies of contacts, numbers outside the address book, an
+// alphanumeric sender and sometimes a STOP (research R11). The demo's
+// fetch then reads them, as serve would.
+type demoInbound struct {
+	phone *simPhone
+	rnd   *rand.Rand
+	sleep func(context.Context, time.Duration) error
+}
+
+func (g *demoInbound) next() (sender, text string) {
+	reply := demoReplies[g.rnd.IntN(len(demoReplies))]
+	switch r := g.rnd.Float64(); {
+	case r < 0.60:
+		return demoNumber(1 + g.rnd.IntN(len(demoContacts))), reply
+	case r < 0.75:
+		return demoOutsider(g.rnd), reply
+	case r < 0.90:
+		return "INFO", "Information fictive : votre forfait est renouvelé."
+	case r < 0.95:
+		return demoNumber(1 + g.rnd.IntN(len(demoContacts))), "STOP"
+	}
+	return demoOutsider(g.rnd), "STOP"
+}
+
+func (g *demoInbound) run(ctx context.Context) {
+	for {
+		d := demoInboundMin + time.Duration(g.rnd.Int64N(int64(demoInboundMax-demoInboundMin)))
+		if g.sleep(ctx, d) != nil {
+			return
+		}
+		g.phone.receive(g.next())
+	}
+}

@@ -17,9 +17,11 @@ func newQueueCmd(a *app) *cobra.Command {
 		Use:   "queue",
 		Short: "Gère la file d'attente des SMS (list, history, dlq, poll, cancel, priority, replay, delete, purge)",
 		Long: "Gère la file d'attente « default » des SMS mis en file par bsms send --queue.\n\n" +
-			"Les SMS partent par priorité (urgent avant high avant low, urgent étant absolu),\n" +
-			"puis du plus ancien au plus récent, lors d'un traitement : bsms queue poll, ou la passe\n" +
-			"que bsms send --queue lance aussitôt (sauf avec --no-poll), ou en continu par bsms serve.\n" +
+			"Les SMS partent par priorité (urgent avant high avant low), puis du plus ancien au plus\n" +
+			"récent. L'ordre est relu avant chaque SMS : un urgent mis en file pendant une passe part\n" +
+			"juste après le SMS en cours d'envoi. Les SMS partent lors d'un traitement : bsms queue\n" +
+			"poll, la passe que bsms send --queue lance aussitôt (sauf avec --no-poll), ou en continu\n" +
+			"par bsms serve.\n" +
 			"Un SMS dont l'échéance (--ttl) est passée n'est jamais envoyé.\n" +
 			"La DLQ regroupe les SMS rejetés, au résultat inconnu ou expirés ; bsms queue replay\n" +
 			"en remet un en file.\n\n" +
@@ -326,6 +328,12 @@ var eventLabels = map[string]string{
 	"connect_failed": "connexion impossible",
 	"phone_back":     "téléphone de retour",
 	"stopped":        "arrêté",
+
+	"sms_received":          "SMS reçu",
+	"inbox_fetched":         "relève",
+	"inbox_failed":          "relève impossible",
+	"inbox_unread_restored": "remis en non lu",
+	"inbox_pruned":          "SMS reçus effacés",
 }
 
 // eventLogger writes one line per event: JSON Lines on stdout with --json,

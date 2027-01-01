@@ -43,3 +43,31 @@ func TestBMessageLength(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBMessage(t *testing.T) {
+	wrap := func(bodies ...string) string {
+		s := "BEGIN:BMSG\r\nVERSION:1.0\r\nSTATUS:READ\r\nTYPE:SMS_GSM\r\nFOLDER:telecom/msg/inbox\r\n" +
+			"BEGIN:VCARD\r\nVERSION:2.1\r\nTEL:+687000012\r\nEND:VCARD\r\nBEGIN:BENV\r\n"
+		for _, b := range bodies {
+			s += "BEGIN:BBODY\r\nCHARSET:UTF-8\r\nLENGTH:1\r\nBEGIN:MSG\r\n" + b + "\r\nEND:MSG\r\nEND:BBODY\r\n"
+		}
+		return s + "END:BENV\r\nEND:BMSG\r\n"
+	}
+	for _, tc := range []struct {
+		name, in, want string
+		fail           bool
+	}{
+		{"accents", wrap("Oui, à demain ! Été"), "Oui, à demain ! Été", false},
+		{"emoji", wrap("Bravo 🎉"), "Bravo 🎉", false},
+		{"lignes", wrap("ligne 1\r\nligne 2"), "ligne 1\nligne 2", false},
+		{"plusieurs corps", wrap("début ", "fin"), "début fin", false},
+		{"corps vide", wrap(""), "", false},
+		{"sans corps", "BEGIN:BMSG\r\nEND:BMSG\r\n", "", true},
+		{"tronqué", "BEGIN:BMSG\r\nBEGIN:MSG\r\nOui", "", true},
+	} {
+		got, err := parseBMessage([]byte(tc.in))
+		if (err != nil) != tc.fail || got != tc.want {
+			t.Errorf("%s : %q, %v ; attendu %q (échec %v)", tc.name, got, err, tc.want, tc.fail)
+		}
+	}
+}

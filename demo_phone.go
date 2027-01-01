@@ -35,6 +35,7 @@ type simPhone struct {
 	minDelay, maxDelay time.Duration
 	// outStart and outEnd delimit the next outage, [outStart, outEnd).
 	outStart, outEnd time.Time
+	inbox            mailbox
 }
 
 func newSimPhone(seed uint64, now func() time.Time) *simPhone {
@@ -118,3 +119,35 @@ func (s simSession) Send(ctx context.Context, _, _ string) error {
 }
 
 func (s simSession) Close() {}
+
+// receive puts a fictitious SMS in the simulated inbox (research R11).
+func (p *simPhone) receive(sender, text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inbox.add(sender, p.now(), "sms-gsm", text)
+}
+
+func (s simSession) Inbox(ctx context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.p.down() {
+		return nil, errSimOutage
+	}
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	return s.p.inbox.list(since, offset, max), nil
+}
+
+func (s simSession) Message(ctx context.Context, handle string, _ bool) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	m := s.p.inbox.find(handle)
+	if m == nil {
+		return "", false, errNoMessage
+	}
+	return m.Text, false, nil
+}

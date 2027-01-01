@@ -274,6 +274,45 @@ func TestDemoTraffic(t *testing.T) {
 	}
 }
 
+func TestDemoInbound(t *testing.T) {
+	p := newSimPhone(1, time.Now)
+	steps := 0
+	g := &demoInbound{phone: p, rnd: rand.New(rand.NewPCG(5, 6)),
+		sleep: func(ctx context.Context, d time.Duration) error {
+			if d < demoInboundMin || d > demoInboundMax {
+				t.Errorf("attente de %v", d)
+			}
+			if steps++; steps > 300 {
+				return context.Canceled
+			}
+			return nil
+		}}
+	g.run(context.Background())
+	if len(p.inbox.msgs) != 300 {
+		t.Fatalf("%d SMS reçus", len(p.inbox.msgs))
+	}
+	kinds := map[string]int{}
+	for _, m := range p.inbox.msgs {
+		switch n := len(demoContacts); {
+		case m.Text == "STOP":
+			kinds["stop"]++
+		case m.Sender == "INFO":
+			kinds["info"]++
+		case m.Sender >= demoNumber(1) && m.Sender <= demoNumber(n):
+			kinds["carnet"]++
+		case m.Sender >= demoNumber(100) && m.Sender <= demoNumber(999):
+			kinds["inconnu"]++
+		default:
+			t.Errorf("expéditeur non fictif : %q", m.Sender)
+		}
+	}
+	for _, k := range []string{"stop", "info", "carnet", "inconnu"} {
+		if kinds[k] == 0 {
+			t.Errorf("aucun SMS %s : %v", k, kinds)
+		}
+	}
+}
+
 // startDemo runs bsms demo args on a free port; it returns the port and a
 // function stopping the demo and giving its output.
 func startDemo(t *testing.T, e *testEnv, f *fakePhone, args ...string) (int, func() (string, string, int)) {
@@ -350,10 +389,29 @@ func TestDemoCommand(t *testing.T) {
 	real.Close()
 	before, _ := os.ReadFile(e.db)
 	f := &fakePhone{devices: onePhone}
+	// A fictitious SMS waits in the simulated inbox: the demo fetches it
+	// as serve would (FR-020).
+	sim := newDemoPhone
+	newDemoPhone = func(seed uint64, now func() time.Time) *simPhone {
+		p := sim(seed, now)
+		p.receive(demoNumber(1), "Bien reçu, merci !")
+		return p
+	}
 	port, stop := startDemo(t, e, f, "--no-history", "--no-traffic")
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	code, body := demoRequest(t, "GET", base+"/health", "")
+	var code int
+	var body string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if code, body = demoRequest(t, "GET", base+"/inbox", ""); strings.Contains(body, "Bien reçu") {
+			break
+		}
+	}
+	if code != 200 || !strings.Contains(body, `"simulation":true`) || !strings.Contains(body, "Bien reçu") {
+		t.Errorf("/inbox : %d %s", code, body)
+	}
+
+	code, body = demoRequest(t, "GET", base+"/health", "")
 	if code != 200 || !strings.Contains(body, `"simulation":true`) || !strings.Contains(body, "envoi simulé") {
 		t.Errorf("/health : %d %s", code, body)
 	}

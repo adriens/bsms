@@ -59,6 +59,7 @@ h2 { font-size: 1.1rem; margin: 1.6rem 0 .6rem; }
 .card.expired { border-color: var(--grey); }
 .card .label { color: var(--muted); font-size: .85rem; }
 .card strong { font-size: 1.8rem; }
+.card strong.off { font-size: 1rem; font-weight: 500; color: var(--muted); padding-top: .6rem; }
 .delta { font-size: .85rem; color: var(--muted); }
 .delta.up { color: var(--green); }
 .delta.down { color: var(--pink); }

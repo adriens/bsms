@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -89,7 +91,12 @@ type mapSession struct {
 	bus     *dbus.Conn
 	path    dbus.ObjectPath
 	verbose io.Writer
+	inInbox bool // the current folder is telecom/msg/inbox
 }
+
+// errRestoreUnread: a message read by its download could not be set unread
+// again; its text is still returned.
+var errRestoreUnread = errors.New("remise à non lu sur le téléphone impossible")
 
 // Open creates a MAP session with the phone at address.
 func (p dbusPhone) Open(ctx context.Context, address string) (session, error) {
@@ -158,32 +165,46 @@ func (s *mapSession) Send(ctx context.Context, number, text string) error {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
+	status, err := s.transfer(ctx, func() (transfer dbus.ObjectPath, props map[string]dbus.Variant, err error) {
+		err = s.call(ctx, "PushMessage", f.Name(), "outbox", map[string]dbus.Variant{}).Store(&transfer, &props)
+		return
+	})
+	switch {
+	case errors.Is(err, errTransferLost) || ctx.Err() != nil:
+		return errUnknown
+	case err != nil:
+		return fmt.Errorf("envoi : %w", err)
+	case status == "error":
+		return errRefused
+	}
+	return nil
+}
 
-	// Subscribe before pushing: obexd may delete the transfer object as soon as
-	// it completes, so polling its status could miss the result.
+// errTransferLost: the end of a transfer was not seen.
+var errTransferLost = errors.New("fin du transfert inconnue")
+
+// transfer starts an obexd transfer and waits for its end: "complete" or
+// "error".
+func (s *mapSession) transfer(ctx context.Context,
+	start func() (dbus.ObjectPath, map[string]dbus.Variant, error)) (string, error) {
+	// Subscribe before starting: obexd may delete the transfer object as soon
+	// as it completes, so polling its status could miss the result.
 	if err := s.bus.AddMatchSignalContext(ctx,
 		dbus.WithMatchSender(obexService),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
 		dbus.WithMatchMember("PropertiesChanged"),
 		dbus.WithMatchPathNamespace(s.path),
 	); err != nil {
-		return fmt.Errorf("abonnement D-Bus : %w", err)
+		return "", fmt.Errorf("abonnement D-Bus : %w", err)
 	}
 	signals := make(chan *dbus.Signal, 64)
 	s.bus.Signal(signals)
 	defer s.bus.RemoveSignal(signals)
 
-	var transfer dbus.ObjectPath
-	var props map[string]dbus.Variant
-	err = s.call(ctx, "PushMessage", f.Name(), "outbox", map[string]dbus.Variant{}).
-		Store(&transfer, &props)
+	transfer, props, err := start()
 	if err != nil {
-		if ctx.Err() != nil {
-			return errUnknown
-		}
-		return fmt.Errorf("envoi : %w", err)
+		return "", err
 	}
-
 	last := ""
 	for {
 		status, _ := props["Status"].Value().(string)
@@ -191,18 +212,15 @@ func (s *mapSession) Send(ctx context.Context, number, text string) error {
 			stepf(s.verbose, "transfert : %s", status)
 			last = status
 		}
-		switch status {
-		case "complete":
-			return nil
-		case "error":
-			return errRefused
+		if status == "complete" || status == "error" {
+			return status, nil
 		}
 		select {
 		case <-ctx.Done():
-			return errUnknown
+			return "", ctx.Err()
 		case sig, ok := <-signals:
 			if !ok {
-				return errUnknown
+				return "", errTransferLost
 			}
 			props = nil
 			if sig.Path == transfer && len(sig.Body) >= 2 {
@@ -210,4 +228,117 @@ func (s *mapSession) Send(ctx context.Context, number, text string) error {
 			}
 		}
 	}
+}
+
+// errInboxAccess explains how to allow the access to the messages (R12).
+var errInboxAccess = errors.New("lecture des SMS reçus impossible : sur le téléphone, autorise l'accès " +
+	"aux messages pour cet ordinateur (Bluetooth → appareil → Accès aux messages)")
+
+// mapTimeLayout is the MAP timestamp: local time, no zone (research R3).
+const mapTimeLayout = "20060102T150405"
+
+// parseMAPTime reads a MAP timestamp in local time, or with its offset.
+func parseMAPTime(s string) (time.Time, error) {
+	if len(s) > len(mapTimeLayout) {
+		if t, err := time.Parse(mapTimeLayout+"-0700", s); err == nil {
+			return t, nil
+		}
+		if t, err := time.Parse(mapTimeLayout+"Z", s); err == nil {
+			return t, nil
+		}
+		s = s[:len(mapTimeLayout)]
+	}
+	return time.ParseInLocation(mapTimeLayout, s, time.Local)
+}
+
+// Inbox lists the inbox (research R1): the listing never changes the read
+// state of the messages.
+func (s *mapSession) Inbox(ctx context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+	if !s.inInbox {
+		if err := s.call(ctx, "SetFolder", "inbox").Err; err != nil {
+			stepf(s.verbose, "dossier inbox : %v", err)
+			return nil, errInboxAccess
+		}
+		s.inInbox = true
+	}
+	filter := map[string]dbus.Variant{
+		"Offset":   dbus.MakeVariant(uint16(offset)),
+		"MaxCount": dbus.MakeVariant(uint16(max)),
+		"Fields":   dbus.MakeVariant([]string{"timestamp", "sender-address", "sender", "type", "read", "size"}),
+	}
+	if !since.IsZero() {
+		filter["PeriodBegin"] = dbus.MakeVariant(since.Local().Format(mapTimeLayout))
+	}
+	var listing map[dbus.ObjectPath]map[string]dbus.Variant
+	if err := s.call(ctx, "ListMessages", "", filter).Store(&listing); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		stepf(s.verbose, "liste des messages : %v", err)
+		return nil, errInboxAccess
+	}
+	entries := make([]inboxEntry, 0, len(listing))
+	for path, props := range listing {
+		e := inboxEntry{}
+		_, e.Handle, _ = strings.Cut(strings.TrimPrefix(string(path), string(s.path)), "/message")
+		e.Sender, _ = props["SenderAddress"].Value().(string)
+		if e.Sender == "" {
+			e.Sender, _ = props["Sender"].Value().(string)
+		}
+		e.Type, _ = props["Type"].Value().(string)
+		e.Read, _ = props["Read"].Value().(bool)
+		stamp, _ := props["Timestamp"].Value().(string)
+		t, err := parseMAPTime(stamp)
+		if err != nil || e.Handle == "" {
+			stepf(s.verbose, "message ignoré : date ou poignée illisible")
+			continue
+		}
+		e.Received = t
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Received.After(entries[j].Received) })
+	return entries, nil
+}
+
+// Message downloads a message into a private temporary file and reads its
+// text; an unread message read by the download is set unread again (R2).
+func (s *mapSession) Message(ctx context.Context, handle string, wasUnread bool) (string, bool, error) {
+	dir, err := os.MkdirTemp("", "bsms-inbox-*")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "message.bmsg")
+	msg := s.bus.Object(obexService, s.path+dbus.ObjectPath("/message"+handle))
+	status, err := s.transfer(ctx, func() (transfer dbus.ObjectPath, props map[string]dbus.Variant, err error) {
+		err = msg.CallWithContext(ctx, obexService+".Message1.Get", 0, file, false).Store(&transfer, &props)
+		return
+	})
+	switch {
+	case err != nil:
+		return "", false, fmt.Errorf("lecture d'un SMS reçu : %w", err)
+	case status == "error":
+		return "", false, errors.New("lecture d'un SMS reçu : transfert en erreur")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", false, err
+	}
+	text, err := parseBMessage(data)
+	if err != nil {
+		return "", false, err
+	}
+	if !wasUnread {
+		return text, false, nil
+	}
+	v, err := msg.GetProperty(obexService + ".Message1.Read")
+	if read, _ := v.Value().(bool); err != nil || !read {
+		return text, false, nil
+	}
+	err = msg.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Set", 0,
+		obexService+".Message1", "Read", dbus.MakeVariant(false)).Err
+	if err != nil {
+		return text, false, fmt.Errorf("%w : %w", errRestoreUnread, err)
+	}
+	return text, true, nil
 }

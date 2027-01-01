@@ -96,6 +96,11 @@ type activity struct {
 	Buckets       []bucket
 	RetainedSince time.Time
 	Points        []metricPoint // finished in the period, queued and DLQ now
+	// Received SMS in the period (013), when the reception is enabled;
+	// ReceivedDelta is nil when the previous period is past inbox.retention.
+	InboxEnabled  bool
+	Received      int
+	ReceivedDelta *int
 }
 
 // activity computes the dashboard of a period from the database, so that it
@@ -158,6 +163,9 @@ func (st *store) activity(period string, now time.Time, loc *time.Location) (act
 	a.Pending = sumPoints(a.Points, metricQueued, map[string]string{attrState: statePending})
 	a.Sending = sumPoints(a.Points, metricQueued, map[string]string{attrState: stateSending})
 	a.DLQ = sumPoints(a.Points, metricDLQ, nil)
+	if err := st.receivedActivity(&a, prevFrom); err != nil {
+		return a, err
+	}
 	if a.Previous != nil {
 		a.Delta = map[string]int{}
 		for _, s := range countedStates {
@@ -165,6 +173,27 @@ func (st *store) activity(period string, now time.Time, loc *time.Location) (act
 		}
 	}
 	return a, nil
+}
+
+func (st *store) receivedActivity(a *activity, prevFrom time.Time) error {
+	c, err := st.inboxConfig()
+	if err != nil || !c.Enabled {
+		return err
+	}
+	a.InboxEnabled = true
+	if a.Received, err = st.countReceived(a.From, a.To); err != nil {
+		return err
+	}
+	if c.Retention != 0 && prevFrom.Before(a.To.Add(-c.Retention)) {
+		return nil
+	}
+	prev, err := st.countReceived(prevFrom, a.From)
+	if err != nil {
+		return err
+	}
+	delta := a.Received - prev
+	a.ReceivedDelta = &delta
+	return nil
 }
 
 // buckets returns the empty bars of a period, oldest first: the 24 hours up

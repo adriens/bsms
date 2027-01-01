@@ -32,6 +32,65 @@ type fakePhone struct {
 	maxActive int
 	sent      []string // number + "|" + text
 	verbose   io.Writer
+
+	// inbox is the phone's inbox; inboxErr fails Inbox, messageErr Message.
+	inbox      mailbox
+	inboxErr   error
+	messageErr error
+	// readOnGet marks a message read when it is downloaded, like some
+	// phones might (research R2).
+	readOnGet bool
+	// onMessage, if set, runs before each download (e.g. to enqueue an SMS).
+	onMessage func()
+	listed    int      // calls of Inbox
+	gets      []string // handles downloaded
+	changes   []string // changes made to the phone's messages (SC-005)
+}
+
+// receive puts an unread SMS in the fake phone's inbox.
+func (f *fakePhone) receive(sender string, at time.Time, text string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inbox.add(sender, at, "sms-gsm", text)
+}
+
+func (s *fakeSession) Inbox(_ context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.listed++
+	if s.f.inboxErr != nil {
+		return nil, s.f.inboxErr
+	}
+	return s.f.inbox.list(since, offset, max), nil
+}
+
+func (s *fakeSession) Message(_ context.Context, handle string, wasUnread bool) (string, bool, error) {
+	s.f.mu.Lock()
+	onMessage := s.f.onMessage
+	s.f.mu.Unlock()
+	if onMessage != nil {
+		onMessage()
+	}
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.gets = append(s.f.gets, handle)
+	if s.f.messageErr != nil {
+		return "", false, s.f.messageErr
+	}
+	m := s.f.inbox.find(handle)
+	if m == nil {
+		return "", false, errNoMessage
+	}
+	if s.f.readOnGet && !m.Read {
+		m.Read = true
+		s.f.changes = append(s.f.changes, "read "+handle)
+	}
+	if wasUnread && m.Read {
+		m.Read = false
+		s.f.changes = append(s.f.changes, "unread "+handle)
+		return m.Text, true, nil
+	}
+	return m.Text, false, nil
 }
 
 func (f *fakePhone) Devices(context.Context) ([]device, error) { return f.devices, f.devicesErr }

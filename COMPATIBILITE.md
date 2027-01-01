@@ -12,7 +12,10 @@ via BlueZ et obexd. Un téléphone convient s'il :
 1. annonce le service d'accès aux messages : il apparaît dans `bsms devices` ;
 2. autorise le PC à y accéder : réglage **Accès aux messages** activé et
    demande acceptée au premier `bsms check` ;
-3. accepte qu'on dépose un SMS dans sa boîte d'envoi : `bsms send` réussit.
+3. accepte qu'on dépose un SMS dans sa boîte d'envoi : `bsms send` réussit ;
+4. pour la réception (facultative), laisse lire sa boîte de réception :
+   `bsms inbox fetch --since 1d` relève les SMS récents, et ceux qui étaient non
+   lus le restent sur le téléphone.
 
 Android fournit ce service depuis la version 4.4 (2013). Depuis Android 12, la
 partie Bluetooth est mise à jour par Google Play, ce qui rend le comportement
@@ -26,7 +29,7 @@ Résultat : ✅ SMS envoyé et reçu · ⚠️ fonctionne avec réserve (voir le
 
 | Téléphone | Android | Linux | bsms | Résultat | Nom du réglage | Retour |
 |---|---|---|---|---|---|---|
-| Samsung Galaxy S23 | 17 (One UI) | Ubuntu 26.04 · BlueZ 5.85 | 0.16.0 | ✅ | Accès aux messages | @adriens, 2027-01-01 |
+| Samsung Galaxy S23 | 17 (One UI) | Ubuntu 26.04 · BlueZ 5.85 | 0.16.0 | ✅ | Accès aux messages | @adriens, 2027-01-01 ; réception vérifiée (branche 013, future 0.18.0) : relève, sans doublon, non lus conservés |
 
 Remarques sur le Galaxy S23 : la batterie du téléphone est visible ; un SMS
 envoyé apparaît dans le dossier « envoyés » du téléphone en environ 1 s.

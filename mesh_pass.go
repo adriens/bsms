@@ -377,3 +377,70 @@ func (st *store) meshSendChunk(ctx context.Context, s *meshSession, m meshMessag
 	}
 	return outcome, sendErr
 }
+
+// meshDisable turns the forwarding off and cancels the pending chunks that
+// came from SMS; those of mesh send stay (research.md R10).
+func meshDisable(tx *sql.Tx, rec func(event), cause string) (int, error) {
+	if err := putSetting(tx, meshEnabledS, "false"); err != nil {
+		return 0, err
+	}
+	if err := putSetting(tx, meshUntilS, ""); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`UPDATE mesh_message SET state = 'cancelled', cause = 'transfert désactivé'
+		WHERE origin = 'sms' AND state = 'pending'`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	rec(event{Event: "mesh_disabled", Count: int(n), Cause: cause})
+	if n > 0 {
+		rec(event{Event: "mesh_cancelled", Count: int(n), Cause: "transfert désactivé"})
+	}
+	return int(n), nil
+}
+
+// meshCheckDeadline turns the forwarding off once mesh.until has passed.
+func (st *store) meshCheckDeadline() error {
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
+		cfg, err := loadMeshConfig(tx)
+		if err != nil || !cfg.Enabled || cfg.active(st.now()) {
+			return err
+		}
+		_, err = meshDisable(tx, rec, "échéance")
+		return err
+	})
+	return err
+}
+
+var (
+	meshLoopEvery = time.Second     // pace of serve's mesh loop
+	meshRetry     = time.Minute     // node unreachable: next try
+	meshQuiet     = 5 * time.Minute // no node set: next look
+)
+
+// meshLoop sends the mesh queue for bsms serve until ctx is done.
+func (st *store) meshLoop(ctx context.Context, warn func(string)) {
+	for ctx.Err() == nil {
+		wait := meshLoopEvery
+		if err := st.meshCheckDeadline(); err != nil {
+			warn("mesh : " + err.Error())
+		}
+		r, err := st.meshPass(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, errMeshNoNode):
+			wait = meshQuiet
+		case errors.Is(err, errMeshBusy):
+		case err != nil:
+			warn("mesh : " + err.Error())
+			wait = meshRetry
+		case r.Err != nil && r.Pending > 0:
+			wait = meshRetry
+		case !r.ResumeAt.IsZero():
+			wait = max(time.Until(r.ResumeAt), meshLoopEvery)
+		}
+		sleepCtx(ctx, wait)
+	}
+}

@@ -95,19 +95,71 @@ func fetchError(err error) error {
 }
 
 func (a *app) fetchOnce(ctx context.Context, f fetcher) error {
+	mark, err := f.st.lastMeshID()
+	if err != nil {
+		return err
+	}
 	res, err := f.run(ctx)
 	if err != nil {
 		return fetchError(err)
 	}
+	mesh := a.meshAfterFetch(ctx, f.st, mark)
 	if a.opts.json {
 		return printJSON(a.stdout, struct {
-			New          int  `json:"new"`
-			Seen         int  `json:"seen"`
-			StoppedEarly bool `json:"stopped_early"`
-		}{res.New, res.Seen, res.StoppedEarly})
+			New          int            `json:"new"`
+			Seen         int            `json:"seen"`
+			StoppedEarly bool           `json:"stopped_early"`
+			Mesh         *meshFetchJSON `json:"mesh,omitempty"`
+		}{res.New, res.Seen, res.StoppedEarly, mesh})
 	}
 	printHuman(a.stdout, fetchSummary(res))
 	return nil
+}
+
+// meshFetchJSON is the mesh pass that follows a fetch.
+type meshFetchJSON struct {
+	Sent    int    `json:"sent"`
+	Pending int    `json:"pending"`
+	Unknown int    `json:"unknown"`
+	Refused int    `json:"refused"`
+	Error   string `json:"error,omitempty"`
+}
+
+// meshAfterFetch sends the mesh chunks queued by a fetch, when no bsms
+// serve does it (research.md R11). A failure is only reported: the fetch
+// itself succeeded, and the chunks wait in the queue.
+func (a *app) meshAfterFetch(ctx context.Context, st *store, mark int64) *meshFetchJSON {
+	if last, err := st.lastMeshID(); err != nil || last == mark {
+		return nil
+	}
+	if _, served := readServeState(st.path); served {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, a.opts.timeout)
+	defer cancel()
+	r, err := st.meshPass(pass)
+	out := &meshFetchJSON{Sent: r.Sent, Pending: r.Pending, Unknown: r.Unknown, Refused: r.Refused}
+	if err == nil {
+		err = r.Err
+	}
+	if err != nil {
+		out.Error = meshReason(err)
+	}
+	if a.opts.json {
+		return out
+	}
+	if r.Sent > 0 {
+		printHuman(a.stdout, humanStyles(a.stdout).success.Render(
+			fmt.Sprintf("mesh : %s remis au nœud", plural(r.Sent, "message"))))
+	}
+	if err != nil || r.Pending > 0 || r.Unknown > 0 {
+		msg := fmt.Sprintf("mesh : %d en file, %d inconnu", r.Pending, r.Unknown)
+		if err != nil {
+			msg = "mesh : " + out.Error + " ; " + fmt.Sprintf("%d en file", r.Pending)
+		}
+		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(msg))
+	}
+	return out
 }
 
 func fetchSummary(res fetchResult) string {
@@ -139,11 +191,16 @@ func (a *app) fetchWatch(ctx context.Context, f fetcher, every time.Duration) er
 		printHuman(a.stderr, fmt.Sprintf("relève toutes les %s (Ctrl-C pour arrêter)", every))
 	}
 	for {
+		mark, err := st.lastMeshID()
+		if err != nil {
+			return err
+		}
 		res, err := f.run(ctx)
 		f.since = time.Time{}
 		if ctx.Err() != nil {
 			return nil
 		}
+		a.meshAfterFetch(ctx, st, mark)
 		if err != nil {
 			printHuman(a.stderr, "relève impossible : "+a.show().scrub(fetchError(err).Error()))
 		}

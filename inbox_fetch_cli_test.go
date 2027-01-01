@@ -104,3 +104,37 @@ func TestInboxFetchWatch(t *testing.T) {
 		t.Errorf("avec serve : code %d, %q", code, errOut)
 	}
 }
+
+// Without serve, a fetch that queued mesh chunks sends them (research R11);
+// a node down only warns, the fetch succeeded.
+func TestInboxFetchMesh(t *testing.T) {
+	e, st, n := meshPassEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 0)
+	seedBook(t, st)
+	putSetting(st.db, meshEnabledS, "true")
+	putSetting(st.db, meshSinceS, ts(e.clock.now()))
+	st.setMeshRight("jeanne", "famille", true)
+
+	e.clock.add(time.Minute)
+	f.receive("+687000001", e.clock.now(), "mesh:famille Bien arrivée")
+	out := e.mustRun(f, nil, "inbox", "fetch")
+	if !strings.Contains(out, "mesh : 1 message remis au nœud") || len(n.packets()) != 1 {
+		t.Fatalf("%q", out)
+	}
+	if out = e.mustRun(f, nil, "inbox", "fetch"); strings.Contains(out, "mesh") {
+		t.Fatalf("rien de nouveau : %q", out)
+	}
+
+	n.close()
+	e.clock.add(time.Minute)
+	f.receive("+687000001", e.clock.now(), "mesh:famille Toujours là")
+	out, errOut, code := e.run(f, nil, "inbox", "fetch", "--json")
+	var doc struct {
+		Mesh meshFetchJSON `json:"mesh"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || doc.Mesh.Pending != 1 ||
+		!strings.Contains(doc.Mesh.Error, "nœud injoignable") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+}

@@ -221,8 +221,11 @@ type demoInbound struct {
 func (g *demoInbound) next() (sender, text string) {
 	reply := demoReplies[g.rnd.IntN(len(demoReplies))]
 	switch r := g.rnd.Float64(); {
-	case r < 0.60:
+	case r < 0.50:
 		return demoNumber(1 + g.rnd.IntN(len(demoContacts))), reply
+	case r < 0.60:
+		// Forwarded for the team (demo-01 to demo-06), refused for the others.
+		return demoNumber(1 + g.rnd.IntN(12)), "mesh:famille " + reply
 	case r < 0.75:
 		return demoOutsider(g.rnd), reply
 	case r < 0.90:

@@ -296,6 +296,8 @@ func TestDemoInbound(t *testing.T) {
 		switch n := len(demoContacts); {
 		case m.Text == "STOP":
 			kinds["stop"]++
+		case strings.HasPrefix(m.Text, "mesh:famille "):
+			kinds["mesh"]++
 		case m.Sender == "INFO":
 			kinds["info"]++
 		case m.Sender >= demoNumber(1) && m.Sender <= demoNumber(n):
@@ -306,7 +308,7 @@ func TestDemoInbound(t *testing.T) {
 			t.Errorf("expéditeur non fictif : %q", m.Sender)
 		}
 	}
-	for _, k := range []string{"stop", "info", "carnet", "inconnu"} {
+	for _, k := range []string{"stop", "info", "carnet", "inconnu", "mesh"} {
 		if kinds[k] == 0 {
 			t.Errorf("aucun SMS %s : %v", k, kinds)
 		}
@@ -606,5 +608,26 @@ func TestDemoMeshNeverOpensNode(t *testing.T) {
 	}
 	if s, _ := n.counts(); s != 0 || len(n.packets()) != 0 {
 		t.Fatal("la démo a ouvert le nœud réglé")
+	}
+}
+
+// The demo forwards the mesh: SMS of the team to famille, not the others.
+func TestDemoMeshTraffic(t *testing.T) {
+	e := newTestEnv(t)
+	st, _, err := demoApp(e).openDemoStore(true, e.clock.now, seedDemo(false, rand.New(rand.NewPCG(1, 2))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	e.clock.add(time.Minute)
+	st.insertReceived("demo", "1", demoNumber(1), e.clock.now(), "mesh:famille Bien reçu, merci !")
+	st.insertReceived("demo", "2", demoNumber(10), e.clock.now(), "mesh:famille Bien reçu, merci !")
+	st.insertReceived("demo", "3", demoNumber(3), e.clock.now(), "Bien reçu, merci !")
+	if countEvents(t, st, "mesh_enqueued") != 1 || countEvents(t, st, "mesh_refused") != 1 {
+		t.Fatal("un transfert, un refus")
+	}
+	r, err := st.meshPass(context.Background())
+	if err != nil || r.Sent != 1 || r.Node != "!0000000a" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

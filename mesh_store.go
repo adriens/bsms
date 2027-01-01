@@ -611,3 +611,10 @@ func (st *store) meshRightsCount() (int, error) {
 	err := st.db.QueryRow(`SELECT count(*) FROM mesh_right`).Scan(&n)
 	return n, err
 }
+
+// lastMeshID is the id of the last chunk queued, 0 when none.
+func (st *store) lastMeshID() (int64, error) {
+	var id int64
+	err := st.db.QueryRow(`SELECT coalesce(max(id), 0) FROM mesh_message`).Scan(&id)
+	return id, err
+}

@@ -380,6 +380,12 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	})
 	go reconnect.loop(loopCtx)
 
+	meshDone := make(chan struct{})
+	go func() {
+		defer close(meshDone)
+		served.meshLoop(loopCtx, func(s string) { logs.warn(scrubNumbers(s)) })
+	}()
+
 	go func() {
 		t := time.NewTicker(cleanupEvery)
 		defer t.Stop()
@@ -426,6 +432,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	stopLoop()
 	<-loopDone
 	<-networkDone
+	<-meshDone
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)

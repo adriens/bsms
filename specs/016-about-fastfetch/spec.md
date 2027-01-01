@@ -23,6 +23,7 @@ d'ensemble.
 - Q: Quel logo afficher à gauche ? → A: Un grand symbole Bluetooth en bleu Bluetooth (≈ 12 lignes, à la hauteur des lignes d'information), avec « bsms » en dégradé violet-rose en dessous.
 - Q: La vue d'ensemble est-elle exposée hors de la CLI (API, console, tableau de bord) ? → A: Non : CLI seule (texte et `--json`) ; l'API et le tableau de bord gardent `/health`.
 - Q: Affiche-t-on le niveau de batterie du téléphone ? → A: Oui, seulement si la pile Bluetooth le connaît déjà localement ; sinon la ligne ne le mentionne pas.
+- Q: Affiche-t-on les composants qui permettent de dialoguer en Bluetooth avec le téléphone ? → A: Oui, en un bloc de quatre lignes : `bluetooth` (BlueZ et adaptateur), `obex` (obexd actif, démarrable à la demande ou absent), `d-bus` (bus système et de session, démon et version) et `godbus` (version de la bibliothèque compilée dans bsms).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -165,6 +166,8 @@ texte n'apparaît.
 - `TERM=dumb` ou `NO_COLOR` : pas de couleur, ni de palette, ni d'animation.
 - Journal vide ou base antérieure au journal (015) : la ligne journal indique « aucun événement ».
 - Système sans information de distribution : afficher au moins le noyau et l'architecture.
+- obexd absent (paquet non installé) ou pas de bus de session (SSH, service système) : la ligne
+  `obex` le signale avec un conseil, car aucun envoi n'est alors possible.
 
 ## Requirements *(mandatory)*
 
@@ -178,6 +181,10 @@ texte n'apparaît.
   - bsms (version, commit, Go, plateforme) ;
   - système (distribution et version, noyau) ;
   - Bluetooth (pile et version, adaptateur, allumé ou éteint) ;
+  - obex (obexd actif sur le bus de session, démarrable à la demande, ou absent : aucun envoi
+    possible) ;
+  - d-bus (bus système et bus de session joignables, démon et sa version) ;
+  - godbus (version de la bibliothèque D-Bus compilée dans bsms) ;
   - téléphone (nom, connecté ou non, niveau de batterie s'il est déjà connu localement, nombre
     d'autres appareils compatibles) ;
   - base (emplacement, taille, version de schéma, démo le cas échéant) ;
@@ -220,7 +227,7 @@ texte n'apparaît.
 ### Key Entities
 
 - **Instantané** : l'état local lu en un passage. Il contient le build, le système, le Bluetooth
-  (pile, adaptateur), le téléphone retenu, la base (emplacement, taille, schéma, démo), les
+  (pile, adaptateur, obexd, D-Bus, godbus), le téléphone retenu, la base (emplacement, taille, schéma, démo), les
   compteurs de file, les compteurs de reçus, l'état du service et le résumé du journal. Chaque
   partie est disponible ou indisponible, avec une raison.
 

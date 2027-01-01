@@ -139,7 +139,8 @@ func TestInboxStop(t *testing.T) {
 	e := receivedBook(t)
 	f := &fakePhone{}
 	out := e.mustRun(f, nil, "inbox", "stop", "4")
-	if !strings.Contains(out, "zoe refuse désormais les SMS (depuis le 31/12/2026, date du SMS reçu)") {
+	day := e.clock.now().Add(-30 * time.Minute).Local().Format("02/01/2006")
+	if !strings.Contains(out, "zoe refuse désormais les SMS (depuis le "+day+", date du SMS reçu)") {
 		t.Errorf("stop :\n%s", out)
 	}
 	if c := decode(t, e.mustRun(f, nil, "contact", "show", "zoe", "--json")); c["contact"].(map[string]any)["sms_opt_out"] != true {
@@ -148,7 +149,7 @@ func TestInboxStop(t *testing.T) {
 	if out := e.mustRun(f, nil, "inbox", "show", "4"); !strings.Contains(out, "appliquée le") {
 		t.Errorf("show après stop :\n%s", out)
 	}
-	if out := e.mustRun(f, nil, "inbox", "stop", "4"); !strings.Contains(out, "zoe refusait déjà les SMS depuis le 31/12/2026 : rien de changé") {
+	if out := e.mustRun(f, nil, "inbox", "stop", "4"); !strings.Contains(out, "zoe refusait déjà les SMS depuis le "+day+" : rien de changé") {
 		t.Errorf("déjà :\n%s", out)
 	}
 	for id, want := range map[string]string{

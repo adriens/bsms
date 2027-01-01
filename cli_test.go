@@ -877,3 +877,83 @@ func TestSendOptOut(t *testing.T) {
 		t.Errorf("--ignore-opt-out : %v", m)
 	}
 }
+
+// setStdinTerminal makes bsms see stdin as a terminal (or not).
+func setStdinTerminal(t *testing.T, on bool) {
+	t.Helper()
+	old := stdinTerminal
+	stdinTerminal = func(io.Reader) bool { return on }
+	t.Cleanup(func() { stdinTerminal = old })
+}
+
+// bsms send "texte" sends to phone.number when the only argument, typed at
+// a terminal, is neither a number nor a known alias (021).
+func TestSendSelf(t *testing.T) {
+	setStdinTerminal(t, true)
+	const line = "→ à toi-même (+687 00.00.09)"
+	e := newTestEnv(t)
+	addressBook(e)
+	e.mustRun(&fakePhone{}, nil, "config", "set", phoneNumberS, "+687000009")
+
+	f := &fakePhone{devices: onePhone}
+	out, errOut, code := e.run(f, nil, "send", "Réunion à 14 h")
+	if code != 0 || !strings.Contains(errOut, line) || strings.Join(f.sent, ";") != "+687000009|Réunion à 14 h" ||
+		!strings.Contains(out, "accepté par le téléphone") {
+		t.Errorf("direct : code %d, envoyé %q :\n%s%s", code, f.sent, out, errOut)
+	}
+	f = &fakePhone{devices: onePhone}
+	if _, _, code := e.run(f, nil, "send", "--", "-1 °C"); code != 0 || strings.Join(f.sent, ";") != "+687000009|-1 °C" {
+		t.Errorf("-- : code %d, envoyé %q", code, f.sent)
+	}
+	f = &fakePhone{}
+	out, errOut, code = e.run(f, nil, "send", "--dry-run", "Test")
+	if code != 0 || out != bmessage("+687000009", "Test") || !strings.Contains(errOut, line) || f.opened != 0 {
+		t.Errorf("--dry-run : code %d :\n%s%s", code, out, errOut)
+	}
+	_, errOut, code = e.run(&fakePhone{}, nil, "send", "--queue", "--no-poll", "Plus tard")
+	if code != 0 || !strings.Contains(errOut, line) || !strings.Contains(e.mustRun(&fakePhone{}, nil, "queue", "list", "--json"), "+687000009") {
+		t.Errorf("--queue : code %d :\n%s", code, errOut)
+	}
+	f = &fakePhone{devices: onePhone}
+	out, errOut, code = e.run(f, nil, "send", "--json", "Test")
+	if m := decode(t, out); code != 0 || m["number"] != "+687000009" || strings.Contains(errOut, "→") {
+		t.Errorf("--json : code %d, %v, %q", code, m, errOut)
+	}
+	_, errOut, _ = e.run(&fakePhone{devices: onePhone}, nil, "send", "--mask", "Test")
+	if !strings.Contains(errOut, "→ à toi-même (") || strings.Contains(errOut, "00.00.09") {
+		t.Errorf("--mask : %q", errOut)
+	}
+
+	// Unchanged: a known alias, a number, a pipe, two arguments.
+	for _, args := range [][]string{{"send", "michele"}, {"send", "famille"}, {"send", "+687000001"}} {
+		f = &fakePhone{devices: onePhone}
+		if _, errOut, code := e.run(f, nil, args...); code != 2 || !strings.Contains(errOut, "texte manquant") ||
+			strings.Contains(errOut, "phone.number") || len(f.sent) != 0 {
+			t.Errorf("%v : code %d, %q", args, code, errOut)
+		}
+	}
+	setStdinTerminal(t, false)
+	f = &fakePhone{devices: onePhone}
+	if _, _, code := e.run(f, strings.NewReader("up"), "send", "michele"); code != 0 || strings.Join(f.sent, ";") != "+687000001|up" {
+		t.Errorf("pipe : code %d, envoyé %q", code, f.sent)
+	}
+	setStdinTerminal(t, true)
+	f = &fakePhone{devices: onePhone}
+	if _, _, code := e.run(f, nil, "send", "michele", "Bonjour"); code != 0 || strings.Join(f.sent, ";") != "+687000001|Bonjour" {
+		t.Errorf("deux arguments : code %d, envoyé %q", code, f.sent)
+	}
+
+	// Without phone.number: the usual error, with the hint.
+	e.mustRun(&fakePhone{}, nil, "config", "unset", phoneNumberS)
+	f = &fakePhone{devices: onePhone}
+	if _, errOut, code := e.run(f, nil, "send", "Réunion"); code != 2 || !strings.Contains(errOut, "texte manquant") ||
+		!strings.Contains(errOut, "bsms config set phone.number <numéro>") || len(f.sent) != 0 {
+		t.Errorf("sans phone.number : code %d, %q", code, errOut)
+	}
+	// Without a database: the hint, no database created.
+	e2 := newTestEnv(t)
+	if _, errOut, code := e2.run(&fakePhone{devices: onePhone}, nil, "send", "Réunion"); code != 2 ||
+		!strings.Contains(errOut, "bsms config set phone.number <numéro>") || !storeMissing(e2.db) {
+		t.Errorf("sans base : code %d, %q", code, errOut)
+	}
+}

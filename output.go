@@ -228,6 +228,9 @@ func humanStyles(w io.Writer) styles {
 	return newStyles(true)
 }
 
+// stdinTerminal tells whether stdin is a terminal. Replaced by the tests.
+var stdinTerminal = func(r io.Reader) bool { return isTerminal(r) }
+
 func isTerminal(w any) bool {
 	f, ok := w.(*os.File)
 	return ok && term.IsTerminal(f.Fd())

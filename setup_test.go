@@ -792,11 +792,12 @@ func TestSetupPhoneNumber(t *testing.T) {
 	}
 
 	out, errOut, code = e.run(phone(), strings.NewReader("\n+687 000 042\n"), "setup")
-	if code != 0 || !strings.Contains(errOut, "✓ enregistré") || !strings.Contains(out, `bsms send +687000042 "Test appairage bsms"`) {
+	if code != 0 || !strings.Contains(errOut, "✓ enregistré") || !strings.Contains(out, `bsms send "Test appairage bsms"`) ||
+		strings.Contains(out, "bsms send +687000042") {
 		t.Errorf("saisi : code %d :\n%s%s", code, out, errOut)
 	}
 	out, errOut, _ = e.run(phone(), strings.NewReader("\n"), "setup")
-	if strings.Contains(errOut, question) || !strings.Contains(out, "bsms send +687000042") {
+	if strings.Contains(errOut, question) || !strings.Contains(out, `bsms send "Test appairage bsms"`) {
 		t.Errorf("redemandé :\n%s%s", out, errOut)
 	}
 	if got := e.mustRun(phone(), nil, "config", "get", phoneNumberS, "--mask"); strings.Contains(got, "687000042") {
@@ -959,7 +960,7 @@ func TestSetupTestSMS(t *testing.T) {
 		f = phone()
 		f.sendErr = c.err
 		out, errOut, code = env().run(f, strings.NewReader("\n\n"), "setup")
-		if code != 0 || !strings.Contains(errOut, c.want) || len(f.sent) > 1 || !strings.Contains(out, "bsms send +687000009") {
+		if code != 0 || !strings.Contains(errOut, c.want) || len(f.sent) > 1 || !strings.Contains(out, `bsms send "Test appairage bsms"`) {
 			t.Errorf("%v : code %d :\n%s%s", c.err, code, out, errOut)
 		}
 	}
@@ -968,7 +969,7 @@ func TestSetupTestSMS(t *testing.T) {
 	f = phone()
 	out, _, _ = env().run(f, strings.NewReader("\nn\n"), "setup")
 	f.assertNoEffect(t)
-	if !strings.Contains(out, "bsms send +687000009") {
+	if !strings.Contains(out, `bsms send "Test appairage bsms"`) || strings.Contains(out, "bsms send +") {
 		t.Errorf("refusé :\n%s", out)
 	}
 	f = phone()

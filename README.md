@@ -147,7 +147,8 @@ Essaie :
   au téléphone lui-même, puis attend sa réception (60 s au plus, sans rien
   écrire dans l'historique : `bsms inbox fetch` le stocke ensuite si la boîte
   est activée). Un résultat inconnu n'est jamais renvoyé. Refusé, l'exemple
-  `bsms send <numéro> "Test appairage bsms"` reste dans « Essaie : ».
+  `bsms send "Test appairage bsms"` (ou `bsms send <numéro> …` si le numéro
+  n'est pas enregistré) reste dans « Essaie : ».
 - Dans un terminal, chaque étape longue (vérification, connexion, test
   d'accès, lecture du réseau, envoi et attente du SMS de test) s'anime ;
   jamais pendant une question, ni hors terminal, ni avec `--json`.
@@ -217,7 +218,17 @@ bsms send --dry-run +687XXXXXX "test"     # affiche le bMessage, sans l'envoyer
 uptime | bsms send +687XXXXXX             # texte lu sur l'entrée standard
 bsms send +687XXXXXX - < message.txt      # « - » : entrée standard
 bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
+bsms send "Réunion à 14 h"                # à toi-même (phone.number)
 ```
+
+- Forme courte : `bsms send "texte"` t'envoie le SMS, au numéro `phone.number`
+  (réglé par `bsms setup` ou `bsms config set phone.number <numéro>`). Elle
+  s'applique seulement avec un seul argument, au terminal, qui n'est ni un
+  numéro ni l'alias d'un contact ou d'un groupe ; sinon `send` garde son
+  comportement habituel. Une ligne `→ à toi-même (<numéro>)` le rappelle sur
+  stderr (masquée avec `--mask`, absente avec `--json`). Toutes les options
+  d'envoi (`--queue`, `--dry-run`…) s'y appliquent. Sans `phone.number`, le
+  message d'erreur indique comment le régler (code 2).
 
 - Options à n'importe quelle position. Plusieurs téléphones : `--device MAC` ou
   variable `BSMS_DEVICE`. Délai maximal : `--timeout` (30s par défaut).

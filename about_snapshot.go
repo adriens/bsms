@@ -85,6 +85,14 @@ type phoneInfo struct {
 	SelectedBy string `json:"selected_by"`
 }
 
+// numberInfo is the country and the number of the phone (settings country
+// and phone.number): the number is only ever given masked, "+687 84 ••••".
+type numberInfo struct {
+	CountryCode string `json:"country_code,omitempty"`
+	ISO3        string `json:"iso3,omitempty"` // ISO 3166-1 alpha-3
+	Number      string `json:"number,omitempty"`
+}
+
 type dbInfo struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
@@ -142,6 +150,7 @@ type snapshot struct {
 	Obex       part[obexInfo]    `json:"obex"`
 	DBus       part[dbusInfo]    `json:"dbus"`
 	Phone      part[phoneInfo]   `json:"phone"`
+	Number     part[numberInfo]  `json:"number"`
 	Database   part[dbInfo]      `json:"database"`
 	Queue      part[queueInfo]   `json:"queue"`
 	Inbox      part[inboxInfo]   `json:"inbox"`
@@ -249,7 +258,7 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 	s := snapshot{buildInfo: currentBuild(), License: licenseID, Interfaces: interfaces,
 		System: noPart[sysInfo](reasonLate), Bluetooth: noPart[btStack](reasonLate),
 		Obex: noPart[obexInfo](reasonLate), DBus: noPart[dbusInfo](reasonLate),
-		Phone: noPart[phoneInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
+		Phone: noPart[phoneInfo](reasonLate), Number: noPart[numberInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
 		Queue: noPart[queueInfo](reasonLate), Inbox: noPart[inboxInfo](reasonLate),
 		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate),
 		Network: noPart[networkInfo](reasonLate), Audio: noPart[audioStack](reasonLate)}
@@ -280,7 +289,7 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 			readDatabase(ctx, dbPath, &d)
 			return func(s *snapshot) {
 				s.Database, s.Queue, s.Inbox, s.Serve, s.Journal = d.Database, d.Queue, d.Inbox, d.Serve, d.Journal
-				s.Network = d.Network
+				s.Network, s.Number = d.Network, d.Number
 			}
 		},
 	}
@@ -525,7 +534,7 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	fail := func(reason string) {
 		s.Database, s.Queue, s.Inbox = noPart[dbInfo](reason), noPart[queueInfo](reason), noPart[inboxInfo](reason)
 		s.Serve, s.Journal = noPart[serveInfo](reason), noPart[journalInfo](reason)
-		s.Network = noPart[networkInfo](reason)
+		s.Network, s.Number = noPart[networkInfo](reason), noPart[numberInfo](reason)
 	}
 	if path == "" {
 		fail(reasonNoDB)
@@ -637,6 +646,26 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	s.Database, s.Queue, s.Inbox = okPart(info), okPart(q), okPart(in)
 	s.Serve, s.Journal = okPart(sv), okPart(j)
 	s.Network = okPart(readNetworkInfo(ctx, tx, info.Schema, tables["event"]))
+	s.Number = okPart(readNumberInfo(tx))
+}
+
+// readNumberInfo reads the settings phone.number and country: the number,
+// when valid, gives its calling code and country, else the setting does.
+func readNumberInfo(tx *sql.Tx) numberInfo {
+	code, _ := getSetting(tx, "country")
+	number, _ := getSetting(tx, phoneNumberS)
+	if shown, cc, country, ok := formatNumber(number); ok {
+		return numberInfo{CountryCode: cc, ISO3: country, Number: maskFormatted(shown, cc)}
+	}
+	n := numberInfo{CountryCode: code}
+	if code != "" {
+		zone := ""
+		if probes.zoneCountry != nil {
+			zone = probes.zoneCountry()
+		}
+		n.ISO3 = numberCountry(code, zone)
+	}
+	return n
 }
 
 // readNetworkInfo reads the last network state of the journal and the failed

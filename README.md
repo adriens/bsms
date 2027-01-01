@@ -213,8 +213,12 @@ bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
   `bsms about` présente bsms façon fastfetch : grand logo ᛒ et une ligne par
   information locale (version, distribution et noyau, bureau et session
   Wayland/X11/SSH, BlueZ et adaptateur, obexd, bus D-Bus,
-  godbus, téléphone avec jauge de batterie, réseau du téléphone, audio, base,
-  file, reçus, service, journal, licence, liens). Tout est lu localement en moins d'une seconde, sans contacter
+  godbus, téléphone avec jauge de batterie, numéro, réseau du téléphone, audio,
+  base, file, reçus, service, journal, licence, liens). La ligne `numéro` donne
+  l'indicatif, le pays (code ISO 3166-1 alpha-3) et le numéro du téléphone
+  (`phone.number`) au format de son pays, toujours masqué après ses 2 premiers
+  chiffres : `+687 · NCL · +687 00.••.••`, `+33 · FRA · +33 6 3• •• •• ••` ;
+  `--mask` ne garde que l'indicatif et le pays. Tout est lu localement en moins d'une seconde, sans contacter
   le téléphone ni créer de base ; une information manquante affiche « — » ou un
   conseil. Ni login ni nom de machine (en-tête `bsms@<distribution>`) : la
   sortie se partage telle quelle, pour signaler un souci ou montrer son
@@ -943,7 +947,8 @@ marie  Marie D.  +687 •••• 12  equipe
 - **Web** : badge « ● masqué » sur les pages, causes des événements masquées.
 - **Complet** : la sortie `--json` et l'API restent complètes (un avertissement
   le rappelle sur stderr). Les envois utilisent toujours le vrai numéro.
-- `bsms version` et `bsms about` indiquent que l'affichage est masqué.
+- `bsms version` et `bsms about` indiquent que l'affichage est masqué ; `about`
+  retire alors le numéro du téléphone (indicatif et pays restent).
 
 Conseil : en démo, désigner les destinataires par leur alias plutôt que par leur
 numéro, pour ne rien taper de sensible à l'écran.

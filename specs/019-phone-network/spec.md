@@ -29,6 +29,9 @@ lire sans jamais prendre en charge un appel ni son audio (essai du 2027-01-01, v
   à défaut, l'exemple fictif. Affiché seulement dans `setup` et `config`, jamais dans `about`.
 - Q: Indicatif du pays (`country`) non réglé ? → A: `setup` le propose, d'après le réseau du
   téléphone (MCC, hors itinérance), sinon d'après le fuseau horaire ; une touche le garde.
+- Q: Numéro dans `bsms about` ? → A: oui (revient sur le choix précédent) : indicatif, pays
+  ISO 3166-1 alpha-3 et numéro au format de son pays, toujours masqué après ses 2 premiers
+  chiffres (`+687 · NCL · +687 00.••.••`) ; `--mask` ne garde que l'indicatif et le pays.
 - Q: Réponses [o/N] et [O/n] ? → A: une seule touche, sans Entrée, dans un terminal (comme
   oh-my-zsh) ; les confirmations d'effacement, d'envoi à un groupe et de code d'appairage
   gardent la saisie suivie d'Entrée.
@@ -233,6 +236,11 @@ version ; sans serveur audio, « aucun serveur audio ».
   `AT+COPS=3,2`, hors itinérance), sinon celui du fuseau horaire du poste. [O/n] l'enregistre ;
   « n » permet d'en saisir un autre ou de passer. Sans indicatif deviné, rien n'est demandé. Le
   MCC MUST NOT entrer dans l'état réseau, le journal ni `--json`.
+- **FR-020**: `bsms about` MUST afficher une ligne `numéro` : indicatif, pays ISO 3166-1 alpha-3
+  et numéro du téléphone (`phone.number`) au format international de son pays (libphonenumber),
+  chiffres masqués après les 2 premiers suivant l'indicatif. Sans numéro valide, l'indicatif
+  vient de `country` et le pays d'un indicatif partagé du fuseau horaire, sinon du pays principal.
+  Le numéro MUST NOT apparaître en clair, ni en texte ni en `--json` ; `--mask` le retire.
 - **FR-017**: Dans un terminal, les questions oui/non de `setup` et des assistants MUST accepter
   une seule touche (o, y, n, Entrée = réponse par défaut) sans Entrée ; Ctrl+C abandonne ; hors
   terminal, une ligne est lue.

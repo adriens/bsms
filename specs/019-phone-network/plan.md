@@ -20,7 +20,8 @@ par WirePlumber (configuration utilisateur réversible, R10).
 
 **Primary Dependencies**: existantes uniquement : godbus/dbus v5 (export `Profile1`,
 `dbus.UnixFD`), modernc SQLite (base existante), cobra, fang, lipgloss v2, bibliothèque standard
-(`os`, `bufio` pour le dialogue AT).
+(`os`, `bufio` pour le dialogue AT). Ajout (FR-020) : `github.com/nyaruka/phonenumbers`, voir
+Complexity Tracking.
 
 **Storage**: base SQLite existante ; migration 7 : colonne `event.network` (JSON). Réglages
 `network.*` dans la table `setting`. Fichier utilisateur WirePlumber écrit seulement par
@@ -58,7 +59,7 @@ modifications de `journal.go`, `store.go`, `queue.go` (event), `serve.go`, `api.
 | II. Données personnelles | ni numéro, ni nom/adresse du téléphone, ni état d'appel ; opérateur non personnel ; données fictives dans les tests | ✓ |
 | III. Envoi sûr | aucun envoi ; relevé repoussé pendant un envoi | ✓ |
 | IV. Tests sans effet réel | `netReader` simulé, transcriptions AT fictives, `HOME` temporaire ; validation réelle manuelle (quickstart) | ✓ |
-| V. CLI simple et stable | sorties et codes inchangés ; messages français avec consigne ; aucune dépendance nouvelle | ✓ |
+| V. CLI simple et stable | sorties et codes inchangés ; messages français avec consigne ; une dépendance nouvelle, justifiée (Complexity Tracking) | ✓ |
 | VI. Envoi dès que possible | le relevé cède la place aux envois (`yield`) | ✓ |
 | Contraintes techniques | schéma modifié par migration versionnée 7, sans perte | ✓ |
 | Qualité | cycle Spec Kit, gofmt/vet/test, README dans le même changement | ✓ |
@@ -104,4 +105,6 @@ README.md
 
 ## Complexity Tracking
 
-Aucun écart à justifier.
+| Écart | Pourquoi | Alternative écartée |
+|---|---|---|
+| Dépendance `github.com/nyaruka/phonenumbers` (MIT, Go pur, compatible `CGO_ENABLED=0`, portage de libphonenumber de Google) | FR-020 : afficher le numéro au format de son pays (`+687 00.00.42`, `+33 6 39 98 00 42`, `+1 415-555-0123`) et trouver son pays ISO, y compris pour les indicatifs partagés (+1 Canada/États-Unis, +7, +44) ; elle donne aussi l'indicatif d'un pays pour `setup` (FR-019). Coût : binaire +5 Mo (30,3 → 35,3 Mo). | Table écrite à la main (~15 pays, groupes de 2 sinon) : formats approximatifs, à maintenir, indicatifs partagés devinés. |

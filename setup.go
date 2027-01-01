@@ -537,7 +537,7 @@ func (r *setupRun) guessCountry() (code, from string) {
 		}
 	}
 	if probes.zoneCountry != nil {
-		if c := dialCodes[probes.zoneCountry()]; c != "" {
+		if c := dialCode(probes.zoneCountry()); c != "" {
 			return c, "fuseau horaire"
 		}
 	}

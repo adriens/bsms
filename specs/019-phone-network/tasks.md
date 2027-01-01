@@ -113,6 +113,7 @@ temporaire, sans aucun effet réel.
 - [X] T035 [P] `setup.go` : fin des adresses Bluetooth masquée (FR-018), tests ; README et aide de `setup`
 - [X] T036 Réglage `phone.number` (`contacts.go`, `contacts_cli.go`) ; `setup.go` le demande s'il manque (`askNumber`) et l'utilise pour l'exemple final (FR-016), `TestSetupPhoneNumber`
 - [X] T037 Indicatif proposé par `setup` (FR-019) : MCC lu dans `network_at.go` (`phoneIdentity`), tables et fuseau dans `country.go`, `askCountry` dans `setup.go` ; `TestATNetworkMCC`, `TestCountryGuess`, `TestSetupCountry`
+- [X] T038 Ligne `numéro` de `bsms about` (FR-020) : `numberInfo` et `readNumberInfo` (`about_snapshot.go`), rendu (`about_render.go`), `formatNumber`/`maskFormatted`/`numberCountry` avec `nyaruka/phonenumbers` (`country.go`) ; `TestNumberFormat`, `TestAboutNumber`, `TestRenderAbout`
 
 ---
 

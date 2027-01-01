@@ -193,6 +193,19 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		phone = dot(name, map[bool]string{true: "connecté", false: "déconnecté"}[v.Connected], battery, others)
 	}
 	rows = append(rows, aboutRow{"téléphone", phone})
+	number := reason(false, s.Number.reason)
+	if s.Number.ok {
+		v := s.Number.v
+		if d.masked {
+			v.Number = ""
+		}
+		if number = dot(v.CountryCode, v.ISO3, v.Number); number == "" {
+			number = "non réglé : bsms config set phone.number"
+		}
+	} else if !s.Database.ok {
+		number = "—"
+	}
+	rows = append(rows, aboutRow{"numéro", number})
 	network := reason(false, s.Network.reason)
 	if s.Database.ok && s.Network.ok {
 		network = networkRow(s.Network.v, now)

@@ -406,3 +406,36 @@ func TestAboutHidesLoginAndHost(t *testing.T) {
 		}
 	}
 }
+
+// about shows the calling code, the ISO 3166-1 alpha-3 country and the
+// number of the phone in the format of its country, masked after its first
+// two digits; --mask keeps only the country.
+func TestAboutNumber(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "config", "set", "inbox.enabled", "false")
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "numéro     non réglé : bsms config set phone.number") {
+		t.Errorf("non réglé :\n%s", out)
+	}
+	e.mustRun(f, nil, "config", "set", "country", "+1")
+	probes.zoneCountry = func() string { return "CA" }
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "numéro     +1 · CAN\n") {
+		t.Errorf("indicatif seul :\n%s", out)
+	}
+	e.mustRun(f, nil, "config", "set", "phone.number", "+687000042")
+	out := e.mustRun(f, nil, "about")
+	if !strings.Contains(out, "numéro     +687 · NCL · +687 00.••.••\n") || strings.Contains(out, "0042") {
+		t.Errorf("numéro :\n%s", out)
+	}
+	if out := e.mustRun(f, nil, "about", "--mask"); !strings.Contains(out, "numéro     +687 · NCL\n") {
+		t.Errorf("--mask :\n%s", out)
+	}
+	js := e.mustRun(f, nil, "about", "--json")
+	if !strings.Contains(js, `"number":{"available":true,"country_code":"+687","iso3":"NCL","number":"+687 00.••.••"}`) ||
+		strings.Contains(js, "0042") {
+		t.Errorf("--json :\n%s", js)
+	}
+	if js := e.mustRun(f, nil, "about", "--json", "--mask"); strings.Contains(js, "00.••") {
+		t.Errorf("--json --mask :\n%s", js)
+	}
+}

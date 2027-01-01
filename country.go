@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/nyaruka/phonenumbers"
 )
 
 // mccCountries maps the mobile country codes (ITU E.212) to the ISO 3166
@@ -48,47 +52,20 @@ var mccCountries = map[string]string{
 	"738": "GY", "740": "EC", "742": "GF", "744": "PY", "746": "SR", "748": "UY", "750": "FK",
 }
 
-// dialCodes maps the ISO 3166 countries to their calling code (ITU E.164).
-var dialCodes = map[string]string{
-	"AD": "+376", "AE": "+971", "AF": "+93", "AG": "+1", "AI": "+1", "AL": "+355", "AM": "+374",
-	"AO": "+244", "AR": "+54", "AS": "+1", "AT": "+43", "AU": "+61", "AW": "+297", "AX": "+358",
-	"AZ": "+994", "BA": "+387", "BB": "+1", "BD": "+880", "BE": "+32", "BF": "+226", "BG": "+359",
-	"BH": "+973", "BI": "+257", "BJ": "+229", "BL": "+590", "BM": "+1", "BN": "+673", "BO": "+591",
-	"BQ": "+599", "BR": "+55", "BS": "+1", "BT": "+975", "BW": "+267", "BY": "+375", "BZ": "+501",
-	"CA": "+1", "CC": "+61", "CD": "+243", "CF": "+236", "CG": "+242", "CH": "+41", "CI": "+225",
-	"CK": "+682", "CL": "+56", "CM": "+237", "CN": "+86", "CO": "+57", "CR": "+506", "CU": "+53",
-	"CV": "+238", "CW": "+599", "CX": "+61", "CY": "+357", "CZ": "+420", "DE": "+49", "DJ": "+253",
-	"DK": "+45", "DM": "+1", "DO": "+1", "DZ": "+213", "EC": "+593", "EE": "+372", "EG": "+20",
-	"EH": "+212", "ER": "+291", "ES": "+34", "ET": "+251", "FI": "+358", "FJ": "+679", "FK": "+500",
-	"FM": "+691", "FO": "+298", "FR": "+33", "GA": "+241", "GB": "+44", "GD": "+1", "GE": "+995",
-	"GF": "+594", "GG": "+44", "GH": "+233", "GI": "+350", "GL": "+299", "GM": "+220", "GN": "+224",
-	"GP": "+590", "GQ": "+240", "GR": "+30", "GT": "+502", "GU": "+1", "GW": "+245", "GY": "+592",
-	"HK": "+852", "HN": "+504", "HR": "+385", "HT": "+509", "HU": "+36", "ID": "+62", "IE": "+353",
-	"IL": "+972", "IM": "+44", "IN": "+91", "IO": "+246", "IQ": "+964", "IR": "+98", "IS": "+354",
-	"IT": "+39", "JE": "+44", "JM": "+1", "JO": "+962", "JP": "+81", "KE": "+254", "KG": "+996",
-	"KH": "+855", "KI": "+686", "KM": "+269", "KN": "+1", "KP": "+850", "KR": "+82", "KW": "+965",
-	"KY": "+1", "KZ": "+7", "LA": "+856", "LB": "+961", "LC": "+1", "LI": "+423", "LK": "+94",
-	"LR": "+231", "LS": "+266", "LT": "+370", "LU": "+352", "LV": "+371", "LY": "+218", "MA": "+212",
-	"MC": "+377", "MD": "+373", "ME": "+382", "MF": "+590", "MG": "+261", "MH": "+692", "MK": "+389",
-	"ML": "+223", "MM": "+95", "MN": "+976", "MO": "+853", "MP": "+1", "MQ": "+596", "MR": "+222",
-	"MS": "+1", "MT": "+356", "MU": "+230", "MV": "+960", "MW": "+265", "MX": "+52", "MY": "+60",
-	"MZ": "+258", "NA": "+264", "NC": "+687", "NE": "+227", "NF": "+672", "NG": "+234", "NI": "+505",
-	"NL": "+31", "NO": "+47", "NP": "+977", "NR": "+674", "NU": "+683", "NZ": "+64", "OM": "+968",
-	"PA": "+507", "PE": "+51", "PF": "+689", "PG": "+675", "PH": "+63", "PK": "+92", "PL": "+48",
-	"PM": "+508", "PN": "+64", "PR": "+1", "PS": "+970", "PT": "+351", "PW": "+680", "PY": "+595",
-	"QA": "+974", "RE": "+262", "RO": "+40", "RS": "+381", "RU": "+7", "RW": "+250", "SA": "+966",
-	"SB": "+677", "SC": "+248", "SD": "+249", "SE": "+46", "SG": "+65", "SH": "+290", "SI": "+386",
-	"SJ": "+47", "SK": "+421", "SL": "+232", "SM": "+378", "SN": "+221", "SO": "+252", "SR": "+597",
-	"SS": "+211", "ST": "+239", "SV": "+503", "SX": "+1", "SY": "+963", "SZ": "+268", "TC": "+1",
-	"TD": "+235", "TG": "+228", "TH": "+66", "TJ": "+992", "TK": "+690", "TL": "+670", "TM": "+993",
-	"TN": "+216", "TO": "+676", "TR": "+90", "TT": "+1", "TV": "+688", "TW": "+886", "TZ": "+255",
-	"UA": "+380", "UG": "+256", "UM": "+1", "US": "+1", "UY": "+598", "UZ": "+998", "VA": "+39",
-	"VC": "+1", "VE": "+58", "VG": "+1", "VI": "+1", "VN": "+84", "VU": "+678", "WF": "+681",
-	"WS": "+685", "XK": "+383", "YE": "+967", "YT": "+262", "ZA": "+27", "ZM": "+260", "ZW": "+263",
+// dialCode gives the calling code of an ISO 3166-1 alpha-2 country, "" if
+// unknown.
+func dialCode(iso2 string) string {
+	if iso2 == "" {
+		return ""
+	}
+	if cc := phonenumbers.GetCountryCodeForRegion(iso2); cc != 0 {
+		return "+" + strconv.Itoa(cc)
+	}
+	return ""
 }
 
 // countryOfMCC gives the calling code of a mobile country code, "" if unknown.
-func countryOfMCC(mcc string) string { return dialCodes[mccCountries[mcc]] }
+func countryOfMCC(mcc string) string { return dialCode(mccCountries[mcc]) }
 
 // zoneCountry gives the ISO country of the local time zone, "" if unknown
 // (UTC, no zone.tab): TZ, then /etc/localtime, then /etc/timezone.
@@ -128,4 +105,98 @@ func zoneTabCountry(sc *bufio.Scanner, zone string) string {
 		}
 	}
 	return ""
+}
+
+// iso3 maps the ISO 3166-1 alpha-2 countries to their alpha-3 code.
+var iso3 = map[string]string{
+	"AD": "AND", "AE": "ARE", "AF": "AFG", "AG": "ATG", "AI": "AIA", "AL": "ALB", "AM": "ARM", "AO": "AGO",
+	"AR": "ARG", "AS": "ASM", "AT": "AUT", "AU": "AUS", "AW": "ABW", "AX": "ALA", "AZ": "AZE", "BA": "BIH",
+	"BB": "BRB", "BD": "BGD", "BE": "BEL", "BF": "BFA", "BG": "BGR", "BH": "BHR", "BI": "BDI", "BJ": "BEN",
+	"BL": "BLM", "BM": "BMU", "BN": "BRN", "BO": "BOL", "BQ": "BES", "BR": "BRA", "BS": "BHS", "BT": "BTN",
+	"BW": "BWA", "BY": "BLR", "BZ": "BLZ", "CA": "CAN", "CC": "CCK", "CD": "COD", "CF": "CAF", "CG": "COG",
+	"CH": "CHE", "CI": "CIV", "CK": "COK", "CL": "CHL", "CM": "CMR", "CN": "CHN", "CO": "COL", "CR": "CRI",
+	"CU": "CUB", "CV": "CPV", "CW": "CUW", "CX": "CXR", "CY": "CYP", "CZ": "CZE", "DE": "DEU", "DJ": "DJI",
+	"DK": "DNK", "DM": "DMA", "DO": "DOM", "DZ": "DZA", "EC": "ECU", "EE": "EST", "EG": "EGY", "EH": "ESH",
+	"ER": "ERI", "ES": "ESP", "ET": "ETH", "FI": "FIN", "FJ": "FJI", "FK": "FLK", "FM": "FSM", "FO": "FRO",
+	"FR": "FRA", "GA": "GAB", "GB": "GBR", "GD": "GRD", "GE": "GEO", "GF": "GUF", "GG": "GGY", "GH": "GHA",
+	"GI": "GIB", "GL": "GRL", "GM": "GMB", "GN": "GIN", "GP": "GLP", "GQ": "GNQ", "GR": "GRC", "GT": "GTM",
+	"GU": "GUM", "GW": "GNB", "GY": "GUY", "HK": "HKG", "HN": "HND", "HR": "HRV", "HT": "HTI", "HU": "HUN",
+	"ID": "IDN", "IE": "IRL", "IL": "ISR", "IM": "IMN", "IN": "IND", "IO": "IOT", "IQ": "IRQ", "IR": "IRN",
+	"IS": "ISL", "IT": "ITA", "JE": "JEY", "JM": "JAM", "JO": "JOR", "JP": "JPN", "KE": "KEN", "KG": "KGZ",
+	"KH": "KHM", "KI": "KIR", "KM": "COM", "KN": "KNA", "KP": "PRK", "KR": "KOR", "KW": "KWT", "KY": "CYM",
+	"KZ": "KAZ", "LA": "LAO", "LB": "LBN", "LC": "LCA", "LI": "LIE", "LK": "LKA", "LR": "LBR", "LS": "LSO",
+	"LT": "LTU", "LU": "LUX", "LV": "LVA", "LY": "LBY", "MA": "MAR", "MC": "MCO", "MD": "MDA", "ME": "MNE",
+	"MF": "MAF", "MG": "MDG", "MH": "MHL", "MK": "MKD", "ML": "MLI", "MM": "MMR", "MN": "MNG", "MO": "MAC",
+	"MP": "MNP", "MQ": "MTQ", "MR": "MRT", "MS": "MSR", "MT": "MLT", "MU": "MUS", "MV": "MDV", "MW": "MWI",
+	"MX": "MEX", "MY": "MYS", "MZ": "MOZ", "NA": "NAM", "NC": "NCL", "NE": "NER", "NF": "NFK", "NG": "NGA",
+	"NI": "NIC", "NL": "NLD", "NO": "NOR", "NP": "NPL", "NR": "NRU", "NU": "NIU", "NZ": "NZL", "OM": "OMN",
+	"PA": "PAN", "PE": "PER", "PF": "PYF", "PG": "PNG", "PH": "PHL", "PK": "PAK", "PL": "POL", "PM": "SPM",
+	"PN": "PCN", "PR": "PRI", "PS": "PSE", "PT": "PRT", "PW": "PLW", "PY": "PRY", "QA": "QAT", "RE": "REU",
+	"RO": "ROU", "RS": "SRB", "RU": "RUS", "RW": "RWA", "SA": "SAU", "SB": "SLB", "SC": "SYC", "SD": "SDN",
+	"SE": "SWE", "SG": "SGP", "SH": "SHN", "SI": "SVN", "SJ": "SJM", "SK": "SVK", "SL": "SLE", "SM": "SMR",
+	"SN": "SEN", "SO": "SOM", "SR": "SUR", "SS": "SSD", "ST": "STP", "SV": "SLV", "SX": "SXM", "SY": "SYR",
+	"SZ": "SWZ", "TC": "TCA", "TD": "TCD", "TG": "TGO", "TH": "THA", "TJ": "TJK", "TK": "TKL", "TL": "TLS",
+	"TM": "TKM", "TN": "TUN", "TO": "TON", "TR": "TUR", "TT": "TTO", "TV": "TUV", "TW": "TWN", "TZ": "TZA",
+	"UA": "UKR", "UG": "UGA", "UM": "UMI", "US": "USA", "UY": "URY", "UZ": "UZB", "VA": "VAT", "VC": "VCT",
+	"VE": "VEN", "VG": "VGB", "VI": "VIR", "VN": "VNM", "VU": "VUT", "WF": "WLF", "WS": "WSM", "YE": "YEM",
+	"YT": "MYT", "ZA": "ZAF", "ZM": "ZMB", "ZW": "ZWE",
+}
+
+// numberCountry gives the ISO 3166-1 alpha-3 country of a calling code. A
+// code shared by several countries (+1, +7, +44…) takes the country of the
+// time zone (zone, alpha-2) when it shares it, else the main one.
+func numberCountry(code, zone string) string {
+	cc, err := strconv.Atoi(strings.TrimPrefix(code, "+"))
+	if err != nil {
+		return ""
+	}
+	if slices.Contains(phonenumbers.GetRegionCodesForCountryCode(cc), zone) {
+		return iso3[zone]
+	}
+	return iso3[phonenumbers.GetRegionCodeForCountryCode(cc)]
+}
+
+// formatNumber shows an international number in the format of its country
+// (ITU E.123, libphonenumber): "+687 84.12.34", "+33 6 12 34 56 78". It
+// gives the calling code and the alpha-3 country too; ok is false when the
+// number cannot be parsed.
+func formatNumber(number string) (shown, code, country string, ok bool) {
+	n, err := phonenumbers.Parse(number, "")
+	if err != nil {
+		return "", "", "", false
+	}
+	code = "+" + strconv.Itoa(int(n.GetCountryCode()))
+	return phonenumbers.Format(n, phonenumbers.INTERNATIONAL), code, iso3[phonenumbers.GetRegionCodeForNumber(n)], true
+}
+
+// maskFormatted keeps the calling code and the first two digits after it of
+// a formatted number, its separators too: "+687 84.••.••".
+func maskFormatted(shown, code string) string {
+	rest, ok := strings.CutPrefix(shown, code)
+	if !ok {
+		return ""
+	}
+	digits := 0
+	for _, r := range rest {
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	if digits < 4 {
+		return code + " " + maskDigits
+	}
+	var b strings.Builder
+	b.WriteString(code)
+	kept := 0
+	for _, r := range rest {
+		if r >= '0' && r <= '9' {
+			if kept == 2 {
+				r = '•'
+			} else {
+				kept++
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

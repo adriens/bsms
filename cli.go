@@ -172,6 +172,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 
 	root.AddCommand(newSendCmd(a), newMeshCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
 		newContactCmd(a), newGroupCmd(a), newInboxCmd(a), newEventsCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newCompatCmd(a), newSetupCmd(a), newVersionCmd(a))
+	addCompletionCmd(root)
 	return root
 }
 

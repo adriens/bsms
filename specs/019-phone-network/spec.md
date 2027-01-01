@@ -126,6 +126,8 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
 - Opérateur inconnu ou nom vide : la ligne réseau l'omet, le reste s'affiche.
 - Signal qui oscille d'une barre en permanence : le journal n'est pas inondé (voir FR-006).
 - Plusieurs téléphones appairés : seul le téléphone retenu par `serve` est relevé.
+- Téléphone déconnecté entre deux usages (aucun autre profil ne tient la liaison) : le relevé
+  le connecte le temps de la lecture, comme l'envoi d'un SMS, sans le garder connecté.
 - Mode démo : un état réseau fictif et stable est fourni, aucun téléphone réel n'est contacté.
 - Téléphone qui refuse la connexion mains-libres (réglage du téléphone) : traité comme relevé
   impossible, avec une consigne propre à ce cas.
@@ -143,6 +145,10 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
   le nom du téléphone et toute autre indication MUST être ignorés.
 - **FR-003**: bsms MUST NOT décrocher, refuser, passer ni router un appel, ni accepter de flux
   audio ; le relevé MUST NOT modifier le comportement du téléphone pendant un appel.
+- **FR-003b**: Un relevé MUST NOT déconnecter le téléphone ni interrompre les autres usages
+  Bluetooth en cours (audio multimédia, accès aux messages, autres profils) : seul le canal
+  ouvert pour le relevé est refermé. Seule la libération du profil par `bsms setup` (FR-011b)
+  peut déconnecter brièvement le téléphone, après l'avoir annoncé.
 - **FR-004**: Le premier relevé réussi après le démarrage de `serve` MUST produire un événement
   donnant l'état complet.
 - **FR-005**: Ensuite, un événement MUST être consigné seulement quand l'état change : service
@@ -197,6 +203,8 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
 - **SC-003**: `bsms about` reste sous une seconde avec la ligne réseau.
 - **SC-004**: Pendant un appel passé ou reçu avec `serve` lancé, l'audio reste sur le téléphone
   dans 100 % des essais.
+- **SC-004b**: Sur 24 h de relevés, le téléphone n'est jamais déconnecté par bsms, et une
+  musique lue du téléphone vers le poste n'est jamais interrompue par un relevé.
 - **SC-005**: Aucune sortie (texte, JSON, journal, API) ne contient de numéro, nom de téléphone,
   adresse Bluetooth ou état d'appel.
 - **SC-006**: Résultat identique sous KDE, un autre bureau et une session SSH sans bureau.

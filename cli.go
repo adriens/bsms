@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -221,7 +222,7 @@ func newSendCmd(a *app) *cobra.Command {
 	)
 	opts, stdout, stderr := a.opts, a.stdout, a.stderr
 	cmd := &cobra.Command{
-		Use:   "send <destinataire> [texte|-]",
+		Use:   "send <destinataire> [texte|-] | send <texte>",
 		Short: "Envoie un SMS à un numéro, un contact ou un groupe, ou le met en file avec --queue",
 		Long: "Envoie un SMS, ou le met en file avec --queue (voir bsms queue).\n\n" +
 			"Avec --queue, le SMS est enregistré dans la file, puis une passe de traitement part\n" +
@@ -242,8 +243,12 @@ func newSendCmd(a *app) *cobra.Command {
 			"l'envoi est refusé, ou le membre est exclu du groupe, sauf --ignore-opt-out.\n" +
 			"Sans texte, il est lu sur l'entrée standard si elle vient d'un pipe ou d'un fichier ;\n" +
 			"depuis un terminal, il est obligatoire. « - » force la lecture de l'entrée standard,\n" +
-			"même au terminal (termine la saisie par Ctrl-D).",
+			"même au terminal (termine la saisie par Ctrl-D).\n\n" +
+			"Forme courte : bsms send \"texte\" (un seul argument, au terminal, qui n'est ni un\n" +
+			"numéro ni un alias) t'envoie le SMS, au numéro phone.number (voir bsms config) ;\n" +
+			"une ligne « → à toi-même » le rappelle, sauf avec --json.",
 		Example: `  bsms send +687000001 "Bonjour"
+  bsms send "Réunion à 14 h"                     # à toi-même (phone.number)
   bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
   bsms send "+44 7700 900001" "Hello"             # espaces, points, tirets et () acceptés
   bsms send "+1 (202) 555-0101" "Hi"
@@ -273,6 +278,13 @@ func newSendCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			self, err := a.selfTarget(args)
+			if err != nil {
+				return err
+			}
+			if self != "" {
+				args = []string{self, args[0]}
+			}
 			text, err := readText(args, a.stdin)
 			if err != nil {
 				return err
@@ -299,6 +311,9 @@ func newSendCmd(a *app) *cobra.Command {
 			text, enc, n, err := prepareText(text)
 			if err != nil {
 				return err
+			}
+			if self != "" && !opts.json {
+				fmt.Fprintln(stderr, "→ à toi-même ("+a.showNumber(self)+")")
 			}
 			if groupName != "" && !dryRun && !force {
 				switch {
@@ -713,12 +728,66 @@ func (a *app) sendGroup(ctx context.Context, groupName string, recipients, exclu
 
 // readText returns the text argument, or reads standard input when the text
 // is "-" or omitted with a non-terminal standard input.
+const selfHint = "texte manquant : passe-le en argument ou via un pipe ; " +
+	"pour t'envoyer un SMS avec bsms send \"texte\" : bsms config set " + phoneNumberS + " <numéro>"
+
+// selfTarget gives phone.number when bsms send has only a text: one
+// argument, typed at a terminal, neither a number nor a known alias
+// (specs/021-send-self/contracts/cli.md); "" otherwise. Without
+// phone.number, that form is an error with the hint to set it. It never
+// creates the database.
+func (a *app) selfTarget(args []string) (string, error) {
+	if len(args) != 1 || !stdinTerminal(a.stdin) || isNumberLike(args[0]) {
+		return "", nil
+	}
+	var number string
+	alias := false
+	err := a.withExistingStore(func(st *store) error {
+		if st == nil {
+			return nil
+		}
+		key := aliasKey(args[0])
+		for _, table := range []string{"contact", "contact_group"} {
+			var one int
+			err := st.db.QueryRow(`SELECT 1 FROM `+table+` WHERE key = ?`, key).Scan(&one)
+			if err == nil {
+				alias = true
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		var err error
+		number, err = getSetting(st.db, phoneNumberS)
+		return err
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case alias:
+		return "", nil
+	case number == "":
+		return "", usagef("%s", selfHint)
+	}
+	return number, nil
+}
+
+// showNumber shows a number in the format of its country, masked with
+// --mask.
+func (a *app) showNumber(n string) string {
+	if shown, _, _, ok := formatNumber(n); ok {
+		n = shown
+	}
+	return a.show().number(n)
+}
+
 func readText(args []string, stdin io.Reader) (string, error) {
 	if len(args) == 2 && args[1] != "-" {
 		return args[1], nil
 	}
 	if len(args) == 1 {
-		if isTerminal(stdin) {
+		if stdinTerminal(stdin) {
 			return "", usagef("texte manquant : passe-le en argument ou via un pipe")
 		}
 	}

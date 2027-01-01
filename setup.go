@@ -127,6 +127,7 @@ type setupReport struct {
 
 	number        string // of the phone, for the closing hint only: never in JSON
 	numberMissing bool   // the number question was skipped (terminal only)
+	numberSet     bool   // phone.number is saved: bsms send "texte" works
 }
 
 // setupError is an incomplete setup: exit code 1, with its report.
@@ -637,12 +638,7 @@ func phoneNumber(raw, country string) (string, error) {
 
 // showNumber shows a number in the format of its country, masked with
 // --mask.
-func (r *setupRun) showNumber(n string) string {
-	if shown, _, _, ok := formatNumber(n); ok {
-		n = shown
-	}
-	return r.a.show().number(n)
-}
+func (r *setupRun) showNumber(n string) string { return r.a.showNumber(n) }
 
 // waitConnected gives the phone back its connection after the restart of
 // the audio service: the phone does not come back by itself (T030), and it
@@ -1125,6 +1121,7 @@ func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
 		rep.Next = []string{"bsms send", "bsms inbox"}
 		rep.number = cmpOr(r.stored(phoneNumberS), r.id.number)
 		rep.numberMissing = r.numberSkipped
+		rep.numberSet = r.stored(phoneNumberS) != ""
 		if serveUnitInstalled() {
 			rep.Next = append(rep.Next, setupServeCmd)
 		}
@@ -1203,7 +1200,12 @@ func writeSetupNext(w io.Writer, d display, r setupReport, t testOutcome) {
 	}
 	printHuman(w)
 	printHuman(w, "Essaie :")
-	if !t.accepted {
+	switch {
+	case t.accepted:
+	case r.numberSet:
+		// phone.number saved: the short form sends to oneself (021).
+		printHuman(w, "  bsms send \""+testSMSText+"\"")
+	default:
 		// The phone's own number makes a real first try (an SMS to oneself);
 		// masked, the fictitious example is clearer than a masked number.
 		example := "+687000001"

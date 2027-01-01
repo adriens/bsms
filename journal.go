@@ -262,13 +262,14 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 			smsID = e.ID
 		}
 	}
-	err := tx.QueryRow(`INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority, state,
-		count, events, cause, retry_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
-		ts(e.Time.Time), e.Source, e.Event, e.Level, e.Queue, smsID, inboxID, nullInt(e.Ref), nullable(e.Priority),
+	err := tx.Stmt(st.addEvent).QueryRow(ts(e.Time.Time), e.Source, e.Event, e.Level, e.Queue, smsID, inboxID, nullInt(e.Ref), nullable(e.Priority),
 		nullable(e.State), nullInt(int64(e.Count)), nullInt(int64(e.Events)), nullable(e.Cause),
 		nullable(e.RetryIn)).Scan(&e.Seq)
 	return e, err
 }
+
+const insertEventSQL = `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	state, count, events, cause, retry_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
 
 // cleanCause removes any number or Bluetooth address and bounds the length
 // (research R13).

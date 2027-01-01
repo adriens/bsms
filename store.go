@@ -35,6 +35,7 @@ type store struct {
 	source    string // origin of the events recorded (research R5)
 	bell      *journalBell
 	observe   func(event) // if set, gets each event once committed
+	addEvent  *sql.Stmt   // insertion of an event, parsed once (SC-005)
 }
 
 // errNoStore: the database does not exist, and must not be created.
@@ -273,6 +274,12 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 		if err != nil {
 			db.Close()
 			return nil, err
+		}
+	}
+	if st.schema >= 6 { // older schemas: only the tests of the migrations
+		if st.addEvent, err = db.Prepare(insertEventSQL); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("base de la file illisible : %w", err)
 		}
 	}
 	if err := st.cleanup(); err != nil {

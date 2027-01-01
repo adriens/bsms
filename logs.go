@@ -74,6 +74,7 @@ func (l *logSink) colorsFrom(term io.Writer) {
 func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs ...slog.Attr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	at = at.Local() // the journal's times come back from the database in UTC
 	if !l.pretty {
 		io.WriteString(l.w, l.prefix)
 		r := slog.NewRecord(at, level, msg, 0)
@@ -81,7 +82,6 @@ func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs 
 		l.text.Handle(context.Background(), r)
 		return
 	}
-	at = at.Local()
 	if day := at.Format(time.DateOnly); day != l.day {
 		l.day = day
 		fmt.Fprintln(l.out, l.prefix+l.st.border.Render("── "+day+" ──"))

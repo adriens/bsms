@@ -12,12 +12,14 @@ func TestLogSink(t *testing.T) {
 	plain := newLogSink(&buf, false)
 	plain.request("GET", "-", 404, 2*time.Millisecond)
 	plain.request("POST", "/messages", 500, 0)
-	plain.event(event{Time: instant{time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)}, Event: "unknown", ID: 7,
+	// The journal's times come back in UTC: the log shows them in local time.
+	at := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)
+	plain.event(event{Time: instant{at}, Event: "unknown", ID: 7,
 		Queue: "default", Priority: "high", Cause: "délai dépassé"})
 	for _, want := range []string{
 		"level=WARN msg=requête method=GET route=- status=404 duration_ms=2",
 		"level=ERROR msg=requête method=POST route=/messages status=500",
-		`time=2026-12-31T09:30:00Z level=ERROR msg="résultat inconnu" event=unknown queue=default id=7 priority=high cause="délai dépassé"`,
+		"time=" + at.Local().Format(time.RFC3339) + ` level=ERROR msg="résultat inconnu" event=unknown queue=default id=7 priority=high cause="délai dépassé"`,
 	} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("logfmt sans %q :\n%s", want, buf.String())

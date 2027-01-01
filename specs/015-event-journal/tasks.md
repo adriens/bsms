@@ -114,10 +114,10 @@ montrent un nouvel événement en < 2 s ; `GET /events?after=n` renvoie exacteme
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T035 [P] README.md : section « Journal d'événements » (principe consigner puis diffuser, `bsms events`, `--follow`, `GET /events` et curseur, onglet 7, conservation) ; mention dans les sections serve, API et console
-- [ ] T036 [P] store_test.go ou queue_test.go : benchmark d'une passe de 200 SMS avec `simPhone` avec et sans consignation (table absente simulée) : écart ≤ 5 % (SC-005), résultat noté dans research.md
-- [ ] T037 Revue des journaux et sorties : aucune donnée personnelle (principe II), libellés français, aide `bsms events --help` et `bsms --help` à jour
-- [ ] T038 Validation : `gofmt -l .` vide, `go vet ./...`, `go test ./...`, `go test -race ./...`, `CGO_ENABLED=0 go build` ; scénarios 2 à 5 de quickstart.md sur la démo dans un HOME temporaire ; tâches cochées
+- [X] T035 [P] README.md : section « Journal d'événements » (principe consigner puis diffuser, `bsms events`, `--follow`, `GET /events` et curseur, onglet 7, conservation) ; mention dans les sections serve, API et console
+- [X] T036 [P] store_test.go ou queue_test.go : benchmark d'une passe de 200 SMS avec `simPhone` avec et sans consignation (table absente simulée) : écart ≤ 5 % (SC-005), résultat noté dans research.md
+- [X] T037 Revue des journaux et sorties : aucune donnée personnelle (principe II), libellés français, aide `bsms events --help` et `bsms --help` à jour
+- [X] T038 Validation : `gofmt -l .` vide, `go vet ./...`, `go test ./...`, `go test -race ./...`, `CGO_ENABLED=0 go build` ; scénarios 2 à 5 de quickstart.md sur la démo dans un HOME temporaire ; tâches cochées
 
 ---
 

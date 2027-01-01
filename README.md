@@ -367,7 +367,8 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
 - SQLite dans `~/.config/bsms/bsms.db` (dossier `0700`, fichiers `0600`) ;
   autre chemin : `BSMS_DB=/chemin/bsms.db`. Elle contient les numéros et les
   textes : ne la partagez pas.
-- Les SMS terminés (envoyés, rejetés, expirés…) sont supprimés après 30 jours :
+- Les SMS terminés (envoyés, rejetés, expirés…) et le journal d'événements sont
+  supprimés après 30 jours :
   `bsms config set retention 7d` (ou `72h`, `90d`) ; `bsms config unset
   retention` revient aux 30 jours. La variable `BSMS_RETENTION`, si elle est
   définie, prend le dessus (`bsms config get` le signale).
@@ -431,6 +432,7 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
 | `r` | rejouer un SMS de la DLQ |
 | `Suppr` (ou `Ctrl-D`) | effacer définitivement le SMS sélectionné, sauf en cours d'envoi |
 | `p` | lancer une passe d'envoi |
+| `7`, `:events` `:journal` | journal d'événements, en lecture seule (`Entrée` ouvre le SMS concerné) |
 | `?`, `q` / `Ctrl-C` / `:q` | aide, quitter |
 
 - Chaque action demande une confirmation (`o` : oui, toute autre touche : non) ;
@@ -527,6 +529,51 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   l'état « non lu ») ; les journaux ne contiennent ni numéro ni texte ;
   `--mask` masque les expéditeurs à l'affichage.
 
+## Journal d'événements
+
+Tout ce qui arrive à un SMS, envoyé ou reçu, est **consigné dans la base, dans la
+même transaction** que le changement d'état : mise en file, envoi, rejet,
+annulation, priorité, rejeu, effacement, relève, réception, désinscription,
+nettoyage… Un événement n'existe que si le changement a eu lieu, et inversement.
+Chacun porte un numéro d'ordre (`seq`) croissant, jamais réutilisé, et son
+**origine** : `cli`, `serve`, `api`, `console`, `demo` (ou « reprise » pour
+l'historique repris à la mise à jour). Le journal de `serve`, le fil du tableau
+de bord, `bsms events`, `GET /events` et la console **lisent tous la même
+table** : ils montrent donc aussi ce que font les autres processus.
+
+```bash
+bsms events                          # les 50 derniers, plus récents en tête
+bsms events --sms 42                 # la vie du SMS #42 (et de son rejeu)
+bsms events --level warn --since 24h # échecs et alertes du dernier jour
+bsms events --follow                 # les derniers puis chaque nouvel événement (Ctrl-C)
+bsms events --name sent --json       # {"events":[…],"total":n}
+```
+
+```text
+      13:05:36  INFO   cli      ✗ annulé                #1 low
+      13:05:36  INFO   cli      + mis en file           #2 urgent
+      13:05:36  INFO   cli      + mis en file           #1 low
+```
+
+- **Sans donnée personnelle** : jamais de numéro, de texte, d'alias ni d'adresse
+  Bluetooth ; les causes d'échec sont masquées et tronquées. `bsms events --help`
+  liste les 22 événements, leur libellé et leur niveau.
+- **En direct, sans sondage** : `--follow`, `serve` et la console sont réveillés
+  par une écriture dans la base (inotify sur le fichier et son WAL), avec une
+  relecture de sécurité chaque seconde ; ni perte ni doublon, même à plusieurs
+  écrivains.
+- **API à curseur** : `GET /events?after=<seq>` renvoie les événements suivants
+  et `last_seq`, à repasser tel quel ; `more` dit s'il en reste, `missed` si des
+  événements ont été effacés depuis. Filtres `since`, `until`, `sms`,
+  `received`, `level`, `name`, `source` (répétables). `/health` donne
+  `events.last_seq` comme point de départ.
+- **Console** : onglet `7` (`:events`, `:journal`), les 200 derniers ; `Entrée`
+  ouvre le SMS concerné dans la file, l'historique, la DLQ ou les reçus.
+- **Conservation** : celle des SMS terminés (réglage `retention`, 30 jours) ;
+  `serve` nettoie toutes les heures et consigne `history_pruned` (nombre de SMS
+  et d'événements effacés). Les événements partent toujours par le début : la
+  suite des `seq` reste continue, même si l'horloge a reculé.
+
 ## API HTTP locale (`bsms serve`)
 
 `bsms serve` expose une API HTTP compatible avec
@@ -548,7 +595,8 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
   OpenAPI 3.1 sur `/openapi.json`, santé sur `/health` (sans authentification).
 - **Routes** : `POST /messages`, `GET /messages[?state=Pending&limit=50&offset=0]`,
   `GET /messages/{id}`, `DELETE /messages/{id}` (annule les SMS encore en
-  attente) ; `POST /message` et `GET /message/{id}` pour les anciens clients.
+  attente) ; `POST /message` et `GET /message/{id}` pour les anciens clients ;
+  `GET /events` (journal d'événements, voir plus haut).
 - **Message** : `textMessage.text`, `phoneNumbers` (numéros, alias ou groupes du
   carnet, 100 au plus), `id` optionnel, `priority` (-128 à 127 ou
   `low`/`high`/`urgent`), `ttl` (secondes) ou `validUntil`. Les données, MMS,
@@ -564,7 +612,8 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
 - **Un seul `serve` par base** ; `bsms send --queue` le détecte et suit ses SMS
   envoyés par `serve` (`"via": "serve"` en JSON) au lieu de faire sa propre
   passe.
-- **Journal** : une ligne par requête et par événement, avec un niveau (`INFO`,
+- **Journal** : une ligne par requête et par événement du journal (ceux des
+  autres processus compris, avec leur origine), avec un niveau (`INFO`,
   `WARN` pour un 4xx ou un SMS rejeté, `ERROR` pour un 5xx ou un résultat
   inconnu). Dans un terminal : carte d'accueil (adresses, documentation,
   identifiants, état de l'envoi) puis lignes courtes et colorées

@@ -40,6 +40,12 @@ Sources : code existant de bsms (`queue.go`, `store.go`, `serve.go`, `events.go`
   `RegisterCommitHook`/`RegisterPreUpdateHook` du driver (appelés avant la fin du commit, même
   connexion seulement, et sans l'origine — rejeté) ; consigner après coup (perte possible entre
   les deux — rejeté par FR-001/FR-002).
+- **Mesure (SC-005, T036)** : `go test -bench 'Pass(Journal|NoJournal)'` (queue_test.go), passe
+  de 200 SMS avec un téléphone factice **sans aucun délai**, exécutions alternées (i5-1135G7) :
+  le journal coûte ≈ 58 µs par SMS (≈ 67 µs avant de préparer l'`INSERT` une fois par base,
+  `st.addEvent`), soit ≈ 10 % d'une passe où seule la base compte (médiane de 6 paires, bruit
+  ± 10 %). Un SMS réel (Bluetooth, comme `simPhone` de la démo) prend 1 à 3 s : l'écart sur le
+  débit d'envoi est inférieur à 0,01 %, très en deçà des 5 % de SC-005.
 
 ## R3 — Événements sans changement d'état
 

@@ -37,9 +37,9 @@
 
 **Independent Test**: avec le faux nœud, `bsms mesh send --channel pub "Hello world from github.com/adriens/bsms"` : paquet reçu sur l'index 0, portnum 1, « remis au nœud », code 0, aucun programme externe lancé.
 
-- [ ] T015 [US1] Écrire `TestMeshSend` dans `mesh_cli_test.go` : scénarios US1 1 à 9 (pub, canal privé, canal inconnu → code 2 + liste, ni `--channel` ni `mesh.channel` → code 2, texte long en `k/n` dans l'ordre, entrée standard `-`, nœud injoignable → code 4 et message en file, `mesh.node` absent → code 2, `--json`, port série refusé → code 4 + consigne du groupe), `--dry-run` (rien en file, découpage affiché), coupure après écriture → code 3 sans renvoi, `serve` actif (verrou tenu) → suivi en base, `--mask`
-- [ ] T016 [US1] Implémenter `bsms mesh send` dans `mesh_cli.go` et l'enregistrer dans `cli.go` : choix du canal, validation sur la copie puis relecture (contracts/cli.md étape 2), mise en file (`Message mesh.origin` = `send`), passe ou suivi de `serve`, sorties texte et JSON, codes (research.md R12, `errPending`) ; T015 vert
-- [ ] T017 [US1] Démo : avec une base de démo, `mesh_sim.go` fournit le nœud en mémoire et `mesh.node` est ignoré, sans aucune ouverture réseau ni série (FR-015) ; garde-fou ajouté dans `demo_test.go`
+- [X] T015 [US1] Écrire `TestMeshSend` dans `mesh_cli_test.go` : scénarios US1 1 à 9 (pub, canal privé, canal inconnu → code 2 + liste, ni `--channel` ni `mesh.channel` → code 2, texte long en `k/n` dans l'ordre, entrée standard `-`, nœud injoignable → code 4 et message en file, `mesh.node` absent → code 2, `--json`, port série refusé → code 4 + consigne du groupe), `--dry-run` (rien en file, découpage affiché), coupure après écriture → code 3 sans renvoi, `serve` actif (verrou tenu) → suivi en base, `--mask`
+- [X] T016 [US1] Implémenter `bsms mesh send` dans `mesh_cli.go` et l'enregistrer dans `cli.go` : choix du canal, validation sur la copie puis relecture (contracts/cli.md étape 2), mise en file (`Message mesh.origin` = `send`), passe ou suivi de `serve`, sorties texte et JSON, codes (research.md R12, `errPending`) ; T015 vert
+- [X] T017 [US1] Démo : avec une base de démo, `mesh_sim.go` fournit le nœud en mémoire et `mesh.node` est ignoré, sans aucune ouverture réseau ni série (FR-015) ; garde-fou ajouté dans `demo_test.go`
 
 **Checkpoint**: MVP, envoi manuel sur le banc #82.
 

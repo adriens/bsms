@@ -279,8 +279,8 @@ func (st *store) meshRateLimited(cfg meshConfig, r *meshPassResult) (bool, error
 		r.ResumeAt = t.Add(time.Hour)
 	}
 	if last != "mesh_rate_limited" {
-		_, err = st.record(event{Event: "mesh_rate_limited", Count: count,
-			Cause: fmt.Sprintf("%d messages sur l'heure glissante, reprise à %s", count, r.ResumeAt.Local().Format("15:04"))})
+		_, err = st.record(event{Event: "mesh_rate_limited", Count: r.Pending,
+			Cause: fmt.Sprintf("%d par heure atteint, reprise à %s", cfg.Rate, r.ResumeAt.Local().Format("15:04"))})
 	}
 	return true, err
 }

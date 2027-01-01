@@ -591,3 +591,20 @@ func TestConsoleOnDemoStoreIsSimulated(t *testing.T) {
 		t.Errorf("console sur une base de démo : téléphone %T, appareil %q", a.phone, a.opts.device)
 	}
 }
+
+// A demo database talks to the simulated node only: mesh.node is ignored,
+// nothing is opened, neither network nor serial port (FR-015).
+func TestDemoMeshNeverOpensNode(t *testing.T) {
+	e := newTestEnv(t)
+	markDemo(t, e)
+	n, addr := startSimNode(t)
+	st := e.open()
+	putSetting(st.db, meshNodeS, addr)
+	out, errOut, code := e.run(&fakePhone{}, nil, "mesh", "send", "--channel", "famille", "démo")
+	if code != 0 || !strings.Contains(out, "remis au nœud !0000000a") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if s, _ := n.counts(); s != 0 || len(n.packets()) != 0 {
+		t.Fatal("la démo a ouvert le nœud réglé")
+	}
+}

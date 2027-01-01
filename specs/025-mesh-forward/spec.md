@@ -22,7 +22,7 @@
 - Q: Quel écart minimal entre deux messages mesh successifs, morceaux `k/n` compris ? → A: 10 s par défaut, réglable.
 - Q: Connexion permanente au nœud ou à la demande ? → A: À la demande (connexion, envoi, déconnexion). Quand la file n'est pas vide et le nœud injoignable, nouvelle vérification chaque minute. Un nœud TCP `meshtasticd` n'accepte qu'un client à la fois.
 - Q: Numéro partagé par plusieurs contacts du carnet ? → A: Jamais transféré, refus journalisé « expéditeur ambigu », quels que soient les droits. Les doublons de numéro seront interdits dans le carnet par une feature séparée.
-- Q: Gestion des droits dans `bsms console` ? → A: Hors de la 025 (CLI seulement) ; une vue console « Canaux » (grille canaux × contacts/groupes) fera l'objet d'une feature 026.
+- Q: Gestion des droits dans `bsms console` ? → A: Hors de la 025 (CLI seulement) ; une vue console « Canaux » (grille canaux × contacts/groupes) fera l'objet d'une feature séparée (#85).
 - Q: Le mesh dans l'API de `serve` ? → A: Lecture seule dans la 025 : état, canaux connus, droits, file mesh. Aucune écriture (envoi, droits) par l'API avant un mot de passe fort (024).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -159,5 +159,5 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - Taille maximale d'un message mesh : 233 octets (vérifié : 234 est refusé). Elle se compte en octets UTF-8, donc un caractère accentué en vaut 2, « € » 3 et un emoji 4. Le nombre de segments SMS ne la prédit pas : 160 « é » tiennent en 1 SMS (GSM-7) mais font 320 octets, soit 2 messages mesh. À l'inverse, une phrase française de 143 caractères coûte 3 SMS (UCS-2) et tient en 1 message mesh. Les SMS reçus arrivent recollés et peuvent dépasser 3 segments. Avec le préréglage par défaut (LongFast), un message plein occupe la radio environ 2,2 s, et plus encore avec les relais. D'où un plafond de 3 messages par texte (environ 650 octets, comme un SMS de 3 segments) et un garde-fou de 20 messages mesh par heure. Ces deux valeurs sont réglables, comme l'expiration (6 h par défaut) et l'espacement (10 s par défaut).
 - Seuls les SMS reçus après l'activation sont transférés. Pas de rattrapage des SMS reçus pendant que le transfert était inactif.
 - Un SMS `mesh:` non transféré reste un SMS reçu normal, visible dans la boîte de réception de bsms.
-- Hors périmètre : messages directs à un nœud, sens retour mesh → SMS, alertes bsms sur le mesh, configuration du nœud par bsms, gestion des droits dans `bsms console` (feature 026).
+- Hors périmètre : messages directs à un nœud, sens retour mesh → SMS, alertes bsms sur le mesh, configuration du nœud par bsms, gestion des droits dans `bsms console` (#85).
 - Une bibliothèque de décodage du protocole du nœud pourra être nécessaire ; son ajout sera justifié au plan (principe de dépendances minimales).

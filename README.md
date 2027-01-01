@@ -1,6 +1,7 @@
 # bsms
 
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/adriens/bsms/badge)](https://scorecard.dev/viewer/?uri=github.com/adriens/bsms)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Spec Kit](https://img.shields.io/badge/Spec%20Kit-spec--driven-6E40C9?logo=github&logoColor=white)](https://github.com/github/spec-kit)

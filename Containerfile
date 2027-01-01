@@ -23,6 +23,7 @@ ARG VERSION=dev
 LABEL org.opencontainers.image.title="bsms" \
       org.opencontainers.image.description="Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API" \
       org.opencontainers.image.source="https://github.com/adriens/bsms" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}"
 COPY --from=build /out/bsms /usr/local/bin/bsms
 ENTRYPOINT ["/usr/local/bin/bsms"]

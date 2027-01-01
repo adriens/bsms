@@ -9,11 +9,10 @@ import (
 // completionShort and completionLong replace cobra's English help: the
 // completion comes from the shell, not the terminal (kitty, Ghostty…).
 var completionShort = map[string]string{
-	"bash":       "Script d'autocomplétion pour bash",
-	"zsh":        "Script d'autocomplétion pour zsh",
-	"fish":       "Script d'autocomplétion pour fish",
-	"powershell": "Script d'autocomplétion pour PowerShell",
-	"nushell":    "Script d'autocomplétion pour nushell",
+	"bash":    "Script d'autocomplétion pour bash",
+	"zsh":     "Script d'autocomplétion pour zsh",
+	"fish":    "Script d'autocomplétion pour fish",
+	"nushell": "Script d'autocomplétion pour nushell",
 }
 
 var completionLong = map[string]string{
@@ -44,11 +43,6 @@ Une seule fois :
   bsms completion fish > ~/.config/fish/completions/bsms.fish
 
 Puis ouvre un nouveau terminal.`,
-	"powershell": `Écrit le script d'autocomplétion pour PowerShell.
-
-Ajoute à ton profil ($PROFILE) :
-
-  bsms completion powershell | Out-String | Invoke-Expression`,
 	"nushell": `Écrit le script d'autocomplétion pour nushell.
 
 Une seule fois :
@@ -75,7 +69,7 @@ bash, à la fin de ~/.bashrc (paquet bash-completion requis) :
 fish, une seule fois :
   bsms completion fish > ~/.config/fish/completions/bsms.fish
 
-Puis ouvre un nouveau terminal. nushell, PowerShell et variantes :
+Puis ouvre un nouveau terminal. nushell et variantes :
 bsms completion <shell> --help.
 
 Installé avec Homebrew ? Le script est déjà en place ; pour zsh, il suffit
@@ -108,7 +102,7 @@ $env.config.completions.external.completer = (do {
 `
 
 // addCompletionCmd builds cobra's completion command with a French help
-// and a nushell sub-command.
+// and a nushell sub-command, without PowerShell (bsms is Linux only).
 func addCompletionCmd(root *cobra.Command) {
 	root.InitDefaultCompletionCmd()
 	for _, c := range root.Commands() {
@@ -127,7 +121,12 @@ func addCompletionCmd(root *cobra.Command) {
 				return err
 			},
 		})
+		// An unknown shell (powershell included) is a usage error, as elsewhere.
+		c.Args, c.RunE = root.Args, root.RunE
 		for _, sh := range c.Commands() {
+			if sh.Name() == "powershell" {
+				defer c.RemoveCommand(sh)
+			}
 			if s, ok := completionShort[sh.Name()]; ok {
 				sh.Short, sh.Long = s, completionLong[sh.Name()]
 			}

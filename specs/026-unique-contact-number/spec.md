@@ -8,16 +8,22 @@
 
 **Input**: User description: "Numéro unique dans le carnet : refuser les doublons et aider à les fusionner (#84). Il faut fixer l'issue du numéro unique avant de coder la 025 (Meshtastic)."
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: Où appliquer la règle « un numéro, un seul contact » ? → A: Dans le schéma de la base (contrainte d'unicité sur le numéro), pas seulement dans le code. À la mise à jour, les doublons existants sont fusionnés automatiquement, puis la contrainte est posée.
+
 ## Contexte
 
 Aujourd'hui, le carnet accepte plusieurs contacts avec le même numéro (spec 003 : « Deux contacts avec le même numéro sous des alias différents : permis »). Mais l'import vCard les refuse déjà (« numéro déjà présent »). Ailleurs, ces doublons créent de l'ambiguïté :
 
 - la réception affiche l'expéditeur « ambigu » ;
 - un STOP venu d'un numéro partagé n'est appliqué à personne ;
-- le transfert Meshtastic (025) refusera ces expéditeurs ;
+- le transfert Meshtastic (025) devrait refuser ces expéditeurs ;
 - les webhooks (#83) hériteraient du même problème.
 
-Dans bsms, un contact est d'abord un numéro. Un téléphone partagé se modélise en un seul contact (ex. « parents »). Cette feature fait de « un numéro, un seul contact » la règle du carnet, et aide à résorber les doublons existants sans rien perdre.
+Dans bsms, un contact est d'abord un numéro. Un téléphone partagé se modélise en un seul contact (ex. « parents »). Cette feature fait de « un numéro, un seul contact » une règle de la base elle-même : aucun chemin d'écriture ne peut la contourner. Les doublons existants sont fusionnés une fois pour toutes à la mise à jour, sans rien perdre, et la notion d'expéditeur ambigu disparaît.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -25,7 +31,7 @@ Dans bsms, un contact est d'abord un numéro. Un téléphone partagé se modéli
 
 L'utilisateur ajoute ou modifie un contact avec un numéro déjà porté par un autre contact. bsms refuse, nomme le contact qui a ce numéro et propose quoi faire.
 
-**Why this priority**: c'est ce qui empêche de nouveaux doublons. Sans ça, le reste ne sert qu'à éponger.
+**Why this priority**: c'est la règle elle-même. Sans elle, les doublons reviennent.
 
 **Independent Test**: `bsms contact add maman +687000001`, puis `bsms contact add claire +687000001` : refus, code 2, message qui nomme `maman`. Le carnet ne contient qu'un contact pour ce numéro.
 
@@ -37,94 +43,95 @@ L'utilisateur ajoute ou modifie un contact avec un numéro déjà porté par un 
 4. **Given** `maman` au +687000001, **When** `bsms contact edit maman --number +687000001` (même numéro) ou une modification d'un autre champ, **Then** c'est accepté.
 5. **Given** la console (`bsms console`, fiche de contact), **When** on saisit un numéro déjà pris, **Then** le formulaire affiche le même refus et ne ferme pas.
 6. **Given** `--json`, **When** le refus se produit, **Then** la sortie JSON porte l'erreur, le code 2 et l'alias du contact qui a le numéro.
+7. **Given** une écriture qui passerait à côté de ces contrôles (deux ajouts simultanés, futur chemin d'écriture), **When** elle créerait un doublon, **Then** la base la refuse quand même et bsms affiche le même message, sans jamais afficher d'erreur technique brute.
 
 ---
 
-### User Story 2 - Trouver les doublons existants (Priority: P1)
+### User Story 2 - Fusion automatique des doublons à la mise à jour (Priority: P1)
 
-Une base créée avant cette version peut déjà contenir des doublons. L'utilisateur les liste d'une commande et les repère dans la liste des contacts.
+Une base créée avant cette version peut contenir des doublons. À la première ouverture par la nouvelle version, bsms les fusionne, garde une copie de la base d'avant et dit ce qu'il a fait.
 
-**Why this priority**: la règle ne supprime rien. Il faut donc pouvoir trouver les doublons pour les corriger, notamment avant le transfert Meshtastic.
+**Why this priority**: sans elle, la contrainte ne peut pas être posée sur une base qui contient des doublons, et bsms ne pourrait plus l'ouvrir.
 
-**Independent Test**: base avec `papa` et `mamie` au même numéro : `bsms contact duplicates` les montre ensemble avec leur numéro, code 0 ; sur un carnet sain : « aucun doublon ».
+**Independent Test**: base d'une version précédente avec `papa` (créé en premier, groupe `famille`, e-mail) et `mamie` (groupe `voisins`, note) au même numéro. Une commande quelconque de la nouvelle version : `papa` est dans `famille` et `voisins`, garde son e-mail, reprend la note de `mamie` ; `mamie` n'existe plus ; le message de mise à jour nomme les deux ; une copie de la base d'avant existe à côté.
 
 **Acceptance Scenarios**:
 
-1. **Given** deux contacts ou plus partageant un numéro, **When** `bsms contact duplicates`, **Then** chaque numéro partagé est listé avec ses contacts (alias, nom, groupes, refus de SMS) et la commande de fusion suggérée.
-2. **Given** un carnet sans doublon, **When** `bsms contact duplicates`, **Then** le message dit qu'il n'y en a aucun, code 0.
-3. **Given** des doublons, **When** `bsms contact list`, **Then** les contacts concernés sont marqués comme doublons, avec un rappel de `bsms contact duplicates`.
-4. **Given** `--json` ou `--mask`, **When** on liste les doublons, **Then** la sortie suit les règles habituelles (JSON complet, numéros masqués à l'écran).
+1. **Given** plusieurs contacts au même numéro, **When** la base est mise à jour, **Then** le contact le plus ancien est gardé : il rejoint tous les groupes des autres, reprend les champs qu'il n'avait pas, et les autres sont supprimés.
+2. **Given** un champ rempli des deux côtés avec des valeurs différentes, **When** on fusionne, **Then** la valeur du contact gardé reste, et le message liste les valeurs abandonnées pour que rien ne se perde sans le savoir.
+3. **Given** l'un des contacts a refusé les SMS (STOP), **When** on fusionne, **Then** le contact gardé refuse les SMS, avec la date du refus la plus ancienne.
+4. **Given** des doublons, **When** la mise à jour les fusionne, **Then** une copie de la base d'avant est conservée à côté d'elle, et le message en donne le chemin.
+5. **Given** une base sans doublon, **When** elle est mise à jour, **Then** aucune copie n'est faite, aucun message n'est affiché et aucun contact ne change.
+6. **Given** des SMS déjà envoyés ou reçus, ou en file, **When** on fusionne, **Then** l'historique et la file restent intacts.
+7. **Given** une erreur pendant la mise à jour, **When** elle se produit, **Then** la base reste dans son état d'avant (rien de fusionné, pas de contrainte) et bsms le dit.
 
 ---
 
-### User Story 3 - Fusionner deux contacts (Priority: P2)
+### User Story 3 - Plus d'expéditeur ambigu (Priority: P2)
 
-L'utilisateur fusionne un doublon dans le contact qu'il garde : groupes, champs et refus de SMS sont repris, puis le doublon disparaît.
+Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus un expéditeur connu. Un STOP s'applique toujours au bon contact.
 
-**Why this priority**: sans fusion, corriger un doublon demande plusieurs commandes et fait perdre des informations (groupes, e-mail…).
+**Why this priority**: c'est le bénéfice visible de la règle, et ce qui simplifie le transfert Meshtastic (025) et les webhooks (#83).
 
-**Independent Test**: `papa` (groupe `famille`, e-mail) et `mamie` (groupe `voisins`) au même numéro : `bsms contact merge papa mamie` → `papa` est dans `famille` et `voisins`, garde son e-mail, et `mamie` n'existe plus.
+**Independent Test**: après la mise à jour d'une base qui avait `papa` et `mamie` au même numéro, un STOP reçu de ce numéro opte `papa` hors des SMS ; `bsms inbox` affiche `papa` comme expéditeur.
 
 **Acceptance Scenarios**:
 
-1. **Given** `papa` et `mamie` au même numéro, **When** `bsms contact merge papa mamie`, **Then** `papa` rejoint tous les groupes de `mamie`, reprend les champs que `papa` n'avait pas, et `mamie` est supprimé, le tout d'un seul bloc.
-2. **Given** un champ rempli des deux côtés avec des valeurs différentes, **When** on fusionne, **Then** la valeur du contact gardé reste, et la sortie liste les valeurs abandonnées pour que rien ne se perde sans le savoir.
-3. **Given** l'un des deux contacts a refusé les SMS (STOP), **When** on fusionne, **Then** le contact gardé refuse les SMS, avec la date du refus la plus ancienne.
-4. **Given** deux contacts de numéros différents, **When** `bsms contact merge a b`, **Then** rien n'est fait, code 2, le message dit que la fusion ne vaut que pour un même numéro.
-5. **Given** un terminal, **When** on fusionne, **Then** un résumé est affiché et une confirmation demandée ; `--yes` l'évite. Hors terminal sans `--yes`, c'est refusé (code 2).
-6. **Given** des SMS déjà envoyés ou reçus, **When** on fusionne, **Then** l'historique reste intact. Les SMS en file vers ce numéro partent comme prévu.
+1. **Given** une base mise à jour, **When** un SMS arrive d'un numéro connu, **Then** l'expéditeur est ce contact, dans la ligne de commande comme dans la console.
+2. **Given** un STOP reçu d'un numéro connu, **When** il est traité, **Then** il s'applique à ce contact.
+3. **Given** l'aide et les messages, **When** on les lit, **Then** plus aucun ne parle d'expéditeur « ambigu ».
 
 ### Edge Cases
 
-- Numéro local sans indicatif réglé (pays absent) : comparé tel qu'il est enregistré. Le même numéro écrit une fois en local et une fois en international n'est reconnu comme doublon qu'une fois le pays réglé. `bsms contact duplicates` le signale alors.
-- Import vCard : comportement inchangé (fiche ignorée, « numéro déjà présent »). `--replace` ne remplace que le contact du même alias, jamais un autre contact qui a le numéro.
-- Plus de deux contacts sur un numéro : fusion deux à deux, répétée.
-- Fusionner un contact avec lui-même : refusé (code 2).
-- Identifiant client (unique) présent sur les deux contacts : celui du gardé reste, l'autre est listé comme abandonné. Présent seulement sur le doublon : repris.
+- Numéro local sans indicatif réglé (pays absent) : enregistré et comparé tel quel. Le même numéro écrit une fois en local et une fois en international fait deux valeurs distinctes ; seule la version internationale correspond aux SMS reçus, il n'y a donc pas d'ambiguïté.
+- Import vCard : une fiche dont le numéro est déjà pris reste ignorée (« numéro déjà présent »). `--replace` ne remplace que le contact du même alias, jamais un autre contact qui a le numéro.
+- Plus de deux contacts sur un numéro : tous fusionnés dans le plus ancien.
+- Deux contacts créés au même instant : le plus petit identifiant interne départage.
+- Identifiant client (unique) présent sur plusieurs contacts fusionnés : celui du gardé reste, les autres sont listés comme abandonnés. Présent seulement sur un doublon : repris.
+- Alias d'un contact supprimé : il n'existe plus. Une commande qui l'utilise reçoit « contact inconnu » comme pour tout alias inexistant ; le message de mise à jour l'a nommé.
+- Message de mise à jour : affiché une fois, sur la sortie d'erreur, quelle que soit la commande qui ouvre la base (y compris `bsms serve`, où il va aussi dans ses logs). Il respecte `--mask`.
 - Base de démo : aucun doublon dans les données fournies.
-- Journal : les changements du carnet ne sont pas journalisés aujourd'hui ; la fusion non plus.
+- Journal : un événement signale la fusion à la mise à jour, avec le nombre de contacts fusionnés, sans nom ni numéro.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: L'ajout d'un contact MUST être refusé (code 2) si son numéro normalisé est déjà celui d'un autre contact. Le message nomme ce contact et propose les commandes utiles.
-- **FR-002**: La modification du numéro d'un contact MUST être refusée (code 2) si le nouveau numéro normalisé est déjà celui d'un autre contact. Une modification qui ne change pas le numéro reste possible, même pour un doublon ancien.
-- **FR-003**: Les mêmes refus MUST s'appliquer partout où un contact est créé ou modifié : ligne de commande, console, import vCard (déjà le cas).
-- **FR-004**: Les doublons existants MUST être conservés tels quels à la mise à jour : aucune suppression ni modification automatique.
-- **FR-005**: `bsms contact duplicates` MUST lister les numéros portés par plusieurs contacts, avec ces contacts et la fusion suggérée. Sans doublon, il le dit. Code 0 dans les deux cas. `--json` et le masquage suivent les règles habituelles.
-- **FR-006**: `bsms contact list` MUST marquer les contacts en doublon.
-- **FR-007**: `bsms contact merge <gardé> <doublon>` MUST, d'un seul bloc :
-  - ajouter le gardé à tous les groupes du doublon ;
-  - compléter les champs vides du gardé avec ceux du doublon ;
-  - garder le refus de SMS s'il existe d'un côté ou de l'autre (date la plus ancienne) ;
-  - supprimer le doublon ;
-  - afficher les valeurs abandonnées.
-
-  La fusion est refusée (code 2) si les numéros diffèrent ou si les deux alias sont identiques.
-- **FR-008**: `bsms contact merge` MUST demander confirmation au terminal, accepter `--yes`, et refuser hors terminal sans `--yes` (code 2).
-- **FR-009**: Une fusion MUST être atomique : en cas d'erreur, aucun des deux contacts n'est modifié.
-- **FR-010**: L'historique des SMS envoyés et reçus et la file MUST rester inchangés par une fusion.
-- **FR-011**: L'aide, le README et les notes de version MUST annoncer le changement de règle (la spec 003 permettait les doublons) et la façon de résorber les doublons.
+- **FR-001**: La base MUST garantir qu'aucun numéro n'est porté par deux contacts : toute écriture qui créerait un doublon est rejetée par la base elle-même.
+- **FR-002**: L'ajout d'un contact MUST être refusé (code 2) si son numéro normalisé est déjà celui d'un autre contact. Le message nomme ce contact et propose les commandes utiles.
+- **FR-003**: La modification du numéro d'un contact MUST être refusée de la même façon. Une modification qui ne change pas le numéro reste possible.
+- **FR-004**: Les mêmes refus MUST s'appliquer partout où un contact est créé ou modifié : ligne de commande, console, import vCard (déjà le cas). Un rejet venu de la base MUST être traduit dans le même message, jamais montré brut.
+- **FR-005**: À la mise à jour, si des doublons existent, bsms MUST les fusionner avant de poser la contrainte, d'un seul bloc, pour chaque numéro partagé :
+  - garder le contact le plus ancien (à égalité, le plus petit identifiant interne) ;
+  - l'ajouter à tous les groupes des autres ;
+  - compléter ses champs vides avec ceux des autres, dans l'ordre d'ancienneté ;
+  - garder le refus de SMS s'il existe chez l'un d'eux (date la plus ancienne) ;
+  - supprimer les autres.
+- **FR-006**: Avant toute fusion, bsms MUST conserver une copie de la base d'avant, à côté d'elle, et en donner le chemin.
+- **FR-007**: Après une fusion, bsms MUST afficher une fois un compte rendu : contacts gardés et supprimés (alias), valeurs abandonnées, chemin de la copie. Il MUST aussi journaliser l'événement, avec le nombre de contacts fusionnés seulement.
+- **FR-008**: Si la mise à jour échoue, la base MUST rester dans son état d'avant, et bsms MUST le dire avec la cause.
+- **FR-009**: L'historique des SMS envoyés et reçus et la file MUST rester inchangés par la fusion.
+- **FR-010**: La notion d'expéditeur « ambigu » MUST disparaître : réception, STOP, boîte de réception et console identifient au plus un contact par numéro.
+- **FR-011**: L'aide, le README et les notes de version MUST annoncer le changement de règle (la spec 003 permettait les doublons) et la fusion automatique à la mise à jour.
 
 ### Key Entities
 
-- **Contact** : alias unique, numéro désormais unique (pour les nouveaux ajouts et changements de numéro), champs facultatifs, groupes, refus de SMS.
-- **Doublon** : un numéro porté par plusieurs contacts dans une base existante.
+- **Contact** : alias unique, numéro unique, champs facultatifs, groupes, refus de SMS.
+- **Compte rendu de fusion** : pour chaque numéro partagé, le contact gardé, les contacts supprimés et les valeurs abandonnées. Affiché une fois, non conservé en base.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: Après la mise à jour, aucun nouveau doublon ne peut être créé, quelle que soit l'interface (ligne de commande, console, import).
-- **SC-002**: Une base avec des doublons se met à jour sans perte : le nombre de contacts est identique avant et après.
-- **SC-003**: Un doublon se résorbe en une commande, sans perdre de groupe ni de refus de SMS.
-- **SC-004**: `bsms contact duplicates` retrouve 100 % des doublons d'un jeu de test, y compris ceux révélés par le réglage du pays.
+- **SC-001**: Après la mise à jour, aucun doublon ne peut être créé, quelle que soit l'interface (ligne de commande, console, import, écritures simultanées).
+- **SC-002**: Une base avec doublons se met à jour en une seule ouverture, sans action de l'utilisateur, et ne perd aucun groupe ni refus de SMS.
+- **SC-003**: Toute valeur non reprise lors d'une fusion figure dans le compte rendu, et la copie de la base d'avant permet de la retrouver.
+- **SC-004**: Après la mise à jour, 100 % des SMS reçus d'un numéro connu sont attribués à un seul contact.
 
 ## Assumptions
 
-- La règle vaut pour le numéro normalisé : format international quand le pays est réglé, sinon tel quel.
-- Aucune contrainte d'unicité stricte en base tant que des doublons anciens peuvent exister. La règle est appliquée par bsms à chaque ajout et modification.
+- La règle vaut pour le numéro tel qu'il est enregistré, c'est-à-dire normalisé : format international quand le pays est réglé, sinon tel quel.
+- Le contact le plus ancien est le meilleur choix par défaut pour le contact gardé. L'utilisateur peut ensuite corriger à la main, à l'aide du compte rendu et de la copie de la base.
 - Un téléphone partagé se représente par un seul contact au nom commun. Les groupes restent le moyen de regrouper des personnes.
-- Le transfert Meshtastic (025) garde son refus des expéditeurs ambigus pour les bases qui n'ont pas encore fusionné leurs doublons.
-- Hors périmètre : détection de numéros proches mais différents (fautes de frappe), fusion automatique, fusion de groupes.
+- Le transfert Meshtastic (025) pourra abandonner son refus des expéditeurs ambigus une fois rebasé sur cette feature.
+- Hors périmètre : commande de fusion manuelle, détection de numéros proches mais différents (fautes de frappe), renormalisation des numéros locaux quand le pays est réglé après coup, fusion de groupes.

@@ -8,7 +8,7 @@ import (
 )
 
 // receivedBook is the address book with five received SMS, the most
-// recent last: michele, paul|paulo (STOP, ambiguous), INFO, zoe (STOP),
+// recent last: michele, paul (STOP), INFO, zoe (STOP),
 // an unknown number (stop).
 func receivedBook(t *testing.T) *testEnv {
 	t.Helper()
@@ -43,7 +43,7 @@ func TestInboxList(t *testing.T) {
 		!strings.HasPrefix(strings.TrimSpace(lines[5]), "1") || lines[6] != "5 non lus" {
 		t.Fatalf("liste :\n%s", out)
 	}
-	for _, want := range []string{"michele — Michèle", "paul|paulo (ambigu)", "INFO", "+687000099", "⚑ désinscription",
+	for _, want := range []string{"michele — Michèle", "paul", "INFO", "+687000099", "⚑ désinscription",
 		"●", "« Bonjour, à demain po… »"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("manque %q :\n%s", want, out)
@@ -154,7 +154,6 @@ func TestInboxStop(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"1":  "le SMS #1 n'est pas une demande de désinscription",
-		"2":  "expéditeur ambigu : paul, paulo",
 		"5":  "expéditeur inconnu du carnet",
 		"99": "SMS reçu #99 introuvable",
 	} {
@@ -165,6 +164,10 @@ func TestInboxStop(t *testing.T) {
 	if _, errOut, _ := e.run(f, nil, "inbox", "stop", "5", "--mask"); strings.Contains(errOut, "+687000099") ||
 		!strings.Contains(errOut, "expéditeur inconnu du carnet") {
 		t.Errorf("stop masqué : %s", errOut)
+	}
+	// One number, one contact (026): the STOP of paul's number applies to paul.
+	if out := e.mustRun(f, nil, "inbox", "stop", "2"); !strings.Contains(out, "paul refuse désormais les SMS") {
+		t.Errorf("stop 2 :\n%s", out)
 	}
 }
 

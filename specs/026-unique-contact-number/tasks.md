@@ -12,15 +12,15 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 ## Phase 1: Setup
 
-- [ ] T001 Ajouter l'événement `contacts_merged` (libellé « contacts fusionnés », niveau warn, symbole ⇉) à `eventNames` et `eventKinds` dans journal.go, et à l'aide de `bsms events` si elle liste le catalogue (data-model.md, Événement contacts_merged)
+- [X] T001 Ajouter l'événement `contacts_merged` (libellé « contacts fusionnés », niveau warn, symbole ⇉) à `eventNames` et `eventKinds` dans journal.go, et à l'aide de `bsms events` si elle liste le catalogue (data-model.md, Événement contacts_merged)
 
 ---
 
 ## Phase 2: Foundational (bloque toutes les stories)
 
-- [ ] T002 Permettre une étape Go avant le SQL d'une migration : `migrationSteps map[int]func(*sql.Tx, *upgradeReport) error`, exécutée dans la transaction de `migrate` dans store.go, avec erreur « migration N : … ; la base n'a pas été modifiée » (research.md R2)
-- [ ] T003 Ajouter la migration 8 à `migrations` dans store.go : `DROP INDEX contact_number`, index unique sur `Contact.number`, index unique partiel sur `lower(Contact.email)` (data-model.md, Migration 8, Contact.number, Contact.email)
-- [ ] T004 Créer merge.go avec le type `upgradeReport` (Backup, File, Merges, Emails, `empty()`) et son rendu texte complet pour le fichier (data-model.md, UpgradeReport)
+- [X] T002 Permettre une étape Go avant le SQL d'une migration : `migrationSteps map[int]func(*sql.Tx, *upgradeReport) error`, exécutée dans la transaction de `migrate` dans store.go, avec erreur « migration N : … ; la base n'a pas été modifiée » (research.md R2)
+- [X] T003 Ajouter la migration 8 à `migrations` dans store.go : `DROP INDEX contact_number`, index unique sur `Contact.number`, index unique partiel sur `lower(Contact.email)` (data-model.md, Migration 8, Contact.number, Contact.email)
+- [X] T004 Créer merge.go avec le type `upgradeReport` (Backup, File, Merges, Emails, `empty()`) et son rendu texte complet pour le fichier (data-model.md, UpgradeReport)
 
 **Checkpoint**: une base saine passe au schéma 8 sans changement visible.
 
@@ -86,10 +86,10 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 ### Implementation
 
-- [ ] T016 [US2] Implémenter `mergeDuplicates(tx, report)` dans merge.go : fusion par numéro, puis e-mails en double (research.md R3 ; data-model.md, Fusion)
-- [ ] T017 [US2] Dans merge.go, insérer l'événement `contacts_merged` dans la transaction de migration, sans nom ni numéro (data-model.md, Événement contacts_merged)
-- [ ] T018 [US2] Dans store.go, avant la transaction de migration, lire `schema_version`. S'il est inférieur à 8 et qu'un numéro ou un e-mail est en double, faire `VACUUM INTO` vers `<db>.avant-fusion-<AAAAMMJJ-HHMMSS>`, puis `chmod 0600`. Si la transaction trouve des doublons sans copie, elle échoue (research.md R4).
-- [ ] T019 [US2] Dans store.go/merge.go, après le commit, écrire le compte rendu dans `<copie>.txt` (0600) et le garder dans `st.upgrade` (research.md R5)
+- [X] T016 [US2] Implémenter `mergeDuplicates(tx, report)` dans merge.go : fusion par numéro, puis e-mails en double (research.md R3 ; data-model.md, Fusion)
+- [X] T017 [US2] Dans merge.go, insérer l'événement `contacts_merged` dans la transaction de migration, sans nom ni numéro (data-model.md, Événement contacts_merged)
+- [X] T018 [US2] Dans store.go, avant la transaction de migration, lire `schema_version`. S'il est inférieur à 8 et qu'un numéro ou un e-mail est en double, faire `VACUUM INTO` vers `<db>.avant-fusion-<AAAAMMJJ-HHMMSS>`, puis `chmod 0600`. Si la transaction trouve des doublons sans copie, elle échoue (research.md R4).
+- [X] T019 [US2] Dans store.go/merge.go, après le commit, écrire le compte rendu dans `<copie>.txt` (0600) et le garder dans `st.upgrade` (research.md R5)
 - [ ] T020 [US2] Dans cli.go, afficher `st.upgrade` une fois dans `withStore` et `withExistingStore` : nombres et chemins ; détail seulement si `isTerminal(a.stderr)`, via `a.show()` pour `--mask` (contracts/cli.md)
 
 **Checkpoint**: US2 testable seule (quickstart §2 à §4).
@@ -102,10 +102,10 @@ description: "Tasks for 026 — alias, numéro et e-mail uniques"
 
 **Independent Test**: quickstart.md §5.
 
-- [ ] T021 [US3] Simplifier `resolveSender`, `sender.label` et `applyStop` dans inbox.go : un contact au plus, plus de cas ambigu (research.md R8)
-- [ ] T022 [US3] Dans inbox_cli.go, `from.ambiguous` reste toujours `[]` ; retirer l'affichage ambigu de inbox_cli.go et tui_inbox.go
-- [ ] T023 [P] [US3] Marquer `from.ambiguous` obsolète (`deprecated: true`, description « toujours vide depuis 026 ») dans openapi.json
-- [ ] T024 [US3] Remplacer dans inbox_test.go, inbox_cli_test.go, tui_inbox_test.go et api_test.go les tests d'ambiguïté par : SMS et STOP d'un numéro connu attribués au contact, `ambiguous` vide
+- [X] T021 [US3] Simplifier `resolveSender`, `sender.label` et `applyStop` dans inbox.go : un contact au plus, plus de cas ambigu (research.md R8)
+- [X] T022 [US3] Dans inbox_cli.go, `from.ambiguous` reste toujours `[]` ; retirer l'affichage ambigu de inbox_cli.go et tui_inbox.go
+- [X] T023 [P] [US3] Marquer `from.ambiguous` obsolète (`deprecated: true`, description « toujours vide depuis 026 ») dans openapi.json
+- [X] T024 [US3] Remplacer dans inbox_test.go, inbox_cli_test.go, tui_inbox_test.go et api_test.go les tests d'ambiguïté par : SMS et STOP d'un numéro connu attribués au contact, `ambiguous` vide
 
 **Checkpoint**: plus aucune occurrence de « ambigu » hors JSON obsolète et specs.
 

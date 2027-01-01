@@ -24,7 +24,7 @@ var eventNames = []string{
 	"priority_changed", "replayed", "deleted", "queue_purged", "history_pruned", "connect_failed",
 	"phone_back", "sms_received", "inbox_fetched", "inbox_failed", "inbox_unread_restored",
 	"inbox_pruned", "inbox_purged", "opt_out_applied", "network_state", "network_lost", "network_back",
-	"network_changed", "battery_low", "network_unavailable",
+	"network_changed", "battery_low", "network_unavailable", "contacts_merged",
 }
 
 var eventKinds = map[string]eventKind{
@@ -56,6 +56,7 @@ var eventKinds = map[string]eventKind{
 	"network_changed":       {"réseau changé", "info", "⇄"},
 	"battery_low":           {"batterie faible", "warn", "▁"},
 	"network_unavailable":   {"réseau illisible", "warn", "⚠"},
+	"contacts_merged":       {"contacts fusionnés", "warn", "⇉"},
 }
 
 // eventLabel is the French label of an event, its name if unknown.

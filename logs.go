@@ -154,7 +154,8 @@ func eventText(e event, st styles, self string) string {
 	switch e.Event {
 	case "sent", "phone_back", "network_back":
 		label = st.success.Render(label)
-	case "rejected", "unknown", "connect_failed", "inbox_failed", "network_lost", "battery_low", "network_unavailable":
+	case "rejected", "unknown", "connect_failed", "inbox_failed", "network_lost", "battery_low", "network_unavailable",
+		"contacts_merged":
 		label = st.warning.Render(label)
 	}
 	parts := []string{label}
@@ -183,6 +184,8 @@ func eventText(e event, st styles, self string) string {
 // received one, « #id → #ref » for a replay) or the counts.
 func eventSubject(e event) string {
 	switch {
+	case e.Event == "contacts_merged":
+		return fmt.Sprintf("%d contacts supprimés, %d e-mails retirés", e.Count, e.Events)
 	case e.ID != 0 && holdsInboxID(e.Event):
 		return fmt.Sprintf("reçu #%d", e.ID)
 	case e.ID != 0 && e.Ref != 0:

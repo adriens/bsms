@@ -369,47 +369,28 @@ func (st *store) countReceived(from, to time.Time) (int, error) {
 // sender is a sender as shown, matched with the address book at display
 // time (data-model.md, « Expéditeur affiché »).
 type sender struct {
-	Raw       string
-	Number    *string
-	Contact   *contact // the only contact of the number
-	Ambiguous []string // aliases, when several contacts have the number
+	Raw     string
+	Number  *string
+	Contact *contact // the contact of the number: there is one at most (026)
 }
 
 func resolveSender(q querier, r receivedSMS) (sender, error) {
-	s := sender{Raw: r.Sender, Number: r.Number, Ambiguous: []string{}}
+	s := sender{Raw: r.Sender, Number: r.Number}
 	if r.Number == nil {
 		return s, nil
 	}
-	rows, err := q.Query(`SELECT `+contactColumns+` FROM contact WHERE number = ? ORDER BY key`, *r.Number)
-	if err != nil {
+	c, err := scanContact(q.QueryRow(`SELECT `+contactColumns+` FROM contact WHERE number = ?`, *r.Number))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return s, err
-	}
-	defer rows.Close()
-	var list []contact
-	for rows.Next() {
-		c, err := scanContact(rows)
-		if err != nil {
-			return s, err
-		}
-		list = append(list, c)
-	}
-	if err := rows.Err(); err != nil {
-		return s, err
-	}
-	switch len(list) {
-	case 0:
-	case 1:
-		s.Contact = &list[0]
 	default:
-		for _, c := range list {
-			s.Ambiguous = append(s.Ambiguous, c.Alias)
-		}
+		s.Contact = &c
 	}
 	return s, nil
 }
 
-// label shows the sender: "alias — Name", the number, the raw name, or the
-// aliases followed by "(ambigu)".
+// label shows the sender: "alias — Name", the number or the raw name.
 func (s sender) label(d display) string {
 	switch {
 	case s.Contact != nil:
@@ -418,8 +399,6 @@ func (s sender) label(d display) string {
 			return r.Alias
 		}
 		return r.Alias + " — " + d.label(*r.Name, r.Alias)
-	case len(s.Ambiguous) > 0:
-		return strings.Join(s.Ambiguous, "|") + " (ambigu)"
 	case s.Number != nil:
 		return d.number(*s.Number)
 	}
@@ -487,11 +466,7 @@ func (st *store) applyStop(id int64) (stopOutcome, error) {
 		if err != nil {
 			return err
 		}
-		switch {
-		case len(s.Ambiguous) > 0:
-			return fmt.Errorf("expéditeur ambigu : %s ont ce numéro ; applique le refus au bon contact : "+
-				"bsms contact edit <alias> --sms-opt-out", strings.Join(s.Ambiguous, ", "))
-		case s.Contact == nil:
+		if s.Contact == nil {
 			return fmt.Errorf("expéditeur inconnu du carnet : %s ; rien à appliquer", r.Sender)
 		}
 		out.Contact = *s.Contact
@@ -514,10 +489,10 @@ func (st *store) applyStop(id int64) (stopOutcome, error) {
 }
 
 // protectedStop keeps an unsubscribe request not applied yet whose number
-// is that of exactly one contact who still accepts SMS (research R9).
+// is that of a contact who still accepts SMS (research R9; one contact at
+// most per number since 026).
 const protectedStop = `(stop_request = 1 AND stop_applied_at IS NULL
-	AND (SELECT count(*) FROM contact WHERE contact.number = inbox.number) = 1
-	AND (SELECT sms_opt_out FROM contact WHERE contact.number = inbox.number) = 0)`
+	AND EXISTS (SELECT 1 FROM contact WHERE contact.number = inbox.number AND sms_opt_out = 0))`
 
 // pruneInbox deletes the received SMS and the handles older than
 // inbox.retention (research R5, R9).

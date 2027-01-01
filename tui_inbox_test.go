@@ -17,7 +17,7 @@ func TestTUIInboxTab(t *testing.T) {
 	if tt.cur != viewInbox {
 		t.Fatalf("vue %s", tt.cur)
 	}
-	tt.wantScreen("6 reçus (5)", "5 reçus · 5 non lus", "michele — Michèle", "paul|paulo (ambigu)", "INFO",
+	tt.wantScreen("6 reçus (5)", "5 reçus · 5 non lus", "michele — Michèle", "paul", "INFO",
 		"⚑ désinscription", "●", "« Bonjour, à demain po… »")
 	tt.press("1", ":", "inbox", "enter")
 	if tt.cur != viewInbox {

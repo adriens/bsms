@@ -1,11 +1,12 @@
 <!--
 Sync Impact Report
-- Version : 1.3.0 → 1.4.0 (MINOR : exception ajoutée au principe I)
-- Principe modifié : I. Local et Bluetooth uniquement — bsms MAY ouvrir une connexion sortante
-  vers un nœud Meshtastic configuré explicitement (USB série, ou TCP avec boucle locale
-  recommandée), désactivée par défaut ; jamais d'écoute pour le mesh ; la démo n'émet jamais.
+- Version : 1.4.0 → 1.5.0 (MINOR : exception Meshtastic du principe I élargie)
+- Principe modifié : I. Local et Bluetooth uniquement — pendant `bsms serve`, avec le transfert
+  actif et au moins un nœud de confiance, la connexion sortante au nœud de `mesh.node` MAY rester
+  ouverte en permanence pour recevoir les messages directs ; toujours vers ce seul nœud, jamais
+  d'écoute ni de clé de canal ; bsms MAY stocker les clés publiques des nœuds de confiance.
 - Gabarits : plan, spec et tâches inchangés (aucune section dépendante).
-- Suivi : specs/025-mesh-forward (research.md R16).
+- Suivi : specs/027-mesh-reply (research.md R4, R13).
 -->
 # bsms Constitution
 
@@ -22,9 +23,12 @@ Sync Impact Report
 - Les autres commandes MUST NOT ouvrir de port ni démarrer `serve` ou `demo` implicitement.
 - Exception Meshtastic : bsms MAY ouvrir une connexion **sortante** vers un nœud Meshtastic
   désigné explicitement par l'utilisateur (`mesh.node` : port série USB, ou adresse TCP, la
-  boucle locale étant recommandée), seulement le temps d'un échange. Sans ce réglage, aucune
-  connexion n'est ouverte. bsms MUST NOT écouter de port pour le mesh, MUST NOT lire ni stocker
-  les clés des canaux, et `bsms demo` MUST NOT émettre vers un nœud réel.
+  boucle locale étant recommandée), le temps d'un échange. Pendant `bsms serve`, quand le
+  transfert est actif et qu'au moins un nœud de confiance est déclaré, cette connexion MAY rester
+  ouverte en permanence pour recevoir leurs messages directs. Sans ce réglage, aucune connexion
+  n'est ouverte. bsms MUST NOT écouter de port pour le mesh, MUST NOT se connecter à un autre
+  nœud, MUST NOT lire ni stocker les clés des canaux (il MAY retenir les clés publiques des nœuds
+  de confiance), et `bsms demo` MUST NOT émettre vers un nœud réel.
 
 Justification : c'est la raison d'être de l'outil ; il doit fonctionner sans Internet ni Wi-Fi.
 L'API locale sert les scripts de la même machine sans exposer l'envoi de SMS au réseau. Le nœud
@@ -110,4 +114,4 @@ coupures Bluetooth, pas à retarder l'envoi.
 - Chaque plan MUST vérifier sa conformité aux principes ; tout écart MUST y être justifié. Aucun
   écart n'est admis pour les principes marqués NON-NEGOTIABLE.
 
-**Version**: 1.4.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2027-01-01
+**Version**: 1.5.0 | **Ratified**: 2026-12-31 | **Last Amended**: 2027-01-02

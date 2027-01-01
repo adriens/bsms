@@ -852,6 +852,9 @@ func (st *store) addContact(in contactInput, groups []string) (contact, string, 
 		if err := checkClientIDFree(tx, in.ClientID, 0); err != nil {
 			return err
 		}
+		if err := checkTaken(tx, *in.Number, in.Email, 0); err != nil {
+			return err
+		}
 		ids, err := findGroupIDs(tx, groups)
 		if err != nil {
 			return err
@@ -866,7 +869,7 @@ func (st *store) addContact(in contactInput, groups []string) (contact, string, 
 		res, err := tx.Exec(`INSERT INTO contact (alias, key, number, `+contactTextColumns+`, sms_opt_out,
 			sms_opt_out_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 		if err != nil {
-			return err
+			return takenOr(tx, err, *in.Number, in.Email, 0)
 		}
 		id, err := res.LastInsertId()
 		if err != nil {
@@ -921,6 +924,57 @@ func checkClientIDFree(q querier, id *string, self int64) error {
 	return fmt.Errorf("identifiant client déjà utilisé par %s : %s", alias, *id)
 }
 
+// takenError refuses a number or an e-mail that already belongs to another
+// contact (026, FR-001, FR-002); exit code 2 through usageError.
+type takenError struct {
+	Field string // "number" or "email"
+	Owner string // alias of the contact who has it
+}
+
+func (e takenError) Error() string {
+	if e.Field == "email" {
+		return fmt.Sprintf("e-mail déjà utilisé par %s : bsms contact edit %s --email …", e.Owner, e.Owner)
+	}
+	return fmt.Sprintf("numéro déjà utilisé par %s : modifie-le (bsms contact edit %s --number …) ou supprime-le (bsms contact rm %s)",
+		e.Owner, e.Owner, e.Owner)
+}
+
+// checkTaken fails if another contact than self already has the number or,
+// compared without case, the e-mail.
+func checkTaken(q querier, number string, email *string, self int64) error {
+	var alias string
+	err := q.QueryRow(`SELECT alias FROM contact WHERE number = ? AND id != ?`, number, self).Scan(&alias)
+	switch {
+	case err == nil:
+		return usageError{takenError{"number", alias}}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if email == nil || *email == "" {
+		return nil
+	}
+	err = q.QueryRow(`SELECT alias FROM contact WHERE lower(email) = lower(?) AND id != ?`, *email, self).Scan(&alias)
+	switch {
+	case err == nil:
+		return usageError{takenError{"email", alias}}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	return nil
+}
+
+// takenOr turns a UNIQUE constraint failure on the number or the e-mail into
+// a takenError naming the owner (research R6).
+func takenOr(q querier, err error, number string, email *string, self int64) error {
+	if !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return err
+	}
+	if te := checkTaken(q, number, email, self); te != nil {
+		return te
+	}
+	return err
+}
+
 // optional stores a nil or empty optional text as NULL.
 func optional(s *string) any {
 	if s == nil {
@@ -963,6 +1017,9 @@ func (st *store) updateContact(alias string, in contactInput) (contact, string, 
 				*cur[i] = *p
 			}
 		}
+		if err := checkTaken(tx, next.Number, next.Email, old.ID); err != nil {
+			return err
+		}
 		next.SMSOptOut, next.SMSOptOutAt = optOutState(in.OptOut, old.SMSOptOut, old.SMSOptOutAt, st.now())
 		args := []any{newAlias, aliasKey(newAlias), next.Number}
 		for _, p := range cur {
@@ -972,7 +1029,7 @@ func (st *store) updateContact(alias string, in contactInput) (contact, string, 
 		if _, err := tx.Exec(`UPDATE contact SET alias = ?, key = ?, number = ?, display_name = ?, first_name = ?,
 			last_name = ?, client_id = ?, email = ?, organization = ?, title = ?, birthday = ?, language = ?, note = ?,
 			sms_opt_out = ?, sms_opt_out_at = ?, updated_at = ? WHERE id = ?`, args...); err != nil {
-			return err
+			return takenOr(tx, err, next.Number, next.Email, old.ID)
 		}
 		c, err = findContact(tx, newAlias)
 		return err

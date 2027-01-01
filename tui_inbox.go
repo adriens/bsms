@@ -50,7 +50,6 @@ func (m *tuiModel) reloadInbox(v *tuiView) error {
 // contains frag (lower case).
 func (s sender) matches(frag string) bool {
 	text := []string{s.Raw, deref(s.Number)}
-	text = append(text, s.Ambiguous...)
 	if c := s.Contact; c != nil {
 		text = append(text, c.Alias, c.label())
 	}
@@ -103,7 +102,7 @@ func (m *tuiModel) receivedLines() []string {
 		}
 	}
 	who := s.Sender
-	if from.Number != nil && (from.Contact != nil || len(from.Ambiguous) > 0) {
+	if from.Number != nil && from.Contact != nil {
 		who = from.label(m.show) + " (" + m.show.number(*from.Number) + ")"
 	} else {
 		who = from.label(m.show)

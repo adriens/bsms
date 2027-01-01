@@ -29,10 +29,11 @@ type store struct {
 	now       func() time.Time
 	retention time.Duration
 	queue     string
-	path      string // database file, next to which serve keeps its lock
-	schema    int    // schema version after migration
-	demo      bool   // demo database: no real SMS (011, setting demo)
-	source    string // origin of the events recorded (research R5)
+	path      string         // database file, next to which serve keeps its lock
+	schema    int            // schema version after migration
+	upgrade   *upgradeReport // duplicates merged by this opening, if any (026)
+	demo      bool           // demo database: no real SMS (011, setting demo)
+	source    string         // origin of the events recorded (research R5)
 	bell      *journalBell
 	observe   func(event) // if set, gets each event once committed
 	addEvent  *sql.Stmt   // insertion of an event, parsed once (SC-005)
@@ -202,6 +203,10 @@ CREATE INDEX event_ref ON event (ref) WHERE ref IS NOT NULL;
 CREATE INDEX event_inbox ON event (inbox_id) WHERE inbox_id IS NOT NULL;
 ` + backfillEvents, `
 ALTER TABLE event ADD COLUMN network TEXT;
+`, `
+DROP INDEX IF EXISTS contact_number;
+CREATE UNIQUE INDEX contact_number ON contact (number);
+CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON contact (lower(email)) WHERE email IS NOT NULL;
 `}
 
 // backfillEvents records one outcome event per finished SMS without one, in
@@ -294,6 +299,10 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 func (st *store) Close() error { return st.db.Close() }
 
 func (st *store) migrate() error {
+	backup, err := st.backupBeforeMerge()
+	if err != nil {
+		return err
+	}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err
@@ -314,16 +323,29 @@ func (st *store) migrate() error {
 	if version > len(migrations) {
 		return fmt.Errorf("schéma %d créé par une version plus récente de bsms", version)
 	}
+	var report *upgradeReport
 	for i := version; i < len(migrations); i++ {
+		if i+1 == mergeSchema {
+			if report, err = st.mergeDuplicates(tx, backup); err != nil {
+				return fmt.Errorf("migration %d : %w ; la base n'a pas été modifiée", i+1, err)
+			}
+		}
 		if _, err := tx.Exec(migrations[i]); err != nil {
-			return fmt.Errorf("migration %d : %w", i+1, err)
+			return fmt.Errorf("migration %d : %w ; la base n'a pas été modifiée", i+1, err)
 		}
 	}
 	if _, err := tx.Exec(`UPDATE schema_version SET version = ?`, len(migrations)); err != nil {
 		return err
 	}
 	st.schema = len(migrations)
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if !report.empty() {
+		st.writeUpgradeReport(report)
+		st.upgrade = report
+	}
+	return nil
 }
 
 type priority int

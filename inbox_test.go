@@ -232,7 +232,7 @@ func TestResolveSender(t *testing.T) {
 	}{
 		{unknown, "+687000009", maskNumber("+687000009")},
 		{michele, "michele — Michèle", "michele — " + display{true}.label("Michèle", "michele")},
-		{paul, "paul|paulo (ambigu)", "paul|paulo (ambigu)"},
+		{paul, "paul", "paul"},
 		{info, "INFO", "INFO"},
 		{zoe, "zoe", "zoe"},
 	} {
@@ -272,7 +272,7 @@ func TestApplyStop(t *testing.T) {
 	if _, err := st.applyStop(received(t, e, st, "x", "+687000001", "Merci", time.Hour)); err == nil {
 		t.Error("SMS sans mot-clé appliqué")
 	}
-	for _, sender := range []string{"+687000002", "+687000009", "INFO"} {
+	for _, sender := range []string{"+687000009", "INFO"} {
 		if _, err := st.applyStop(stop(sender)); err == nil {
 			t.Errorf("%s : appliqué", sender)
 		}
@@ -300,8 +300,8 @@ func TestInboxRetention(t *testing.T) {
 	st := e.open()
 	day := 24 * time.Hour
 	old := received(t, e, st, "1", "+687000009", "ancien", 40*day)
-	kept := received(t, e, st, "2", "+687000001", "STOP", 40*day) // R9: michele accepts SMS
-	ambiguous := received(t, e, st, "3", "+687000002", "STOP", 40*day)
+	kept := received(t, e, st, "2", "+687000001", "STOP", 40*day)     // R9: michele accepts SMS
+	stranger := received(t, e, st, "3", "+687000008", "STOP", 40*day) // no contact: nothing to apply
 	recent := received(t, e, st, "4", "+687000009", "récent", day)
 	exists := func(id int64) bool {
 		_, err := st.getReceived(id)
@@ -310,8 +310,8 @@ func TestInboxRetention(t *testing.T) {
 	if err := st.cleanup(); err != nil {
 		t.Fatal(err)
 	}
-	if exists(old) || exists(ambiguous) || !exists(kept) || !exists(recent) {
-		t.Errorf("30 j : %v %v %v %v", exists(old), exists(kept), exists(ambiguous), exists(recent))
+	if exists(old) || exists(stranger) || !exists(kept) || !exists(recent) {
+		t.Errorf("30 j : %v %v %v %v", exists(old), exists(kept), exists(stranger), exists(recent))
 	}
 	if seen, _ := st.inboxSeen("AA:BB:CC:DD:EE:FF", "1"); seen {
 		t.Error("poignée de plus de 30 j conservée")

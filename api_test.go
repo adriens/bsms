@@ -134,7 +134,7 @@ func TestAPIPost(t *testing.T) {
 	for _, r := range doc["recipients"].([]any) {
 		numbers = append(numbers, r.(map[string]any)["phoneNumber"].(string))
 	}
-	// michele, then famille without michele again nor paulo (same number as paul).
+	// michele, then famille without michele again.
 	if strings.Join(numbers, " ") != "+687000001 +687000004 +687000002 +687000003 +687000005" {
 		t.Errorf("destinataires %v", numbers)
 	}

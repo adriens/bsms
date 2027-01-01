@@ -48,7 +48,7 @@ type receivedFrom struct {
 	Sender    string           `json:"sender"`
 	Number    *string          `json:"number"`
 	Contact   *receivedContact `json:"contact"`
-	Ambiguous []string         `json:"ambiguous"`
+	Ambiguous []string         `json:"ambiguous"` // always empty since 026, kept for the scripts
 }
 
 type receivedContact struct {
@@ -60,7 +60,7 @@ type receivedContact struct {
 func newReceivedJSON(r receivedSMS, s sender) receivedJSON {
 	j := receivedJSON{ID: r.ID, ReceivedAt: r.ReceivedAt, FetchedAt: r.FetchedAt, Text: r.Text,
 		Read: r.ReadAt != nil, StopRequest: r.StopRequest, StopAppliedAt: r.StopAppliedAt,
-		From: receivedFrom{Sender: s.Raw, Number: s.Number, Ambiguous: s.Ambiguous}}
+		From: receivedFrom{Sender: s.Raw, Number: s.Number, Ambiguous: []string{}}}
 	if c := s.Contact; c != nil {
 		j.From.Contact = &receivedContact{Alias: c.Alias, Name: contactRecipient(*c).Name, ClientID: c.ClientID}
 	}
@@ -238,7 +238,7 @@ func newInboxShowCmd(a *app) *cobra.Command {
 			}
 			d := a.show()
 			from := s.label(d)
-			if s.Contact != nil && s.Number != nil || len(s.Ambiguous) > 0 {
+			if s.Contact != nil && s.Number != nil {
 				from += " (" + d.number(*s.Number) + ")"
 			}
 			var client, stopLine string

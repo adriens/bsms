@@ -405,19 +405,22 @@ func planImport(q querier, cards []vcard, replace bool, now time.Time) ([]import
 	if err != nil {
 		return nil, err
 	}
-	numberOwner := map[string]string{} // number → alias key, database then file
-	rows, err := q.Query(`SELECT number, alias FROM contact`)
+	numberOwner := map[string]string{} // number → alias, database then file
+	emailOwner := map[string]string{}  // lowercased e-mail → alias (026)
+	rows, err := q.Query(`SELECT number, alias, email FROM contact`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var number, alias string
-		if err := rows.Scan(&number, &alias); err != nil {
+		var email sql.NullString
+		if err := rows.Scan(&number, &alias, &email); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if _, ok := numberOwner[number]; !ok {
-			numberOwner[number] = alias
+		numberOwner[number] = alias
+		if email.Valid {
+			emailOwner[strings.ToLower(email.String)] = alias
 		}
 	}
 	rows.Close()
@@ -458,6 +461,12 @@ func planImport(q querier, cards []vcard, replace bool, now time.Time) ([]import
 				return nil, err
 			}
 			owner, taken := numberOwner[number]
+			fields, fieldNotes := cardFields(c, now)
+			email := ""
+			if fields.Email != nil {
+				email = strings.ToLower(*fields.Email)
+			}
+			mailOwner, mailTaken := emailOwner[email]
 			switch {
 			case seen[key]:
 				skip("alias en double dans le fichier")
@@ -467,13 +476,14 @@ func planImport(q querier, cards []vcard, replace bool, now time.Time) ([]import
 				skip("alias déjà utilisé (contact)")
 			case taken && aliasKey(owner) != key:
 				skip("numéro déjà présent : " + owner)
+			case email != "" && mailTaken && aliasKey(mailOwner) != key:
+				skip("e-mail déjà présent : " + mailOwner)
 			default:
 				e.Action = actionAdded
 				if kind == "contact" {
 					e.Action = actionReplaced
 				}
-				var fieldNotes []string
-				e.fields, fieldNotes = cardFields(c, now)
+				e.fields = fields
 				notes = append(notes, fieldNotes...)
 				if telNote != "" {
 					notes = append(notes, telNote)
@@ -483,6 +493,9 @@ func planImport(q querier, cards []vcard, replace bool, now time.Time) ([]import
 				}
 				seen[key] = true
 				numberOwner[number] = e.Alias
+				if email != "" {
+					emailOwner[email] = e.Alias
+				}
 			}
 		}
 		if e.Action == actionSkipped {

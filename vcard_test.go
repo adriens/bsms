@@ -119,6 +119,22 @@ func TestPlanImport(t *testing.T) {
 	if err != nil || plan[0].Action != actionSkipped {
 		t.Errorf("--replace sur un groupe : %+v %v", plan, err)
 	}
+
+	// 026: an e-mail belongs to one contact, compared without case.
+	if _, _, err := st.updateContact("lea", contactInput{Email: strPtr("lea@exemple.nc")}); err != nil {
+		t.Fatal(err)
+	}
+	mails := []vcard{
+		{FN: "Léa Bis", Email: "LEA@exemple.nc", Tels: []vcardTel{{"+687000401", nil}}}, // e-mail of lea
+		{FN: "Lea", Email: "lea@exemple.nc", Tels: []vcardTel{{"+687000201", nil}}},     // lea herself
+		{FN: "Tom", Email: "tom@exemple.nc", Tels: []vcardTel{{"+687000402", nil}}},     // fine
+		{FN: "Tom Bis", Email: "Tom@exemple.nc", Tels: []vcardTel{{"+687000403", nil}}}, // earlier in the file
+	}
+	plan, err = planImport(st.db, mails, true, time.Now())
+	if err != nil || plan[0].Cause != "e-mail déjà présent : lea" || plan[1].Action != actionReplaced ||
+		plan[2].Action != actionAdded || plan[3].Cause != "e-mail déjà présent : tom" {
+		t.Errorf("e-mails : %+v %v", plan, err)
+	}
 }
 
 // US5: the vCard fields of a 2.1, 3.0 and 4.0 card; an invalid field is

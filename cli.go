@@ -52,6 +52,7 @@ func (a *app) withStore(fn func(*store) error) error {
 	}
 	defer st.Close()
 	a.demoSeen = a.demoSeen || st.demo
+	a.announceUpgrade(st)
 	return fn(st)
 }
 
@@ -67,7 +68,31 @@ func (a *app) withExistingStore(fn func(*store) error) error {
 	}
 	defer st.Close()
 	a.demoSeen = a.demoSeen || st.demo
+	a.announceUpgrade(st)
 	return fn(st)
+}
+
+// announceUpgrade tells once, on stderr, that opening the database merged
+// duplicate contacts (026, contracts/cli.md): the counts and the paths, and
+// the detail only on a terminal since it names contacts (principle II).
+func (a *app) announceUpgrade(st *store) {
+	r := st.upgrade
+	if r.empty() {
+		return
+	}
+	st.upgrade = nil
+	fmt.Fprintln(a.stderr, "bsms:", r.summary())
+	if isTTY(a.stderr) {
+		for _, l := range r.details(a.show()) {
+			fmt.Fprintln(a.stderr, "  "+l)
+		}
+	}
+	fmt.Fprintln(a.stderr, "  copie de la base d'avant :", r.Backup)
+	if r.FileErr != nil {
+		fmt.Fprintln(a.stderr, "  compte rendu non écrit :", r.FileErr)
+	} else {
+		fmt.Fprintln(a.stderr, "  compte rendu :", r.File)
+	}
 }
 
 // stepTimeout marks the commands where --timeout bounds each step rather

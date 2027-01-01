@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -158,5 +159,64 @@ func TestContactLabel(t *testing.T) {
 	}
 	if r := contactRecipient(contact{Alias: "j", Number: "+687000001"}); r.Name != nil {
 		t.Errorf("nom réduit à l'alias : %+v", r)
+	}
+}
+
+// 026 US1: a number or an e-mail belongs to one contact at most; the
+// database refuses it too.
+func TestUniqueNumberEmail(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	add := func(alias, number, email string) error {
+		in := contactInput{Alias: strPtr(alias), Number: strPtr(number)}
+		if email != "" {
+			in.Email = strPtr(email)
+		}
+		_, _, err := st.addContact(in, nil)
+		return err
+	}
+	if err := add("maman", "+687000001", "maman@exemple.nc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("papa", "+687000002", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("tonton", "+687000003", ""); err != nil {
+		t.Fatal("deux contacts sans e-mail refusés :", err)
+	}
+	taken := func(name string, err error, field string) {
+		t.Helper()
+		var te takenError
+		if !errors.As(err, &te) || te.Field != field || te.Owner != "maman" || exitCode(err) != 2 {
+			t.Errorf("%s : %v", name, err)
+		}
+	}
+	taken("numéro", add("claire", "+687000001", ""), "number")
+	taken("e-mail", add("claire", "+687000009", "Maman@EXEMPLE.nc"), "email")
+	_, _, err := st.updateContact("papa", contactInput{Number: strPtr("+687000001")})
+	taken("edit numéro", err, "number")
+	_, _, err = st.updateContact("papa", contactInput{Email: strPtr("MAMAN@exemple.nc")})
+	taken("edit e-mail", err, "email")
+	if _, _, err := st.updateContact("maman", contactInput{Number: strPtr("+687000001"), Email: strPtr("maman@exemple.nc")}); err != nil {
+		t.Errorf("garder ses propres valeurs : %v", err)
+	}
+	if _, err := st.getContact("claire"); err == nil {
+		t.Error("claire créée")
+	}
+
+	// The database itself refuses, whatever the path.
+	now := ts(e.clock.now())
+	for _, q := range []string{
+		`INSERT INTO contact (alias, key, number, created_at, updated_at) VALUES ('x', 'x', '+687000001', ?, ?)`,
+		`INSERT INTO contact (alias, key, number, email, created_at, updated_at) VALUES ('y', 'y', '+687000008', 'MAMAN@exemple.nc', ?, ?)`,
+	} {
+		_, err := st.db.Exec(q, now, now)
+		if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			t.Errorf("DDL : %v", err)
+		}
+		taken("traduction", takenOr(st.db, err, "+687000001", nil, 0), "number")
+	}
+	if err := takenOr(st.db, errors.New("autre"), "+687000001", nil, 0); err.Error() != "autre" {
+		t.Errorf("erreur non traduite attendue : %v", err)
 	}
 }

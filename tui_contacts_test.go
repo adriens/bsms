@@ -241,6 +241,20 @@ func TestTUIContactValidation(t *testing.T) {
 	}
 }
 
+// 026: the form refuses a number of another contact and stays open.
+func TestTUIContactTaken(t *testing.T) {
+	tt := newBookTUI(t)
+	tt.press("o", "a", "zoe", "tab", "+687000001")
+	tt.press("ctrl+s")
+	tt.wantStatus("numéro déjà utilisé par jeanne")
+	if tt.form == nil {
+		t.Fatal("le formulaire doit rester ouvert")
+	}
+	if _, err := tt.st.getContact("zoe"); err == nil {
+		t.Fatal("zoe créée")
+	}
+}
+
 func TestTUIContactEdit(t *testing.T) {
 	tt := newBookTUI(t)
 	other := tt.e.open()

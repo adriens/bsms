@@ -113,6 +113,16 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			}{err.Error(), exitCode(err), de.report})
 			return
 		}
+		var te takenError
+		if errors.As(err, &te) {
+			printJSON(stdout, struct {
+				Error string `json:"error"`
+				Code  int    `json:"code"`
+				Field string `json:"field"`
+				Owner string `json:"owner"`
+			}{err.Error(), exitCode(err), te.Field, te.Owner})
+			return
+		}
 		out := struct {
 			Error       string   `json:"error"`
 			Code        int      `json:"code"`

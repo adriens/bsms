@@ -14,6 +14,16 @@ le logo à gauche et une colonne `clé  valeur` à droite, pour voir en une comm
 d'une seconde où en est bsms sur cette machine. Aucune commande ne donne aujourd'hui cet état
 d'ensemble.
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: La présentation fastfetch remplace-t-elle la carte actuelle de `bsms about` ? → A: Oui : elle la remplace, sans nouvelle option ni commande ; les liens passent dans les lignes.
+- Q: Garde-t-on l'animation avant la présentation ? → A: Oui, mais elle joue pendant la collecte des informations et s'arrête dès que tout est prêt, au plus ≈ 1 s au total.
+- Q: Quel logo afficher à gauche ? → A: Un grand symbole Bluetooth en bleu Bluetooth (≈ 12 lignes, à la hauteur des lignes d'information), avec « bsms » en dégradé violet-rose en dessous.
+- Q: La vue d'ensemble est-elle exposée hors de la CLI (API, console, tableau de bord) ? → A: Non : CLI seule (texte et `--json`) ; l'API et le tableau de bord gardent `/health`.
+- Q: Affiche-t-on le niveau de batterie du téléphone ? → A: Oui, seulement si la pile Bluetooth le connaît déjà localement ; sinon la ligne ne le mentionne pas.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Voir l'état de bsms d'un coup d'œil (Priority: P1)
@@ -24,7 +34,7 @@ L'utilisateur tape `bsms about`. À gauche s'affiche le logo bsms, à droite une
 - bsms (version, build) ;
 - système (distribution, noyau) ;
 - Bluetooth (pile, adaptateur, allumé ou non) ;
-- téléphone (nom, connecté ou non) ;
+- téléphone (nom, connecté ou non, batterie si connue) ;
 - base (emplacement, taille) ;
 - file (en attente, en échec définitif) ;
 - reçus (nombre, non lus, relève active ou non) ;
@@ -55,8 +65,9 @@ valeur correspond à ce que donnent les commandes dédiées (`devices`, `queue l
 4. **Given** un terminal de 80 colonnes, **When** l'utilisateur lance `bsms about`, **Then** aucune
    ligne ne dépasse 80 colonnes : les valeurs trop longues sont raccourcies.
 5. **Given** un terminal interactif, **When** l'utilisateur lance `bsms about`, **Then**
-   l'animation actuelle (bulle du PC vers le téléphone) est jouée d'abord, puis la nouvelle
-   présentation s'affiche ; une touche passe l'animation.
+   l'animation (bulle du PC vers le téléphone) joue pendant la collecte des informations et
+   s'arrête dès qu'elles sont prêtes, puis la présentation s'affiche, le tout en moins d'une
+   seconde ; une touche passe l'animation.
 
 ---
 
@@ -149,7 +160,8 @@ texte n'apparaît.
 - Base de démo (`bsms demo`) : le signaler clairement (« démo »), comme le fait déjà la CLI.
 - `serve` arrêté brutalement : un verrou de service peut rester. Seul un service réellement en
   marche est annoncé « en marche ».
-- Terminal étroit (moins de 60 colonnes) : les lignes passent sous le logo au lieu d'être à côté.
+- Terminal étroit (moins de 60 colonnes) : les lignes passent sous le logo au lieu d'être à côté,
+  et le grand logo est remplacé par le logo compact actuel (4 lignes).
 - `TERM=dumb` ou `NO_COLOR` : pas de couleur, ni de palette, ni d'animation.
 - Journal vide ou base antérieure au journal (015) : la ligne journal indique « aucun événement ».
 - Système sans information de distribution : afficher au moins le noyau et l'architecture.
@@ -158,13 +170,16 @@ texte n'apparaît.
 
 ### Functional Requirements
 
-- **FR-001**: `bsms about` MUST afficher le logo bsms à gauche et, à droite, une liste de lignes
+- **FR-001**: `bsms about` MUST afficher à gauche un grand symbole Bluetooth en bleu Bluetooth
+  (≈ 12 lignes, à la hauteur des lignes d'information), avec « bsms » en dégradé violet-rose en
+  dessous, et, à droite, une liste de lignes
   `clé  valeur` alignées, précédée d'un en-tête `utilisateur@machine` souligné.
 - **FR-002**: Les lignes MUST couvrir, dans cet ordre :
   - bsms (version, commit, Go, plateforme) ;
   - système (distribution et version, noyau) ;
   - Bluetooth (pile et version, adaptateur, allumé ou éteint) ;
-  - téléphone (nom, connecté ou non, nombre d'autres appareils compatibles) ;
+  - téléphone (nom, connecté ou non, niveau de batterie s'il est déjà connu localement, nombre
+    d'autres appareils compatibles) ;
   - base (emplacement, taille, version de schéma, démo le cas échéant) ;
   - file (en attente, en échec définitif) ;
   - reçus (total, non lus, relève activée ou non et son intervalle) ;
@@ -184,8 +199,9 @@ texte n'apparaît.
   rende la main en moins d'une seconde, même si le Bluetooth ou la base ne répondent pas.
 - **FR-007**: L'affichage MUST tenir dans la largeur du terminal (valeurs raccourcies avec « … »).
   Sous 60 colonnes, les lignes MUST passer sous le logo.
-- **FR-008**: Sur un terminal interactif, l'animation existante MUST être conservée avant la
-  présentation, et une touche MUST la passer. Hors terminal, avec `TERM=dumb` ou avec `NO_COLOR`,
+- **FR-008**: Sur un terminal interactif, l'animation existante MUST jouer pendant la collecte des
+  informations et s'arrêter dès qu'elles sont prêtes (au plus ≈ 1 s au total, animation
+  comprise). Une touche MUST la passer. Hors terminal, avec `TERM=dumb` ou avec `NO_COLOR`,
   la sortie MUST être sans animation ni couleur. Sans couleur, la palette est omise.
 - **FR-009**: `bsms about --json` MUST conserver tous les champs actuels avec les mêmes noms et
   valeurs, et ajouter une section par domaine de FR-002. Une information indisponible MUST y être
@@ -212,8 +228,8 @@ texte n'apparaît.
 
 ### Measurable Outcomes
 
-- **SC-001**: `bsms about` rend la main en moins d'une seconde dans tous les cas, y compris sans
-  Bluetooth, sans base ou pendant un envoi.
+- **SC-001**: `bsms about` rend la main en moins d'une seconde dans tous les cas, animation
+  comprise, y compris sans Bluetooth, sans base ou pendant un envoi.
 - **SC-002**: Sur une machine configurée, l'utilisateur identifie en une seule commande si le
   téléphone est connecté, combien de SMS attendent et si le service tourne, sans lancer d'autre
   commande.
@@ -240,4 +256,6 @@ texte n'apparaît.
   derniers événements « démarré »/« arrêté » du journal 015), sans interroger son port HTTP.
 - La base lue est celle qu'utiliserait la CLI (`BSMS_DB`, démo comprise).
 - La palette reprend les couleurs du thème existant (violet, rose, bleu Bluetooth, vert, gris).
+- Hors périmètre : la vue d'ensemble n'est exposée ni par l'API locale, ni dans la console, ni
+  dans le tableau de bord ; seule la CLI (`bsms about`, `--json`) la fournit.
 - Aucune nouvelle dépendance n'est nécessaire a priori ; le plan le confirmera.

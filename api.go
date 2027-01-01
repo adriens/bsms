@@ -577,17 +577,16 @@ func eventQueryFilter(q url.Values) (eventFilter, error) {
 			return f, badRequestf("level invalide : info, warn ou error")
 		}
 	}
-	for _, n := range q["name"] {
-		if _, ok := eventKinds[n]; !ok {
-			return f, badRequestf("name inconnu : %q", n)
-		}
+	names, bad := expandEventNames(q["name"])
+	if bad != "" {
+		return f, badRequestf("name inconnu : %q", bad)
 	}
 	for _, src := range q["source"] {
 		if !slices.Contains(eventSources, src) {
 			return f, badRequestf("source invalide : %s", strings.Join(eventSources, ", "))
 		}
 	}
-	f.Names, f.Sources = q["name"], q["source"]
+	f.Names, f.Sources = names, q["source"]
 	return f, nil
 }
 

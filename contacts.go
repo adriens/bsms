@@ -227,6 +227,35 @@ var knownSettings = map[string]func(string) error{
 		_, _, err := normalizeContactNumber(s, "")
 		return err
 	},
+	meshNodeS: func(s string) error {
+		_, err := parseMeshNode(s)
+		return err
+	},
+	meshChannelS: func(s string) error {
+		if meshKey(s) == meshPublic {
+			return usagef("le canal public n'est jamais choisi par défaut : précise --channel pub à l'envoi")
+		}
+		return validMeshChannel(s)
+	},
+	meshMaxPartsS: func(s string) error {
+		_, err := parseMeshMaxParts(s)
+		return err
+	},
+	meshRateS: func(s string) error {
+		_, err := parseMeshRate(s)
+		return err
+	},
+	meshSpacingS: func(s string) error {
+		_, err := parseMeshSpacing(s)
+		return err
+	},
+	meshTTLS: func(s string) error {
+		_, err := parseMeshTTL(s)
+		return err
+	},
+	meshEnabledS: meshState,
+	meshSinceS:   meshState,
+	meshUntilS:   meshState,
 }
 
 // phoneNumberS is the number of the sending phone, typed in bsms config or
@@ -367,6 +396,9 @@ func (st *store) setSetting(name, value string) error {
 func (st *store) unsetSetting(name string) error {
 	if err := checkSettingName(name); err != nil {
 		return err
+	}
+	if isMeshState(name) {
+		return meshState(name)
 	}
 	_, err := st.db.Exec(`DELETE FROM setting WHERE name = ?`, name)
 	return err

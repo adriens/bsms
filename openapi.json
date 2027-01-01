@@ -605,10 +605,10 @@
             "schema": {
               "type": "array",
               "items": {
-                "$ref": "#/components/schemas/EventName"
+                "type": "string"
               }
             },
-            "description": "Nom d'événement (répétable).",
+            "description": "Nom d'événement (répétable, voir EventName) ; un * final choisit une famille, ex. mesh_*.",
             "style": "form",
             "explode": true
           },
@@ -1141,7 +1141,21 @@
           "network_changed",
           "battery_low",
           "network_unavailable",
-          "contacts_merged"
+          "contacts_merged",
+          "mesh_enabled",
+          "mesh_disabled",
+          "mesh_enqueued",
+          "mesh_sent",
+          "mesh_unknown",
+          "mesh_truncated",
+          "mesh_rate_limited",
+          "mesh_resumed",
+          "mesh_refused",
+          "mesh_node_lost",
+          "mesh_node_back",
+          "mesh_expired",
+          "mesh_cancelled",
+          "mesh_rights_changed"
         ]
       },
       "EventLevel": {
@@ -1233,6 +1247,10 @@
           },
           "network": {
             "$ref": "#/components/schemas/NetworkState"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Clé du canal Meshtastic (événements mesh_*)."
           }
         }
       },

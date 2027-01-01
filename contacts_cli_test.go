@@ -500,3 +500,34 @@ func TestContactTakenCLI(t *testing.T) {
 		t.Errorf("--json : %d %q %v", code, out, err)
 	}
 }
+
+// 025: the mesh settings are validated; the state is written by mesh on/off.
+func TestMeshSettings(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	for _, kv := range [][2]string{
+		{"mesh.node", "192.0.2.10"}, {"mesh.node", "/dev/ttyACM0"}, {"mesh.channel", "famille"},
+		{"mesh.max_parts", "8"}, {"mesh.rate", "120"}, {"mesh.spacing", "2s"}, {"mesh.ttl", "7d"},
+	} {
+		e.mustRun(f, nil, "config", "set", kv[0], kv[1])
+	}
+	c, err := loadMeshConfig(e.open().db)
+	if err != nil || c.Node != "/dev/ttyACM0" || c.Channel != "famille" || c.MaxParts != 8 || c.Rate != 120 ||
+		c.Spacing != 2*time.Second || c.TTL != 7*24*time.Hour || c.Enabled {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, args := range [][]string{
+		{"set", "mesh.node", "a b"}, {"set", "mesh.channel", "pub"}, {"set", "mesh.channel", "trop-long-nom"},
+		{"set", "mesh.max_parts", "9"}, {"set", "mesh.rate", "0"}, {"set", "mesh.spacing", "1s"},
+		{"set", "mesh.ttl", "8d"}, {"set", "mesh.enabled", "true"}, {"set", "mesh.since", "2027-01-01"},
+		{"set", "mesh.until", "2027-01-01"}, {"unset", "mesh.enabled"},
+	} {
+		_, errOut, code := e.run(f, nil, append([]string{"config"}, args...)...)
+		if code != 2 {
+			t.Errorf("%v : code %d, %q", args, code, errOut)
+		}
+		if strings.HasPrefix(args[1], "mesh.enabled") && !strings.Contains(errOut, "bsms mesh on/off") {
+			t.Errorf("%v : %q", args, errOut)
+		}
+	}
+}

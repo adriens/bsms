@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ var eventNames = []string{
 	"phone_back", "sms_received", "inbox_fetched", "inbox_failed", "inbox_unread_restored",
 	"inbox_pruned", "inbox_purged", "opt_out_applied", "network_state", "network_lost", "network_back",
 	"network_changed", "battery_low", "network_unavailable", "contacts_merged",
+	"mesh_enabled", "mesh_disabled", "mesh_enqueued", "mesh_sent", "mesh_unknown", "mesh_truncated",
+	"mesh_rate_limited", "mesh_resumed", "mesh_refused", "mesh_node_lost", "mesh_node_back", "mesh_expired",
+	"mesh_cancelled", "mesh_rights_changed",
 }
 
 var eventKinds = map[string]eventKind{
@@ -57,6 +61,20 @@ var eventKinds = map[string]eventKind{
 	"battery_low":           {"batterie faible", "warn", "▁"},
 	"network_unavailable":   {"réseau illisible", "warn", "⚠"},
 	"contacts_merged":       {"contacts fusionnés", "warn", "⇉"},
+	"mesh_enabled":          {"mesh activé", "info", "⌁"},
+	"mesh_disabled":         {"mesh désactivé", "info", "⌁"},
+	"mesh_enqueued":         {"mesh en file", "info", "⌁"},
+	"mesh_sent":             {"mesh remis au nœud", "info", "⌁"},
+	"mesh_unknown":          {"mesh inconnu", "error", "⌁"},
+	"mesh_truncated":        {"mesh tronqué", "warn", "⌁"},
+	"mesh_rate_limited":     {"mesh débit atteint", "warn", "⌁"},
+	"mesh_resumed":          {"mesh reprise", "info", "⌁"},
+	"mesh_refused":          {"mesh refusé", "warn", "⌁"},
+	"mesh_node_lost":        {"mesh nœud perdu", "warn", "⌁"},
+	"mesh_node_back":        {"mesh nœud de retour", "info", "⌁"},
+	"mesh_expired":          {"mesh expiré", "warn", "⌁"},
+	"mesh_cancelled":        {"mesh annulé", "info", "⌁"},
+	"mesh_rights_changed":   {"mesh droits changés", "info", "⌁"},
 }
 
 // eventLabel is the French label of an event, its name if unknown.
@@ -111,7 +129,38 @@ func sourceLabel(s string) string {
 }
 
 // inboxEventNames hold the id of a received SMS (inbox_id), not of a sent one.
-func holdsInboxID(name string) bool { return name == "sms_received" || name == "opt_out_applied" }
+func holdsInboxID(name string) bool {
+	return name == "sms_received" || name == "opt_out_applied" || strings.HasPrefix(name, "mesh_")
+}
+
+// expandEventNames replaces a name ending with * by the names of the
+// catalogue it starts; bad is the first name matching nothing.
+func expandEventNames(names []string) (out []string, bad string) {
+	for _, n := range names {
+		if prefix, ok := strings.CutSuffix(n, "*"); ok {
+			found := false
+			for _, name := range eventNames {
+				if strings.HasPrefix(name, prefix) {
+					found = true
+					if !slices.Contains(out, name) {
+						out = append(out, name)
+					}
+				}
+			}
+			if !found {
+				return nil, n
+			}
+			continue
+		}
+		if _, ok := eventKinds[n]; !ok {
+			return nil, n
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, ""
+}
 
 // maxCause bounds the stored cause (data-model.md Événement.Cause).
 const maxCause = 200
@@ -277,6 +326,9 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 	if st.schema >= 7 {
 		args = append(args, networkJSON(e.Network))
 	}
+	if st.schema >= meshSchema {
+		args = append(args, nullable(e.Channel))
+	}
 	err := tx.Stmt(st.addEvent).QueryRow(args...).Scan(&e.Seq)
 	return e, err
 }
@@ -288,8 +340,13 @@ func insertEventSQL(schema int) string {
 		return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
 	state, count, events, cause, retry_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
 	}
-	return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	if schema < meshSchema {
+		return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
 	state, count, events, cause, retry_in, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
+	}
+	return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	state, count, events, cause, retry_in, network, channel)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
 }
 
 // networkJSON is the stored network state, NULL without one.
@@ -322,7 +379,7 @@ func nullInt(n int64) any {
 }
 
 const eventColumns = `seq, at, source, name, level, queue, sms_id, inbox_id, ref, priority, state, count, events,
-	cause, retry_in, network`
+	cause, retry_in, network, channel`
 
 func scanEvent(row scanner) (event, error) {
 	var (
@@ -332,10 +389,10 @@ func scanEvent(row scanner) (event, error) {
 		prio, state         sql.NullString
 		count, evs          sql.NullInt64
 		cause, retryIn      sql.NullString
-		network             sql.NullString
+		network, channel    sql.NullString
 	)
 	err := row.Scan(&e.Seq, &at, &e.Source, &e.Event, &e.Level, &e.Queue, &smsID, &inboxID, &ref, &prio, &state,
-		&count, &evs, &cause, &retryIn, &network)
+		&count, &evs, &cause, &retryIn, &network, &channel)
 	if err != nil {
 		return e, err
 	}
@@ -348,7 +405,7 @@ func scanEvent(row scanner) (event, error) {
 	}
 	e.Ref, e.Priority, e.State = ref.Int64, prio.String, state.String
 	e.Count, e.Events = int(count.Int64), int(evs.Int64)
-	e.Cause, e.RetryIn = cause.String, retryIn.String
+	e.Cause, e.RetryIn, e.Channel = cause.String, retryIn.String, channel.String
 	if network.Valid {
 		var n networkState
 		if json.Unmarshal([]byte(network.String), &n) == nil {

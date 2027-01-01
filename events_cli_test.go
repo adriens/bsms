@@ -53,8 +53,16 @@ func TestEventsCmd(t *testing.T) {
 		t.Errorf("--since :\n%s", out)
 	}
 
+	// A trailing * selects a family.
+	st.record(event{Event: "mesh_rights_changed", State: "allow", Count: 1, Channel: "famille"})
+	out = e.mustRun(f, nil, "events", "--name", "mesh_*", "--name", "cancel*", "--json")
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || journalNames(doc.Events) != "mesh_rights_changed/cli cancelled/cli" ||
+		doc.Events[0].Channel != "famille" {
+		t.Errorf("--name mesh_* : %s", out)
+	}
+
 	for _, args := range [][]string{
-		{"--level", "debug"}, {"--name", "inconnu"}, {"--source", "web"}, {"--limit", "0"},
+		{"--level", "debug"}, {"--name", "inconnu"}, {"--name", "zz*"}, {"--source", "web"}, {"--limit", "0"},
 		{"--follow", "--until", "2027-01-01"}, {"--since", "hier"}, {"x"},
 	} {
 		if _, errOut, code := e.run(f, nil, append([]string{"events"}, args...)...); code != 2 {

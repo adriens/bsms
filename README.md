@@ -1176,5 +1176,5 @@ un réseau (par exemple une API SMS hébergée), tu dois publier ses sources
 sous la même licence.
 
 Besoin d'une autre licence (intégration dans un produit fermé) ? Ouvre une
-[issue](https://github.com/adriens/bsms/issues). Les contributions passent
-par un [CLA](CLA.md) : voir [CONTRIBUTING.md](CONTRIBUTING.md).
+[issue](https://github.com/adriens/bsms/issues). Pour contribuer, voir
+[CONTRIBUTING.md](CONTRIBUTING.md) (le [CLA](CLA.md) sera demandé plus tard).

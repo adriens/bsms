@@ -216,8 +216,8 @@ ORDER BY finished_at, id;
 `
 
 // openStore opens (creating it if needed) and migrates the database at path,
-// then purges the finished SMS older than retention; 0 means the setting
-// retention (30 days by default).
+// then cleans up the finished SMS and the events older than retention; 0
+// means the setting retention (30 days by default).
 func openStore(path string, now func() time.Time, retention time.Duration) (*store, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -275,7 +275,7 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 			return nil, err
 		}
 	}
-	if err := st.purge(); err != nil {
+	if err := st.cleanup(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -701,16 +701,44 @@ func (st *store) maxID() (int64, error) {
 	return id, err
 }
 
-// purge deletes the finished SMS older than the retention period.
-func (st *store) purge() error {
-	if _, err := st.db.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`,
-		ts(st.now().Add(-st.retention))); err != nil {
+// cleanup deletes the finished SMS and the events older than the retention
+// period, then the API messages left without any SMS, and records
+// history_pruned when it erased something (research R8). The events go by
+// prefix, so that their seq stay continuous even if the clock went back. The
+// received SMS keep their own retention.
+func (st *store) cleanup() error {
+	cutoff := ts(st.now().Add(-st.retention))
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
+		res, err := tx.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`, cutoff)
+		if err != nil {
+			return err
+		}
+		sms, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if err := st.pruneMessages(tx); err != nil {
+			return err
+		}
+		if st.schema < 6 { // no journal yet, only seen by the migration tests
+			return nil
+		}
+		if res, err = tx.Exec(`DELETE FROM event WHERE seq <= (SELECT max(seq) FROM event WHERE at < ?)`, cutoff); err != nil {
+			return err
+		}
+		events, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if sms > 0 || events > 0 {
+			rec(event{Event: "history_pruned", Count: int(sms), Events: int(events)})
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	if err := st.pruneMessages(st.db); err != nil {
-		return err
-	}
-	_, err := st.pruneInbox()
+	_, err = st.pruneInbox()
 	return err
 }
 

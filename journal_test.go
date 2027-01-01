@@ -291,3 +291,99 @@ func TestMigrationEventBackfill(t *testing.T) {
 		t.Errorf("rejeté : %+v", evs[1])
 	}
 }
+
+// journalBounds returns the count, the smallest and the largest seq.
+func journalBounds(t *testing.T, st *store) (n, lo, hi int64) {
+	t.Helper()
+	if err := st.db.QueryRow(`SELECT count(*), coalesce(min(seq), 0), coalesce(max(seq), 0) FROM event`).
+		Scan(&n, &lo, &hi); err != nil {
+		t.Fatal(err)
+	}
+	return n, lo, hi
+}
+
+func TestJournalCleanup(t *testing.T) {
+	e := newTestEnv(t)
+	st, err := openStore(e.db, e.clock.now, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	start := e.clock.now()
+	old := enqueue(t, st, "+687000001", low)
+	if _, err := st.cancel(old.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.add(time.Hour)
+	rec := func() event {
+		t.Helper()
+		ev, err := st.record(event{Event: "phone_back"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	ahead := rec()
+	e.clock.add(-time.Hour) // the clock went back: an older event after a newer one
+	behind := rec()
+	e.clock.add(24*time.Hour + 30*time.Minute)
+	recent := rec()
+
+	// Cutoff between behind and ahead: the prefix goes up to behind, ahead included.
+	if err := st.cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.get(old.ID); err == nil {
+		t.Error("SMS terminé gardé au-delà de la conservation")
+	}
+	got := journalSince(t, st, 0)
+	if len(got) != 2 || got[0].Seq != recent.Seq || got[1].Event != "history_pruned" ||
+		got[1].Count != 1 || got[1].Events != int(behind.Seq) || ahead.Seq > behind.Seq {
+		t.Fatalf("après nettoyage : %+v", got)
+	}
+	if got[1].Source != sourceCLI || !got[1].Time.After(start) {
+		t.Errorf("history_pruned : %+v", got[1])
+	}
+
+	// Nothing to erase: no event.
+	last, _ := st.lastSeq()
+	if err := st.cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.lastSeq(); n != last {
+		t.Errorf("nettoyage sans effacement consigné : %d → %d", last, n)
+	}
+}
+
+// SC-007: hourly cleanups over three days with a one-day retention keep no
+// event older than a day plus a cycle, and no gap.
+func TestJournalRetentionSC007(t *testing.T) {
+	e := newTestEnv(t)
+	st, err := openStore(e.db, e.clock.now, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for range 72 {
+		for range 5 {
+			e.clock.add(12 * time.Minute)
+			if _, err := st.record(event{Event: "phone_back"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.cleanup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var oldest string
+	if err := st.db.QueryRow(`SELECT min(at) FROM event`).Scan(&oldest); err != nil {
+		t.Fatal(err)
+	}
+	limit := ts(e.clock.now().Add(-25 * time.Hour))
+	if oldest < limit {
+		t.Errorf("événement du %s gardé (limite %s)", oldest, limit)
+	}
+	if n, lo, hi := journalBounds(t, st); n != hi-lo+1 {
+		t.Errorf("trou dans le journal : %d événements de %d à %d", n, lo, hi)
+	}
+}

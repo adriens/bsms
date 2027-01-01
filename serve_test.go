@@ -432,3 +432,36 @@ func TestServeFollowsJournal(t *testing.T) {
 		t.Errorf("réécrit après redémarrage : %s", out)
 	}
 }
+
+// serve cleans up the history on its own, with its origin (T033).
+func TestServeCleanup(t *testing.T) {
+	old := cleanupEvery
+	cleanupEvery = 50 * time.Millisecond
+	t.Cleanup(func() { cleanupEvery = old })
+	e := newTestEnv(t)
+	st := e.open()
+	m := enqueue(t, st, "+687000001", low)
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	defer stop()
+	if _, err := st.db.Exec(`UPDATE sms SET state = 'sent', finished_at = ? WHERE id = ?`,
+		ts(e.clock.now().Add(-60*24*time.Hour)), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		evs, err := st.events(eventFilter{Names: []string{"history_pruned"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) == 1 && evs[0].Source == sourceServe && evs[0].Count == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pas de nettoyage par serve : %+v", evs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := st.get(m.ID); err == nil {
+		t.Error("SMS pas effacé")
+	}
+}

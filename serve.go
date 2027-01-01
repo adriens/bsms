@@ -22,6 +22,10 @@ import (
 // the queue, serve notices its SMS within 500 ms (research R7).
 const servePoll = 500 * time.Millisecond
 
+// cleanupEvery is how often serve erases the finished SMS and the events
+// older than the retention (research R8); a variable for the tests.
+var cleanupEvery = time.Hour
+
 // serveState is the content of <db>.serve.lock while bsms serve runs.
 type serveState struct {
 	Port int  `json:"port"`
@@ -352,6 +356,21 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		ps.status = tracker.set
 		ps.inbox = inbox.tick
 		loopErr = ps.watch(loopCtx, watchSleep)
+	}()
+
+	go func() {
+		t := time.NewTicker(cleanupEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-t.C:
+				if err := served.cleanup(); err != nil {
+					logs.warn("nettoyage de l'historique : " + scrubNumbers(err.Error()))
+				}
+			}
+		}
 	}()
 
 	if demo != nil && demo.interval > 0 {

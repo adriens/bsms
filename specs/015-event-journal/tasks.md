@@ -104,9 +104,9 @@ montrent un nouvel événement en < 2 s ; `GET /events?after=n` renvoie exacteme
 **Independent Test**: conservation courte + horloge avancée : `serve` efface SMS terminés et vieux
 événements sans redémarrer, et consigne `history_pruned` avec les nombres.
 
-- [ ] T032 [US4] journal.go et store.go : `st.cleanup()` remplace `purge()` : dans une transaction, SMS terminés au-delà de `retention`, événements par préfixe (`seq <= max(seq) des événements plus vieux que la limite`, research.md R8), messages API orphelins, puis `history_pruned` (data-model.md `Événement.Count` = SMS, `Événement.Events` = événements) seulement si > 0 ; `pruneInbox` garde sa propre conservation ; appelé à l'ouverture de la base
-- [ ] T033 [US4] serve.go : nettoyage toutes les heures (`cleanupEvery`, horloge injectable) en origine `serve`, sans bloquer la passe d'envoi
-- [ ] T034 [US4] journal_test.go et serve_test.go : effacement par préfixe même si l'horloge a reculé (pas de trou) ; rien effacé → aucun événement ; SC-007 : 3 jours simulés avec une conservation d'un jour → rien de plus vieux qu'un jour plus un cycle
+- [X] T032 [US4] journal.go et store.go : `st.cleanup()` remplace `purge()` : dans une transaction, SMS terminés au-delà de `retention`, événements par préfixe (`seq <= max(seq) des événements plus vieux que la limite`, research.md R8), messages API orphelins, puis `history_pruned` (data-model.md `Événement.Count` = SMS, `Événement.Events` = événements) seulement si > 0 ; `pruneInbox` garde sa propre conservation ; appelé à l'ouverture de la base
+- [X] T033 [US4] serve.go : nettoyage toutes les heures (`cleanupEvery`, horloge injectable) en origine `serve`, sans bloquer la passe d'envoi
+- [X] T034 [US4] journal_test.go et serve_test.go : effacement par préfixe même si l'horloge a reculé (pas de trou) ; rien effacé → aucun événement ; SC-007 : 3 jours simulés avec une conservation d'un jour → rien de plus vieux qu'un jour plus un cycle
 
 **Checkpoint**: toutes les histoires fonctionnent indépendamment.
 

@@ -22,6 +22,17 @@ dont `bsms send <numéro> "Test appairage bsms"` à copier-coller. Deux manques 
 - **Setup paraît figé** pendant les étapes longues (lecture du réseau, vérifications) : aucune
   animation ne montre qu'il travaille (#72).
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: Périmètre ? → A: numéro du téléphone (US1), SMS de test (#68, US2) et animations de setup
+  (#72 première partie, US3) ; `bsms send "texte"` vers soi-même reste dans #72.
+- Q: Réponse par défaut du SMS de test ? → A: oui, `[O/n]` ; la question affiche le numéro
+  (constitution III) et la touche vaut acceptation explicite (constitution IV).
+- Q: Historique du SMS de test ? → A: envoi direct comme `bsms send` (aucun historique) ; la
+  vérification de réception ne l'enregistre pas, la relève habituelle s'en charge.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Le numéro du téléphone est enregistré (Priority: P1)
@@ -69,14 +80,14 @@ en une minute au plus si l'envoi et la réception fonctionnent, sans rien copier
 **Why this priority**: c'est le vrai « bout » du parcours, mais il dépend du numéro (US1).
 
 **Independent Test**: `phone.number` réglé, setup complet ; répondre Entrée à la proposition ;
-les lignes « ✓ Envoi du SMS de test » puis « ✓ Réception du SMS de test » apparaissent.
+les lignes « ✓ SMS de test accepté par le téléphone » puis « ✓ Réception du SMS de test » apparaissent.
 
 **Acceptance Scenarios**:
 
 1. **Given** un setup complet, un terminal et `phone.number` réglé, **When** le rapport est
-   affiché, **Then** setup demande « Envoyer un SMS de test à ton numéro ? [O/n] ».
+   affiché, **Then** setup demande « Envoyer un SMS de test à <numéro> ? [O/n] ».
 2. **Given** la réponse oui (Entrée ou « o »), **When** l'envoi aboutit, **Then** setup affiche
-   « ✓ Envoi du SMS de test » puis attend la réception avec une indication d'attente.
+   « ✓ SMS de test accepté par le téléphone » puis attend la réception avec une indication d'attente.
 3. **Given** le SMS de test reçu par le téléphone, **When** setup le retrouve dans les messages
    reçus, **Then** il affiche « ✓ Réception du SMS de test » (avec le délai).
 4. **Given** un SMS non retrouvé après le délai d'attente, **When** l'attente se termine,
@@ -157,20 +168,22 @@ montrent aucun.
 - **FR-006**: Setup MUST NOT poser de question ni rien enregistrer sur le numéro quand
   `phone.number` est déjà réglé, avec `--json` ou hors terminal.
 - **FR-007**: À la fin d'un setup complet, en terminal, hors `--json`, avec `phone.number`
-  réglé, setup MUST proposer « Envoyer un SMS de test à ton numéro ? [O/n] ».
+  réglé, setup MUST proposer « Envoyer un SMS de test à <numéro> ? [O/n] ».
 - **FR-008**: Si accepté, setup MUST envoyer le texte « Test appairage bsms » à `phone.number`
   par le même chemin qu'un envoi normal, puis afficher le résultat de l'envoi.
 - **FR-009**: Après un envoi réussi, setup MUST chercher le SMS de test parmi les messages reçus
   du téléphone pendant au plus 60 secondes, avec une indication d'attente, même si la réception
   est désactivée, sans modifier `inbox.enabled`.
-- **FR-010**: Setup MUST afficher « ✓ Envoi du SMS de test » et « ✓ Réception du SMS de test »,
+- **FR-010**: Setup MUST afficher « ✓ SMS de test accepté par le téléphone » et « ✓ Réception du SMS de test »,
   ou un avertissement avec la cause ; un échec du test MUST NOT rendre l'installation incomplète.
 - **FR-011**: Setup MUST NOT envoyer de SMS sans réponse positive explicite (touche ou Entrée),
   ni avec `--json`, hors terminal, setup incomplet ou numéro non réglé.
 - **FR-012**: Si le test est refusé ou n'a pas eu lieu, la suggestion `bsms send … "Test
   appairage bsms"` MUST rester affichée comme aujourd'hui.
-- **FR-013**: Le SMS de test envoyé et reçu MUST être traité comme n'importe quel SMS : présent
-  dans l'historique des envois, et dans les messages reçus seulement si la réception est activée.
+- **FR-013**: Le SMS de test MUST être envoyé comme un `bsms send` direct (pas de file, pas
+  d'historique d'envoi) ; un résultat inconnu MUST NOT être relancé. La vérification de réception
+  MUST NOT enregistrer ni marquer le SMS reçu : `serve` ou `bsms inbox fetch` le relèvent ensuite
+  comme n'importe quel SMS, seulement si la réception est activée ; il reste non lu sur le téléphone.
 - **FR-014**: Les questions MUST utiliser la réponse en une touche existante ; Ctrl+C MUST
   abandonner proprement.
 - **FR-015**: Dans un terminal, chaque étape de setup qui attend le téléphone ou Bluetooth MUST

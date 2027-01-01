@@ -98,7 +98,7 @@ vérifie chaque condition dans l'ordre et guide jusqu'au premier envoi, sans
 ✓ Réseau du téléphone (Démo Télécom, 4/5)
 
 Installation terminée. Essaie :
-  bsms send +687000001 "Bonjour"
+  bsms send +687000001 "Test appairage bsms"
   bsms inbox
 ```
 

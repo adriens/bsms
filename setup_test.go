@@ -693,11 +693,11 @@ func TestSetupNetwork(t *testing.T) {
 		f.wrap.(*netPhone).number = "+687000009"
 		return f
 	}
-	if out, _, _ := env().run(withNumber(), nil, "setup"); !strings.Contains(out, `bsms send +687000009 "Bonjour"`) {
+	if out, _, _ := env().run(withNumber(), nil, "setup"); !strings.Contains(out, `bsms send +687000009 "Test appairage bsms"`) {
 		t.Errorf("numéro du téléphone absent :\n%s", out)
 	}
 	if out, _, _ := env().run(withNumber(), nil, "setup", "--mask"); strings.Contains(out, "687000009") ||
-		!strings.Contains(out, `bsms send +687000001 "Bonjour"`) {
+		!strings.Contains(out, `bsms send +687000001 "Test appairage bsms"`) {
 		t.Errorf("masqué :\n%s", out)
 	}
 	if out, _, _ := env().run(withNumber(), nil, "setup", "--json"); strings.Contains(out, "687000009") {

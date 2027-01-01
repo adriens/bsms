@@ -1044,7 +1044,7 @@ func writeSetup(w io.Writer, d display, r setupReport) {
 	if r.number != "" && !d.masked {
 		example = r.number
 	}
-	printHuman(w, "  bsms send "+example+" \"Bonjour\"")
+	printHuman(w, "  bsms send "+example+" \"Test appairage bsms\"")
 	printHuman(w, "  bsms inbox")
 	for _, n := range r.Next {
 		switch {

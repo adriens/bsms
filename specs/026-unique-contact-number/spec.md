@@ -93,7 +93,7 @@ Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus
 - Deux contacts créés au même instant : le plus petit identifiant interne départage.
 - Identifiant client (unique) présent sur plusieurs contacts fusionnés : celui du gardé reste, les autres sont listés comme abandonnés. Présent seulement sur un doublon : repris.
 - Alias d'un contact supprimé : il n'existe plus. Une commande qui l'utilise reçoit « contact inconnu » comme pour tout alias inexistant ; le message de mise à jour l'a nommé.
-- Message de mise à jour : affiché une fois, sur la sortie d'erreur, quelle que soit la commande qui ouvre la base (y compris `bsms serve`, où il va aussi dans ses logs). Il respecte `--mask`.
+- Message de mise à jour : affiché une fois, sur la sortie d'erreur, quelle que soit la commande qui ouvre la base. Le détail (alias, valeurs abandonnées) est écrit dans un fichier de compte rendu privé à côté de la copie. Il n'est affiché en clair que si la sortie d'erreur est un terminal ; sinon (ex. `bsms serve` et ses logs), le message ne donne que les nombres et les chemins (constitution, principe II).
 - E-mail vidé sur un contact : plusieurs contacts peuvent rester sans e-mail.
 - Base de démo : aucun doublon dans les données fournies.
 - Journal : un événement signale la fusion à la mise à jour, avec le nombre de contacts fusionnés, sans nom ni numéro.
@@ -115,7 +115,7 @@ Comme un numéro ne désigne plus qu'un contact, un SMS reçu a toujours au plus
 
   Puis, pour chaque e-mail encore porté par plusieurs contacts (numéros différents), le plus ancien le garde et il est retiré des autres.
 - **FR-006**: Avant toute fusion, bsms MUST conserver une copie de la base d'avant, à côté d'elle, et en donner le chemin.
-- **FR-007**: Après une fusion, bsms MUST afficher une fois un compte rendu : contacts gardés et supprimés (alias), e-mails retirés, valeurs abandonnées, chemin de la copie. Il MUST aussi journaliser l'événement, avec le nombre de contacts fusionnés seulement.
+- **FR-007**: Après une fusion, bsms MUST écrire un compte rendu dans un fichier privé à côté de la copie, et afficher une fois un message. Le compte rendu liste les contacts gardés et supprimés (alias), les e-mails retirés et les valeurs abandonnées. Le message donne les nombres, le chemin de la copie et celui du compte rendu ; il ne montre le détail que sur un terminal. bsms MUST aussi journaliser l'événement, avec le nombre de contacts fusionnés seulement.
 - **FR-008**: Si la mise à jour échoue, la base MUST rester dans son état d'avant, et bsms MUST le dire avec la cause.
 - **FR-009**: L'historique des SMS envoyés et reçus et la file MUST rester inchangés par la fusion.
 - **FR-010**: La notion d'expéditeur « ambigu » MUST disparaître : réception, STOP, boîte de réception et console identifient au plus un contact par numéro.

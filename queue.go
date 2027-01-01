@@ -92,6 +92,8 @@ type event struct {
 	RetryIn  string  `json:"retry_in,omitempty"`
 	Count    int     `json:"count,omitempty"`
 	Events   int     `json:"events,omitempty"`
+	// Network is the state of the phone, for the network events (019).
+	Network *networkState `json:"network,omitempty"`
 }
 
 // passSummary is the outcome of one processing pass.

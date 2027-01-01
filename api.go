@@ -34,6 +34,7 @@ type apiServer struct {
 	simulation bool           // bsms demo: nothing is really sent (011)
 	masked     bool           // masked pages (014); the API is never masked
 	inbox      *inboxLoop     // fetches of serve, for /health; may be nil
+	network    *networkLoop   // readings of the network, for /health; may be nil
 }
 
 func (s *apiServer) mode() pageMode { return pageMode{s.simulation, s.masked} }
@@ -793,6 +794,9 @@ func (s *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 		doc["inbox"] = s.inbox.health()
 	} else if c, err := s.st.inboxConfig(); err == nil {
 		doc["inbox"] = inboxHealth{Enabled: c.Enabled}
+	}
+	if s.network != nil {
+		doc["network"] = s.network.health()
 	}
 	w.Header().Set("Content-Type", "application/health+json")
 	w.Header().Set("Cache-Control", "no-store")

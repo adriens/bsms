@@ -79,6 +79,22 @@ func (p *simPhone) bluetoothInfo(ctx context.Context) (btInfo, error) {
 	return btInfo{Adapter: "hci0", Powered: true, Devices: []btDevice{{device: devices[0], Battery: &battery}}}, nil
 }
 
+// readNetwork gives the simulated network (research R11): « Démo Télécom »,
+// signal 4; the outages are network losses, to show their events.
+func (p *simPhone) readNetwork(ctx context.Context, address string) (networkState, error) {
+	if err := ctx.Err(); err != nil {
+		return networkState{}, err
+	}
+	if address != simDeviceAddr {
+		return networkState{}, &networkError{netUnreachable, errors.New("appareil inconnu du téléphone simulé")}
+	}
+	battery := 76
+	if p.down() {
+		return networkState{Battery: &battery}, nil
+	}
+	return networkState{Service: true, Signal: 4, Operator: "Démo Télécom", Battery: &battery}, nil
+}
+
 func (p *simPhone) Open(ctx context.Context, address string) (session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

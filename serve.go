@@ -296,8 +296,9 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 
 	served := st.with(sourceServe)
 	inbox := a.newInboxLoop(served, nil)
+	network := a.newNetworkLoop(served)
 	api := &apiServer{st: st.with(sourceAPI), user: user, password: password, port: port, poll: poll,
-		tracker: tracker, simulation: demo != nil, masked: a.opts.mask, inbox: inbox,
+		tracker: tracker, simulation: demo != nil, masked: a.opts.mask, inbox: inbox, network: network,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -358,6 +359,12 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
 
+	networkDone := make(chan struct{})
+	go func() {
+		defer close(networkDone)
+		network.loop(loopCtx)
+	}()
+
 	go func() {
 		t := time.NewTicker(cleanupEvery)
 		defer t.Stop()
@@ -403,6 +410,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	}
 	stopLoop()
 	<-loopDone
+	<-networkDone
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)

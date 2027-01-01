@@ -20,11 +20,11 @@ temporaire, sans aucun effet réel.
 
 ## Phase 2 : Fondations (bloquant)
 
-- [ ] T002 Définir `networkState` dans `network.go` selon data-model.md (`NetworkState.service`, `NetworkState.signal`, `NetworkState.roaming`, `NetworkState.operator`, `NetworkState.battery`, `NetworkState.at`) avec balises JSON `omitempty` pour `operator`/`battery`, l'erreur typée `networkError{cause}` (`reserved`, `refused`, `unreachable`, research R3) et l'interface optionnelle `netReader` (`readNetwork(ctx, addr) (networkState, error)`, R12)
-- [ ] T003 Migration 7 dans `store.go` : `ALTER TABLE event ADD COLUMN network TEXT` (data-model.md « Migration 7 ») ; champ `Network *networkState` (`json:"network,omitempty"`) dans `event` (`queue.go`) ; écriture et lecture JSON dans `insertEvent` et les requêtes d'événements de `journal.go`
-- [ ] T004 Ajouter au catalogue de `journal.go` (`eventNames`, `eventKinds`, libellés, symboles) les six événements du tableau « Événements » de data-model.md (28 au total) ; rendu texte de `bsms events` (`events_cli.go`) : résumé de l'état après le libellé (contracts/cli.md)
-- [ ] T005 Réglages dans `contacts.go` / `contacts_cli.go` : `network.enabled`, `network.interval`, `network.battery_low` selon data-model.md « Réglages » (validation, valeurs par défaut, liste et complétion)
-- [ ] T006 Tests fondations : migration 7 sur une base v6 sans perte (`store_test.go`), événement avec et sans `network` relu à l'identique, catalogue de 28 événements, validation des trois réglages (hors bornes → erreur)
+- [X] T002 Définir `networkState` dans `network.go` selon data-model.md (`NetworkState.service`, `NetworkState.signal`, `NetworkState.roaming`, `NetworkState.operator`, `NetworkState.battery`, `NetworkState.at`) avec balises JSON `omitempty` pour `operator`/`battery`, l'erreur typée `networkError{cause}` (`reserved`, `refused`, `unreachable`, research R3) et l'interface optionnelle `netReader` (`readNetwork(ctx, addr) (networkState, error)`, R12)
+- [X] T003 Migration 7 dans `store.go` : `ALTER TABLE event ADD COLUMN network TEXT` (data-model.md « Migration 7 ») ; champ `Network *networkState` (`json:"network,omitempty"`) dans `event` (`queue.go`) ; écriture et lecture JSON dans `insertEvent` et les requêtes d'événements de `journal.go`
+- [X] T004 Ajouter au catalogue de `journal.go` (`eventNames`, `eventKinds`, libellés, symboles) les six événements du tableau « Événements » de data-model.md (28 au total) ; rendu texte de `bsms events` (`events_cli.go`) : résumé de l'état après le libellé (contracts/cli.md)
+- [X] T005 Réglages dans `contacts.go` / `contacts_cli.go` : `network.enabled`, `network.interval`, `network.battery_low` selon data-model.md « Réglages » (validation, valeurs par défaut, liste et complétion)
+- [X] T006 Tests fondations : migration 7 sur une base v6 sans perte (`store_test.go`), événement avec et sans `network` relu à l'identique, catalogue de 28 événements, validation des trois réglages (hors bornes → erreur)
 
 **Checkpoint** : le journal sait porter un état réseau ; les histoires peuvent commencer.
 
@@ -38,16 +38,16 @@ temporaire, sans aucun effet réel.
 
 ### Tests (écrits d'abord)
 
-- [ ] T007 [P] [US1] Tests du dialogue AT dans `network_at_test.go` : transcription complète (`+CIND: (...)` dans un ordre quelconque, `+CIND?`, `+COPS: 0,0,"Démo Télécom"`) → état ; COPS `ERROR` → opérateur absent ; call/callsetup/callheld ≠ 0 → abandon sans état ; délai de 2 s par commande ; jamais `AT+CMER` envoyé ; opérateur nettoyé (imprimables, 32 au plus, `NetworkState.operator`) ; `battchg` × 20 (`NetworkState.battery`) ; `signal` borné 0-5 et 0 sans service (`NetworkState.signal`)
-- [ ] T008 [P] [US1] Tests des règles dans `network_test.go` : premier relevé → `network_state` ; même état → rien (SC-002) ; service 1→0→1 → `network_lost` puis `network_back` ; opérateur et itinérance → `network_changed` avec `cause` ; signal seulement si stable sur 2 relevés ; `battery_low` une fois, réarmé à seuil + 10 ; erreur → aucun état inventé ; aucune donnée d'appel, numéro, nom ni adresse dans le JSON (SC-005)
+- [X] T007 [P] [US1] Tests du dialogue AT dans `network_at_test.go` : transcription complète (`+CIND: (...)` dans un ordre quelconque, `+CIND?`, `+COPS: 0,0,"Démo Télécom"`) → état ; COPS `ERROR` → opérateur absent ; call/callsetup/callheld ≠ 0 → abandon sans état ; délai de 2 s par commande ; jamais `AT+CMER` envoyé ; opérateur nettoyé (imprimables, 32 au plus, `NetworkState.operator`) ; `battchg` × 20 (`NetworkState.battery`) ; `signal` borné 0-5 et 0 sans service (`NetworkState.signal`)
+- [X] T008 [P] [US1] Tests des règles dans `network_test.go` : premier relevé → `network_state` ; même état → rien (SC-002) ; service 1→0→1 → `network_lost` puis `network_back` ; opérateur et itinérance → `network_changed` avec `cause` ; signal seulement si stable sur 2 relevés ; `battery_low` une fois, réarmé à seuil + 10 ; erreur → aucun état inventé ; aucune donnée d'appel, numéro, nom ni adresse dans le JSON (SC-005)
 
 ### Implementation
 
-- [ ] T009 [US1] Dialogue AT pur dans `network_at.go` (R2) : `AT+BRSF=0`, `AT+CIND=?`, `AT+CIND?`, `AT+COPS=3,0`, `AT+COPS?` sur un `io.ReadWriter` avec délais, analyse des indicateurs par nom, abandon si appel
-- [ ] T010 [US1] `dbusPhone.readNetwork` dans `network_bluez.go` (R1, R3) : export `org.bluez.Profile1` (`NewConnection` → `dbus.UnixFD` → `os.File`, `RequestDisconnection`, `Release`), `ProfileManager1.RegisterProfile` (HF, Role client, AutoConnect false) le temps du relevé, `Device1.ConnectProfile`, dialogue T009, fermeture du fd, `DisconnectProfile` si besoin, `UnregisterProfile` par contexte détaché ; batterie par `Battery1` d'abord (R4) ; erreurs → `networkError` ; relevé ≤ 10 s ; jamais de déconnexion du téléphone (FR-003b)
-- [ ] T011 [US1] Règles de consignation dans `network.go` (R6, data-model.md « État en mémoire ») : fonction pure `(état mémoire, relevé ou erreur, seuil) → événements`
-- [ ] T012 [US1] `networkLoop` dans `network.go` sur le modèle de `inboxLoop` (`inbox_fetch.go`) : période `network.interval`, premier relevé au démarrage, `yield` pendant un envoi ou des SMS en attente, désactivé si `network.enabled` faux ou si le téléphone n'implémente pas `netReader` ; branchement dans `serve.go`
-- [ ] T013 [US1] État faux pour la démo dans `demo_phone.go` (R11 : « Démo Télécom », signal 4, batterie 76) et variation dans `demo_traffic.go` si le trafic démo simule les événements
+- [X] T009 [US1] Dialogue AT pur dans `network_at.go` (R2) : `AT+BRSF=0`, `AT+CIND=?`, `AT+CIND?`, `AT+COPS=3,0`, `AT+COPS?` sur un `io.ReadWriter` avec délais, analyse des indicateurs par nom, abandon si appel
+- [X] T010 [US1] `dbusPhone.readNetwork` dans `network_bluez.go` (R1, R3) : export `org.bluez.Profile1` (`NewConnection` → `dbus.UnixFD` → `os.File`, `RequestDisconnection`, `Release`), `ProfileManager1.RegisterProfile` (HF, Role client, AutoConnect false) le temps du relevé, `Device1.ConnectProfile`, dialogue T009, fermeture du fd, `DisconnectProfile` si besoin, `UnregisterProfile` par contexte détaché ; batterie par `Battery1` d'abord (R4) ; erreurs → `networkError` ; relevé ≤ 10 s ; jamais de déconnexion du téléphone (FR-003b)
+- [X] T011 [US1] Règles de consignation dans `network.go` (R6, data-model.md « État en mémoire ») : fonction pure `(état mémoire, relevé ou erreur, seuil) → événements`
+- [X] T012 [US1] `networkLoop` dans `network.go` sur le modèle de `inboxLoop` (`inbox_fetch.go`) : période `network.interval`, premier relevé au démarrage, `yield` pendant un envoi ou des SMS en attente, désactivé si `network.enabled` faux ou si le téléphone n'implémente pas `netReader` ; branchement dans `serve.go`
+- [X] T013 [US1] État faux pour la démo dans `demo_phone.go` (R11 : « Démo Télécom », signal 4, batterie 76) et variation dans `demo_traffic.go` si le trafic démo simule les événements
 
 **Checkpoint** : `bsms events --name network_lost` montre les pertes de réseau.
 

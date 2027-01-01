@@ -674,7 +674,7 @@ func newGroupRmCmd(a *app) *cobra.Command {
 func newConfigCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Lit ou modifie les réglages (country, api.*, retention, send.interval, inbox.*)",
+		Short: "Lit ou modifie les réglages (country, api.*, retention, send.interval, inbox.*, network.*)",
 		Long: "Lit ou modifie les réglages enregistrés dans la base.\n\n" +
 			"country : indicatif ajouté aux numéros locaux des contacts (ex. +687, +33) ; le premier 0\n" +
 			"d'un numéro local est retiré. Changer l'indicatif ne modifie pas les contacts existants.\n\n" +
@@ -690,12 +690,16 @@ func newConfigCmd(a *app) *cobra.Command {
 			"inbox.enabled : relève des SMS reçus par bsms serve, false par défaut ; l'activer fixe le\n" +
 			"point de départ : seuls les SMS reçus ensuite sont relevés (bsms inbox fetch --since\n" +
 			"remonte plus loin). inbox.interval : délai entre deux relèves, de 10s à 1h, 60s par\n" +
-			"défaut. inbox.retention : conservation des SMS reçus, 30d par défaut, 0 = illimitée.",
+			"défaut. inbox.retention : conservation des SMS reçus, 30d par défaut, 0 = illimitée.\n\n" +
+			"network.enabled : relevé du réseau du téléphone par bsms serve, true par défaut.\n" +
+			"network.interval : délai entre deux relevés, de 1m à 24h, 5m par défaut.\n" +
+			"network.battery_low : seuil de batterie faible, de 5 à 50 (%), 20 par défaut.",
 		Example: "  bsms config set country +687\n" +
 			"  bsms config set country +33   # bsms contact add paul 0639980001 → +33639980001\n" +
 			"  bsms config set send.interval 2s\n" +
 			"  bsms config set retention 90d\n" +
 			"  bsms config set inbox.enabled true\n" +
+			"  bsms config set network.interval 10m\n" +
 			"  bsms config get\n  bsms config get api.password",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
@@ -707,7 +711,9 @@ func newConfigCmd(a *app) *cobra.Command {
 		return []cobra.Completion{"country\tindicatif des numéros locaux", "api.user\tutilisateur de l'API locale",
 			"api.password\tmot de passe de l'API locale", "retention\tconservation des SMS terminés",
 			"send.interval\tpause entre deux envois", "inbox.enabled\trelève des SMS reçus",
-			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus"}, cobra.ShellCompDirectiveNoFileComp
+			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus",
+			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
+			"network.battery_low\tseuil de batterie faible"}, cobra.ShellCompDirectiveNoFileComp
 	}
 	show := func(st *store, only string) error {
 		all, err := st.settings()

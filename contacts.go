@@ -207,6 +207,18 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseInboxRetention(s)
 		return err
 	},
+	networkEnabledS: func(s string) error {
+		_, err := parseNetworkEnabled(s)
+		return err
+	},
+	networkIntervalS: func(s string) error {
+		_, err := parseNetworkInterval(s)
+		return err
+	},
+	networkBatteryLowS: func(s string) error {
+		_, err := parseBatteryLow(s)
+		return err
+	},
 }
 
 // secretSettings are masked when all the settings are listed.

@@ -13,6 +13,8 @@
 [![D-Bus](https://img.shields.io/badge/D--Bus-requis-555555?logo=freedesktop.org&logoColor=white)](https://www.freedesktop.org/wiki/Software/dbus/)
 [![godbus](https://img.shields.io/badge/godbus%2Fdbus-v5-00ADD8?logo=go&logoColor=white)](https://github.com/godbus/dbus)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](COMPATIBILITE.md)
+[![kitty](https://img.shields.io/badge/terminal-kitty-333333)](https://sw.kovidgoyal.net/kitty/)
+[![Ghostty](https://img.shields.io/badge/terminal-Ghostty-3551F3)](https://ghostty.org/)
 
 **Un PC Linux, un téléphone : ta passerelle SMS.**
 
@@ -25,6 +27,10 @@ ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
 
 **Linux uniquement** (toute distribution : binaire statique) : bsms s'appuie sur
 BlueZ et obexd, absents de macOS, Windows et WSL.
+
+**Terminaux** : la CLI et la console sont optimisées pour
+[kitty](https://sw.kovidgoyal.net/kitty/) et [Ghostty](https://ghostty.org/) ;
+elles restent utilisables dans tout terminal moderne.
 
 **Téléphones compatibles** : voir [COMPATIBILITE.md](COMPATIBILITE.md) (testé
 avec un Samsung Galaxy S23 ; Android 10+ recommandé). Vos retours, même
@@ -404,9 +410,23 @@ transaction.
 
 ### Complétion
 
-`source <(bsms completion bash)` (ou zsh, fish…) complète les alias et les
-groupes après `send`, `contact` et `group`. Les journaux (`--verbose`,
-`queue poll --watch`) n'affichent jamais d'alias ni de numéro.
+Tab complète les commandes, les options, et les alias et groupes après
+`send`, `contact` et `group`. C'est le shell qui complète, pas le terminal :
+même réglage dans kitty, Ghostty ou ailleurs. `bsms completion --help`
+détaille chaque shell.
+
+```zsh
+# zsh : à la fin de ~/.zshrc, puis nouveau terminal
+autoload -U compinit && compinit   # inutile avec Oh My Zsh
+source <(bsms completion zsh)
+```
+
+Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
+`bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
+`.deb`, `.rpm` et Homebrew installent déjà les scripts (avec Homebrew et zsh,
+ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
+`compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
+jamais d'alias ni de numéro.
 
 ## File d'attente
 
@@ -565,7 +585,7 @@ ajouté, envoyé ou annulé ailleurs. L'en-tête rappelle la base, qui envoie la
 file et les compteurs, avec le logo et la version ; les onglets montrent la vue
 affichée. La vue file suit l'ordre d'envoi : le rang dit qui part en premier
 (priorité, puis ancienneté), et la priorité est en couleur (`urgent` en rose,
-`high` en violet, `low` en gris).
+`high` en violet, `low` en gris). Rendu optimisé pour kitty et Ghostty.
 
 ```text
 base       : ~/.config/bsms/bsms.db · file default             █▄▄ █▀ █▀▄▀█ █▀

@@ -148,6 +148,7 @@ type snapshot struct {
 	Serve      part[serveInfo]   `json:"serve"`
 	Journal    part[journalInfo] `json:"journal"`
 	Network    part[networkInfo] `json:"network"`
+	Audio      part[audioStack]  `json:"audio"`
 }
 
 const (
@@ -249,7 +250,7 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 		Phone: noPart[phoneInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
 		Queue: noPart[queueInfo](reasonLate), Inbox: noPart[inboxInfo](reasonLate),
 		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate),
-		Network: noPart[networkInfo](reasonLate)}
+		Network: noPart[networkInfo](reasonLate), Audio: noPart[audioStack](reasonLate)}
 	var bluez string
 	tasks := []func() func(*snapshot){
 		func() func(*snapshot) {
@@ -267,6 +268,10 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 		func() func(*snapshot) {
 			obex, bus := readBuses(ctx)
 			return func(s *snapshot) { s.Obex, s.DBus = obex, bus }
+		},
+		func() func(*snapshot) {
+			a := readAudio(ctx)
+			return func(s *snapshot) { s.Audio = okPart(a) }
 		},
 		func() func(*snapshot) {
 			var d snapshot
@@ -291,6 +296,14 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 	}
 	if s.Bluetooth.ok {
 		s.Bluetooth.v.Version = bluez
+	}
+	if n := s.Network.v; s.Audio.ok && s.Network.ok {
+		switch {
+		case n.Reason == netReserved:
+			s.Audio.v.Handsfree = handsfreeReserved
+		case n.Reason == "" && n.networkState != nil:
+			s.Audio.v.Handsfree = handsfreeFree
+		}
 	}
 	return s
 }

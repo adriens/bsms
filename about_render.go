@@ -199,7 +199,11 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 	} else if !s.Database.ok {
 		network = "—"
 	}
-	rows = append(rows, aboutRow{"réseau", network})
+	audio := reason(false, s.Audio.reason)
+	if s.Audio.ok {
+		audio = audioRow(s.Audio.v)
+	}
+	rows = append(rows, aboutRow{"réseau", network}, aboutRow{"audio", audio})
 
 	// Without a database, only the base line says why; the others show "—".
 	dbOK := s.Database.ok
@@ -288,6 +292,16 @@ func dot(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, " · ")
+}
+
+// audioRow is the « audio » line of about: the server, its session manager
+// and whether the hands-free profile is left to bsms.
+func audioRow(a audioStack) string {
+	if a.Server == "" && a.Manager == "" {
+		return "aucun serveur audio"
+	}
+	hf := map[string]string{handsfreeFree: "mains-libres libre", handsfreeReserved: "mains-libres réservé"}[a.Handsfree]
+	return dot(strings.TrimSpace(a.Server+" "+a.ServerVersion), strings.TrimSpace(a.Manager+" "+a.ManagerVersion), hf)
 }
 
 // networkRow is the « réseau » line of about (contracts/cli.md); the operator

@@ -14,7 +14,7 @@ temporaire, sans aucun effet réel.
 
 ## Phase 1 : Setup
 
-- [ ] T001 Créer `network.go`, `network_at.go`, `network_bluez.go`, `audio.go` et les tests `network_test.go`, `network_at_test.go`, `audio_test.go` (paquet `main`) et vérifier `go build ./...`
+- [X] T001 Créer `network.go`, `network_at.go`, `network_bluez.go`, `audio.go` et les tests `network_test.go`, `network_at_test.go`, `audio_test.go` (paquet `main`) et vérifier `go build ./...`
 
 ---
 
@@ -90,9 +90,9 @@ temporaire, sans aucun effet réel.
 
 **Independent Test** : faux `/proc` avec `pipewire` et `wireplumber` → « PipeWire 1.6.2 · WirePlumber 0.5.13 » ; sans processus → « aucun serveur audio ».
 
-- [ ] T023 [US4] Tests dans `audio_test.go` / `about_test.go` : PipeWire + WirePlumber, PulseAudio seul, pipewire-media-session, aucun serveur ; versions par faux `runVersion` ; `mains-libres libre/réservé` selon le dernier relevé (`AudioStack.handsfree`) ; `--json` partie `audio` (data-model.md `AudioStack.server`, `AudioStack.manager`)
-- [ ] T024 [US4] Détection dans `audio.go` (R9) : parcours de `/proc/*/comm` via `procRoot`, versions par `runVersion` sur `/proc/<pid>/exe` en parallèle, dans le budget de `about`
-- [ ] T025 [US4] Partie `audio` dans `about_snapshot.go` et ligne « audio » dans `about_render.go`
+- [X] T023 [US4] Tests dans `audio_test.go` / `about_test.go` : PipeWire + WirePlumber, PulseAudio seul, pipewire-media-session, aucun serveur ; versions par faux `runVersion` ; `mains-libres libre/réservé` selon le dernier relevé (`AudioStack.handsfree`) ; `--json` partie `audio` (data-model.md `AudioStack.server`, `AudioStack.manager`)
+- [X] T024 [US4] Détection dans `audio.go` (R9) : parcours de `/proc/*/comm` via `procRoot`, versions par `runVersion` sur `/proc/<pid>/exe` en parallèle, dans le budget de `about`
+- [X] T025 [US4] Partie `audio` dans `about_snapshot.go` et ligne « audio » dans `about_render.go`
 
 ---
 

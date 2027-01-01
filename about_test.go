@@ -80,13 +80,15 @@ func fullSnapshot() snapshot {
 		Journal:   okPart(journalInfo{Events: 2149, LastSeq: 2149, LastEvent: "sent", LastAt: &last}),
 		Network: okPart(networkInfo{Enabled: true, networkState: &networkState{Service: true, Signal: 4,
 			Operator: "Démo Télécom", At: instant{last.Add(time.Minute)}}}),
+		Audio: okPart(audioStack{Server: "PipeWire", ServerVersion: "1.6.2", Manager: "WirePlumber", ManagerVersion: "0.5.13",
+			Handsfree: handsfreeFree}),
 	}
 }
 
 func TestRenderAbout(t *testing.T) {
 	now := time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)
 	s := fullSnapshot()
-	keys := []string{"bsms", "interfaces", "système", "bureau", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "réseau", "base", "file", "reçus",
+	keys := []string{"bsms", "interfaces", "système", "bureau", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "réseau", "audio", "base", "file", "reçus",
 		"service", "journal", "licence", "liens"}
 	for _, width := range []int{40, 59, 60, 80, 200} {
 		for _, colored := range []bool{false, true} {
@@ -128,6 +130,7 @@ func TestRenderAbout(t *testing.T) {
 		"obex       obexd démarrable à la demande",
 		"téléphone  Pixel de test · connecté · ▕████░▏╸ 76 % · +1 autres",
 		"réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min",
+		"audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre",
 		"base       2,1 Mo · schéma 5 · démo · migrée au prochain usage · /srv/bsms/bsms.db",
 		"file       3 en attente · 0 en échec",
 		"reçus      12 · 2 non lus · relève désactivée (bsms config set inbox.enabled true)",

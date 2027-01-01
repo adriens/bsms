@@ -209,8 +209,15 @@ func eventSubject(e event) string {
 // the number of messages and the received SMS it came from.
 func meshSubject(e event) string {
 	var parts []string
+	if e.Node != "" {
+		parts = append(parts, "nœud "+e.Node)
+	}
 	if e.Ref != 0 {
-		parts = append(parts, fmt.Sprintf("mesh #%d", e.Ref))
+		if strings.HasPrefix(e.Event, "mesh_rx_") || e.Event == "mesh_ack_sent" {
+			parts = append(parts, fmt.Sprintf("réponse #%d", e.Ref))
+		} else {
+			parts = append(parts, fmt.Sprintf("mesh #%d", e.Ref))
+		}
 	}
 	if e.Event == "mesh_rights_changed" && e.State != "" {
 		parts = append(parts, e.State)
@@ -220,6 +227,9 @@ func meshSubject(e event) string {
 	}
 	if e.Count > 1 && e.Event != "mesh_truncated" && e.Event != "mesh_rights_changed" {
 		parts = append(parts, fmt.Sprintf("%d messages", e.Count))
+	}
+	if e.SMSID != 0 {
+		parts = append(parts, fmt.Sprintf("SMS #%d", e.SMSID))
 	}
 	if e.ID != 0 {
 		parts = append(parts, fmt.Sprintf("reçu #%d", e.ID))

@@ -294,7 +294,9 @@ func TestAboutNetwork(t *testing.T) {
 func TestAboutOldSchema(t *testing.T) {
 	e := newTestEnv(t)
 	st := e.open()
-	for _, q := range []string{`DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `UPDATE schema_version SET version = 4`} {
+	for _, q := range []string{`DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `DROP INDEX sms_mesh`,
+		`ALTER TABLE sms DROP COLUMN mesh_rx_id`, `DROP TABLE mesh_rx`, `DROP TABLE mesh_trust`, `DROP TABLE mesh_node`,
+		`UPDATE schema_version SET version = 4`} {
 		if _, err := st.db.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}

@@ -766,7 +766,8 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 	var resume time.Time
 	if counts.SentHour >= cfg.Rate {
 		var oldest sql.NullString
-		if err := st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?`,
+		if err := st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?
+			AND origin IN ('send', 'sms')`,
 			ts(st.now().Add(-time.Hour))).Scan(&oldest); err != nil {
 			return err
 		}

@@ -111,6 +111,9 @@ func meshEvent(name string, m meshMessage, count int, cause string) event {
 	if m.InboxID != nil {
 		e.ID = *m.InboxID
 	}
+	if m.Dest != nil {
+		e.Node = meshNodeID(*m.Dest)
+	}
 	return e
 }
 
@@ -131,13 +134,15 @@ func (st *store) meshPass(ctx context.Context) (meshPassResult, error) {
 	if err := st.meshSweep(&r); err != nil {
 		return r, err
 	}
-	pending, err := queryMeshMessages(st.db, `WHERE state = 'pending' ORDER BY id`)
+	pending, err := queryMeshMessages(st.db, `WHERE state = 'pending' ORDER BY (origin = 'ack') DESC, id`)
 	if err != nil || len(pending) == 0 {
 		return r, err
 	}
 	r.Pending = len(pending)
-	if limited, err := st.meshRateLimited(cfg, &r); err != nil || limited {
-		return r, err
+	if pending[0].Origin != "ack" {
+		if limited, err := st.meshRateLimited(cfg, &r); err != nil || limited {
+			return r, err
+		}
 	}
 
 	s, _, err := st.meshConnect(ctx, cfg)
@@ -155,58 +160,124 @@ func (st *store) meshPass(ctx context.Context) (meshPassResult, error) {
 	}
 	defer s.close()
 	r.Node = s.nodeName()
-	channels := channelsFromNode(s.Channels, s.Preset, st.now())
-	if _, err := st.change(func(tx *sql.Tx, _ func(event)) error { return replaceMeshChannels(tx, channels) }); err != nil {
+	if err := st.meshOpened(s); err != nil {
 		return r, err
 	}
-	if err := st.meshNodeState("mesh_node_back", ""); err != nil {
-		return r, err
+	return r, st.meshSendQueue(ctx, s, cfg, &r)
+}
+
+// meshOpened copies the channels and the nodes of a new session, and
+// records mesh_node_back after a failure.
+func (st *store) meshOpened(s *meshSession) error {
+	now := st.now()
+	if _, err := st.change(func(tx *sql.Tx, _ func(event)) error {
+		if err := replaceMeshChannels(tx, channelsFromNode(s.Channels, s.Preset, now)); err != nil {
+			return err
+		}
+		if st.schema < meshReplySchema {
+			return nil
+		}
+		return replaceMeshNodes(tx, s.NodeNum, s.Nodes, now)
+	}); err != nil {
+		return err
 	}
+	return st.meshNodeState("mesh_node_back", "")
+}
+
+// meshSendQueue sends the pending chunks on the session, the acks first
+// (research.md R9), spaced by mesh.spacing; mesh.rate only counts the
+// chunks of texts, not the acks.
+func (st *store) meshSendQueue(ctx context.Context, s *meshSession, cfg meshConfig, r *meshPassResult) error {
+	pending, err := queryMeshMessages(st.db, `WHERE state = 'pending' ORDER BY (origin = 'ack') DESC, id`)
+	if err != nil {
+		return err
+	}
+	r.Pending = len(pending)
 	index := map[string]int{}
-	for _, c := range channels {
+	for _, c := range channelsFromNode(s.Channels, s.Preset, st.now()) {
 		index[c.Key] = c.Index
 	}
 
 	refused := map[int64]bool{}
+	cancelled := map[uint32]bool{}
 	for _, m := range pending {
-		if refused[m.Batch] {
+		if refused[m.Batch] || (m.Dest != nil && cancelled[*m.Dest]) {
 			continue
 		}
-		idx, ok := index[m.Channel]
-		if !ok {
-			n, err := st.meshRefuse(m)
+		var send func(id uint32) (meshOutcome, int32, error)
+		if m.Channel == meshDirect && m.Dest != nil {
+			dest := *m.Dest
+			key, ok, err := meshTrustedKey(st.db, dest)
 			if err != nil {
-				return r, err
+				return err
 			}
-			refused[m.Batch] = true
-			r.Refused += n
-			r.Pending -= n
-			continue
+			if !ok {
+				var n int
+				if _, err := st.change(func(tx *sql.Tx, rec func(event)) error {
+					n, err = meshCancelDest(tx, rec, dest)
+					return err
+				}); err != nil {
+					return err
+				}
+				cancelled[dest] = true
+				r.Pending -= n
+				continue
+			}
+			var replyTo uint32
+			if m.ReplyTo != nil {
+				replyTo = *m.ReplyTo
+			}
+			send = func(id uint32) (meshOutcome, int32, error) {
+				return s.sendDirect(ctx, dest, key, id, m.Text, replyTo, m.Emoji)
+			}
+		} else {
+			idx, ok := index[m.Channel]
+			if !ok {
+				n, err := st.meshRefuse(m, "canal inconnu du nœud", 0)
+				if err != nil {
+					return err
+				}
+				refused[m.Batch] = true
+				r.Refused += n
+				r.Pending -= n
+				continue
+			}
+			send = func(id uint32) (meshOutcome, int32, error) { return s.send(ctx, idx, id, m.Text) }
 		}
-		if limited, err := st.meshRateLimited(cfg, &r); err != nil || limited {
-			return r, err
+		if m.Origin != "ack" {
+			if limited, err := st.meshRateLimited(cfg, r); err != nil || limited {
+				return err
+			}
 		}
 		if err := st.meshSpace(ctx, cfg); err != nil {
-			return r, nil // pending: the caller's deadline
+			return nil // pending: the caller's deadline
 		}
-		outcome, err := st.meshSendChunk(ctx, s, m, idx)
+		outcome, err := st.meshSendChunk(m, send)
 		if err != nil && outcome != meshLost {
-			return r, err
+			return err
 		}
 		switch outcome {
 		case meshAccepted:
 			r.Sent++
 			r.Pending--
+		case meshKeyRefused:
+			n, err := st.meshRefuse(m, meshKeyCause, m.ID)
+			if err != nil {
+				return err
+			}
+			refused[m.Batch] = true
+			r.Refused += n
+			r.Pending -= n
 		case meshDeclined:
-			return r, nil
+			return nil
 		case meshLost:
 			r.Unknown++
 			r.Pending--
 			r.Err = err
-			return r, nil
+			return nil
 		}
 	}
-	return r, nil
+	return nil
 }
 
 // meshSweep turns the leftover sending chunks into unknown, and the pending
@@ -261,7 +332,8 @@ func (st *store) meshRateLimited(cfg meshConfig, r *meshPassResult) (bool, error
 		count  int
 		oldest sql.NullString
 	)
-	err := st.db.QueryRow(`SELECT count(*), min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?`,
+	err := st.db.QueryRow(`SELECT count(*), min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?
+		AND origin IN ('send', 'sms')`,
 		ts(now.Add(-time.Hour))).Scan(&count, &oldest)
 	if err != nil {
 		return false, err
@@ -304,13 +376,13 @@ func (st *store) meshNodeState(name, cause string) error {
 	return err
 }
 
-// meshRefuse refuses the pending chunks of m's text: its channel is gone.
-func (st *store) meshRefuse(m meshMessage) (int, error) {
-	const cause = "canal inconnu du nœud"
+// meshRefuse refuses the pending chunks of m's text (channel gone, key of
+// the node refused), with the chunk sent, if any.
+func (st *store) meshRefuse(m meshMessage, cause string, sent int64) (int, error) {
 	var n int
 	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
-		res, err := tx.Exec(`UPDATE mesh_message SET state = 'refused', cause = ? WHERE batch = ? AND state = 'pending'`,
-			cause, m.Batch)
+		res, err := tx.Exec(`UPDATE mesh_message SET state = 'refused', cause = ?
+			WHERE batch = ? AND (state = 'pending' OR id = ?)`, cause, m.Batch, sent)
 		if err != nil {
 			return err
 		}
@@ -343,7 +415,7 @@ func (st *store) meshSpace(ctx context.Context, cfg meshConfig) error {
 
 // meshSendChunk sends one chunk: sending is written before the link, so a
 // crash leaves a trace; then sent, pending again, or unknown (R5).
-func (st *store) meshSendChunk(ctx context.Context, s *meshSession, m meshMessage, idx int) (meshOutcome, error) {
+func (st *store) meshSendChunk(m meshMessage, send func(id uint32) (meshOutcome, int32, error)) (meshOutcome, error) {
 	id := randomMeshID()
 	if _, err := st.change(func(tx *sql.Tx, _ func(event)) error {
 		_, err := tx.Exec(`UPDATE mesh_message SET state = 'sending', attempts = attempts + 1, packet_id = ?
@@ -352,9 +424,11 @@ func (st *store) meshSendChunk(ctx context.Context, s *meshSession, m meshMessag
 	}); err != nil {
 		return meshDeclined, err
 	}
-	outcome, res, sendErr := s.send(ctx, idx, id, m.Text)
+	outcome, res, sendErr := send(id)
 	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
 		switch outcome {
+		case meshKeyRefused: // the caller refuses the text
+			return nil
 		case meshAccepted:
 			if _, err := tx.Exec(`UPDATE mesh_message SET state = 'sent', sent_at = ?, cause = NULL WHERE id = ?`,
 				ts(st.now()), m.ID); err != nil {
@@ -424,9 +498,152 @@ var (
 	meshQuiet     = 5 * time.Minute // no node set: next look
 )
 
-// meshLoop sends the mesh queue for bsms serve until ctx is done.
+// meshServe runs the mesh side of bsms serve until ctx is done: the
+// permanent session of meshLink when replies can come, else meshLoop.
+func (st *store) meshServe(ctx context.Context, warn func(string)) {
+	for ctx.Err() == nil {
+		if st.meshLinkWanted() {
+			st.meshLink(ctx, warn)
+		} else {
+			st.meshLoop(ctx, warn)
+		}
+	}
+}
+
+// meshLinkWanted tells whether serve keeps a session with the node
+// (research.md R4): forwarding active, a node, and a trusted node.
+func (st *store) meshLinkWanted() bool {
+	if st.schema < meshReplySchema {
+		return false
+	}
+	cfg, err := loadMeshConfig(st.db)
+	if err != nil || !cfg.active(st.now()) || (cfg.Node == "" && !st.demo) {
+		return false
+	}
+	var trusted bool
+	err = st.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM mesh_trust)`).Scan(&trusted)
+	return err == nil && trusted
+}
+
+// meshOnText receives the text packets heard by meshLink (research.md R5 to
+// R8); nil: they are ignored.
+var meshOnText func(st *store, own uint32, p meshPacket) error
+
+// meshLink keeps one session with the node, under the mesh lock, while
+// meshLinkWanted: the queue goes every meshLoopEvery on it, the packets and
+// node_info heard go to the hooks. A lost link is tried again every
+// meshRetry.
+func (st *store) meshLink(ctx context.Context, warn func(string)) {
+	release, err := acquireMeshLock(ctx, st.path)
+	if err != nil {
+		return // ctx done
+	}
+	defer release()
+	for ctx.Err() == nil && st.meshLinkWanted() {
+		if err := st.meshCheckDeadline(); err != nil {
+			warn("mesh : " + err.Error())
+		}
+		cfg, err := loadMeshConfig(st.db)
+		if err != nil {
+			warn("mesh : " + err.Error())
+			sleepCtx(ctx, meshRetry)
+			continue
+		}
+		s, _, err := st.meshConnect(ctx, cfg)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			cause := err.Error()
+			var ue meshUnreachableError
+			if errors.As(err, &ue) {
+				cause = meshCause(ue.cause)
+			}
+			if err := st.meshNodeState("mesh_node_lost", cause); err != nil {
+				warn("mesh : " + err.Error())
+			}
+			var r meshPassResult
+			if err := st.meshSweep(&r); err != nil {
+				warn("mesh : " + err.Error())
+			}
+			sleepCtx(ctx, meshRetry)
+			continue
+		}
+		if !st.meshLinkSession(ctx, s, warn) {
+			return
+		}
+		sleepCtx(ctx, meshRetry)
+	}
+}
+
+// meshLinkSession serves one session; true when the link was lost, false
+// when it was closed (ctx done, meshLinkWanted no more).
+func (st *store) meshLinkSession(ctx context.Context, s *meshSession, warn func(string)) bool {
+	if err := st.meshOpened(s); err != nil {
+		warn("mesh : " + err.Error())
+	}
+	own := s.NodeNum
+	s.listen(func(p meshPacket) {
+		if p.Portnum != meshTextPort || meshOnText == nil {
+			return
+		}
+		if err := meshOnText(st, own, p); err != nil {
+			warn("mesh : " + err.Error())
+		}
+	}, func(info meshNodeInfo) {
+		if _, err := st.change(func(tx *sql.Tx, _ func(event)) error {
+			return upsertMeshNode(tx, own, info, st.now())
+		}); err != nil {
+			warn("mesh : " + err.Error())
+		}
+	})
+	tick := time.NewTicker(meshLoopEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.close()
+			return false
+		case <-s.lost():
+			s.abort()
+			cause := "lien coupé"
+			if err := s.readErr(); err != nil {
+				cause = meshCause(err)
+			}
+			if err := st.meshNodeState("mesh_node_lost", cause); err != nil {
+				warn("mesh : " + err.Error())
+			}
+			return true
+		case <-tick.C:
+		}
+		if !st.meshLinkWanted() {
+			s.close()
+			return false
+		}
+		if err := st.meshCheckDeadline(); err != nil {
+			warn("mesh : " + err.Error())
+		}
+		cfg, err := loadMeshConfig(st.db)
+		if err == nil {
+			var r meshPassResult
+			if err = st.meshSweep(&r); err == nil {
+				err = st.meshSendQueue(ctx, s, cfg, &r)
+			}
+		}
+		if err != nil {
+			warn("mesh : " + err.Error())
+		}
+		s.keepAlive()
+	}
+}
+
+// meshLoop sends the mesh queue for bsms serve until ctx is done, or until
+// meshLink should take over.
 func (st *store) meshLoop(ctx context.Context, warn func(string)) {
 	for ctx.Err() == nil {
+		if st.meshLinkWanted() {
+			return
+		}
 		wait := meshLoopEvery
 		if err := st.meshCheckDeadline(); err != nil {
 			warn("mesh : " + err.Error())
@@ -446,6 +663,12 @@ func (st *store) meshLoop(ctx context.Context, warn func(string)) {
 		case !r.ResumeAt.IsZero():
 			wait = max(time.Until(r.ResumeAt), meshLoopEvery)
 		}
-		sleepCtx(ctx, wait)
+		// A long wait ends when meshLink should take over.
+		for end := time.Now().Add(wait); ctx.Err() == nil && time.Now().Before(end); {
+			sleepCtx(ctx, min(time.Until(end), meshLoopEvery))
+			if st.meshLinkWanted() {
+				return
+			}
+		}
 	}
 }

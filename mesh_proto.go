@@ -12,10 +12,18 @@ import (
 // versions still work; the key of a channel (psk) is never read (FR-016).
 
 const (
-	meshBroadcast  = 0xFFFFFFFF // MeshPacket.to of a channel message
-	meshTextPort   = 1          // PortNum TEXT_MESSAGE_APP
-	meshMaxPayload = 233        // bytes of a text message (234 is refused)
-	meshHopLimit   = 3
+	meshBroadcast   = 0xFFFFFFFF // MeshPacket.to of a channel message
+	meshTextPort    = 1          // PortNum TEXT_MESSAGE_APP
+	meshRoutingPort = 5          // PortNum ROUTING_APP: acks and errors of the node
+	meshMaxPayload  = 233        // bytes of a text message (234 is refused)
+	meshHopLimit    = 3
+)
+
+// Routing errors of the firmware about public keys (027, research.md R3).
+const (
+	meshPKIFailed            = 34 // the key given is not the one of the node
+	meshPKIUnknownPubkey     = 35
+	meshPKISendFailPublicKey = 39 // no key known for the destination
 )
 
 // Channel roles of the node.
@@ -25,14 +33,31 @@ const (
 	meshRoleSecondary = 2
 )
 
-// meshPacket is a text packet sent to, or read from, the node.
+// meshPacket is a packet sent to, or read from, the node.
 type meshPacket struct {
-	To       uint32
-	Channel  uint32
-	ID       uint32
-	HopLimit uint32
-	Portnum  uint32
-	Payload  []byte
+	From         uint32
+	To           uint32
+	Channel      uint32
+	ID           uint32
+	RxTime       uint32
+	HopLimit     uint32
+	WantAck      bool
+	ViaMQTT      bool
+	PublicKey    []byte // key of the sender (received) or of the destination (sent)
+	PKIEncrypted bool
+	Portnum      uint32
+	Payload      []byte
+	RequestID    uint32 // ROUTING_APP: the packet acknowledged
+	ReplyID      uint32 // the message answered
+	Emoji        uint32 // 1: a reaction, the payload is the emoji
+}
+
+// meshNodeInfo is a node of the node's list (NodeInfo and its User).
+type meshNodeInfo struct {
+	Num       uint32
+	LongName  string
+	ShortName string
+	PublicKey []byte
 }
 
 // toRadio is a message to the node: one of its fields is set.
@@ -40,6 +65,7 @@ type toRadio struct {
 	Packet       *meshPacket
 	WantConfigID uint32
 	Disconnect   bool
+	Heartbeat    bool
 }
 
 // meshChannelInfo is a channel of the node, without its key.
@@ -67,7 +93,9 @@ type fromRadio struct {
 	HasComplete      bool
 	Rebooted         bool
 	Queue            *queueStatus
-	Preset           int32 // LoRa modem preset, -1 if not in this message
+	Packet           *meshPacket   // a packet received by the node
+	NodeInfo         *meshNodeInfo // a node of its list
+	Preset           int32         // LoRa modem preset, -1 if not in this message
 }
 
 var errMeshProto = errors.New("message du nœud illisible")
@@ -78,8 +106,21 @@ func (p meshPacket) encode() []byte {
 	data = protowire.AppendVarint(data, uint64(p.Portnum))
 	data = protowire.AppendTag(data, 2, protowire.BytesType)
 	data = protowire.AppendBytes(data, p.Payload)
+	for _, f := range []struct {
+		num protowire.Number
+		v   uint32
+	}{{6, p.RequestID}, {7, p.ReplyID}, {8, p.Emoji}} {
+		if f.v != 0 {
+			data = protowire.AppendTag(data, f.num, protowire.Fixed32Type)
+			data = protowire.AppendFixed32(data, f.v)
+		}
+	}
 
 	var b []byte
+	if p.From != 0 {
+		b = protowire.AppendTag(b, 1, protowire.Fixed32Type)
+		b = protowire.AppendFixed32(b, p.From)
+	}
 	b = protowire.AppendTag(b, 2, protowire.Fixed32Type)
 	b = protowire.AppendFixed32(b, p.To)
 	if p.Channel != 0 {
@@ -90,9 +131,30 @@ func (p meshPacket) encode() []byte {
 	b = protowire.AppendBytes(b, data)
 	b = protowire.AppendTag(b, 6, protowire.Fixed32Type)
 	b = protowire.AppendFixed32(b, p.ID)
+	if p.RxTime != 0 {
+		b = protowire.AppendTag(b, 7, protowire.Fixed32Type)
+		b = protowire.AppendFixed32(b, p.RxTime)
+	}
 	if p.HopLimit != 0 {
 		b = protowire.AppendTag(b, 9, protowire.VarintType)
 		b = protowire.AppendVarint(b, uint64(p.HopLimit))
+	}
+	for _, f := range []struct {
+		num protowire.Number
+		v   bool
+	}{{10, p.WantAck}, {14, p.ViaMQTT}} {
+		if f.v {
+			b = protowire.AppendTag(b, f.num, protowire.VarintType)
+			b = protowire.AppendVarint(b, 1)
+		}
+	}
+	if len(p.PublicKey) > 0 {
+		b = protowire.AppendTag(b, 16, protowire.BytesType)
+		b = protowire.AppendBytes(b, p.PublicKey)
+	}
+	if p.PKIEncrypted {
+		b = protowire.AppendTag(b, 17, protowire.VarintType)
+		b = protowire.AppendVarint(b, 1)
 	}
 	return b
 }
@@ -106,6 +168,9 @@ func (m toRadio) encode() []byte {
 	case m.Disconnect:
 		b = protowire.AppendTag(b, 4, protowire.VarintType)
 		b = protowire.AppendVarint(b, 1)
+	case m.Heartbeat:
+		b = protowire.AppendTag(b, 7, protowire.BytesType)
+		b = protowire.AppendBytes(b, nil)
 	default:
 		b = protowire.AppendTag(b, 3, protowire.VarintType)
 		b = protowire.AppendVarint(b, uint64(m.WantConfigID))
@@ -168,6 +233,8 @@ func decodePacket(b []byte) (meshPacket, error) {
 	err := fields(b, func(num protowire.Number, typ protowire.Type, b []byte) int {
 		var x uint64
 		switch num {
+		case 1:
+			return fixed32(typ, b, &p.From)
 		case 2:
 			return fixed32(typ, b, &p.To)
 		case 3:
@@ -178,9 +245,25 @@ func decodePacket(b []byte) (meshPacket, error) {
 			return message(typ, b, &data)
 		case 6:
 			return fixed32(typ, b, &p.ID)
+		case 7:
+			return fixed32(typ, b, &p.RxTime)
 		case 9:
 			n := varint(typ, b, &x)
 			p.HopLimit = uint32(x)
+			return n
+		case 10:
+			n := varint(typ, b, &x)
+			p.WantAck = x != 0
+			return n
+		case 14:
+			n := varint(typ, b, &x)
+			p.ViaMQTT = x != 0
+			return n
+		case 16:
+			return message(typ, b, &p.PublicKey)
+		case 17:
+			n := varint(typ, b, &x)
+			p.PKIEncrypted = x != 0
 			return n
 		}
 		return -1
@@ -197,10 +280,100 @@ func decodePacket(b []byte) (meshPacket, error) {
 			return n
 		case 2:
 			return message(typ, b, &p.Payload)
+		case 6:
+			return fixed32(typ, b, &p.RequestID)
+		case 7:
+			return fixed32(typ, b, &p.ReplyID)
+		case 8:
+			return fixed32(typ, b, &p.Emoji)
 		}
 		return -1
 	})
 	return p, err
+}
+
+// encodeRoutingError is the payload of a ROUTING_APP packet: a Routing
+// message with its error_reason.
+func encodeRoutingError(code int32) []byte {
+	b := protowire.AppendTag(nil, 3, protowire.VarintType)
+	return protowire.AppendVarint(b, uint64(int64(code)))
+}
+
+// routingError returns the error_reason of a ROUTING_APP packet; ok is
+// false for another packet, or for an ack without error.
+func routingError(p meshPacket) (code int32, ok bool) {
+	if p.Portnum != meshRoutingPort {
+		return 0, false
+	}
+	fields(p.Payload, func(num protowire.Number, typ protowire.Type, b []byte) int {
+		if num != 3 {
+			return -1
+		}
+		var x uint64
+		n := varint(typ, b, &x)
+		code = int32(x)
+		return n
+	})
+	return code, code != 0
+}
+
+func (i meshNodeInfo) encode() []byte {
+	var user []byte
+	user = protowire.AppendTag(user, 2, protowire.BytesType)
+	user = protowire.AppendString(user, i.LongName)
+	user = protowire.AppendTag(user, 3, protowire.BytesType)
+	user = protowire.AppendString(user, i.ShortName)
+	if len(i.PublicKey) > 0 {
+		user = protowire.AppendTag(user, 8, protowire.BytesType)
+		user = protowire.AppendBytes(user, i.PublicKey)
+	}
+	var b []byte
+	b = protowire.AppendTag(b, 1, protowire.VarintType)
+	b = protowire.AppendVarint(b, uint64(i.Num))
+	if i.LongName != "" || i.ShortName != "" || len(i.PublicKey) > 0 {
+		b = protowire.AppendTag(b, 2, protowire.BytesType)
+		b = protowire.AppendBytes(b, user)
+	}
+	return b
+}
+
+func decodeNodeInfo(b []byte) (meshNodeInfo, error) {
+	var (
+		i    meshNodeInfo
+		user []byte
+	)
+	err := fields(b, func(num protowire.Number, typ protowire.Type, b []byte) int {
+		switch num {
+		case 1:
+			var x uint64
+			n := varint(typ, b, &x)
+			i.Num = uint32(x)
+			return n
+		case 2:
+			return message(typ, b, &user)
+		}
+		return -1
+	})
+	if err != nil {
+		return i, err
+	}
+	err = fields(user, func(num protowire.Number, typ protowire.Type, b []byte) int {
+		var v []byte
+		switch num {
+		case 2:
+			n := message(typ, b, &v)
+			i.LongName = string(v)
+			return n
+		case 3:
+			n := message(typ, b, &v)
+			i.ShortName = string(v)
+			return n
+		case 8:
+			return message(typ, b, &i.PublicKey)
+		}
+		return -1
+	})
+	return i, err
 }
 
 func decodeToRadio(b []byte) (toRadio, error) {
@@ -226,6 +399,11 @@ func decodeToRadio(b []byte) (toRadio, error) {
 		case 4:
 			n := varint(typ, b, &x)
 			m.Disconnect = x != 0
+			return n
+		case 7:
+			var data []byte
+			n := message(typ, b, &data)
+			m.Heartbeat = n >= 0
 			return n
 		}
 		return -1
@@ -306,6 +484,12 @@ func (m fromRadio) encode() []byte {
 	case m.Rebooted:
 		b = protowire.AppendTag(b, 8, protowire.VarintType)
 		b = protowire.AppendVarint(b, 1)
+	case m.Packet != nil:
+		b = protowire.AppendTag(b, 2, protowire.BytesType)
+		b = protowire.AppendBytes(b, m.Packet.encode())
+	case m.NodeInfo != nil:
+		b = protowire.AppendTag(b, 4, protowire.BytesType)
+		b = protowire.AppendBytes(b, m.NodeInfo.encode())
 	case m.Queue != nil:
 		var q []byte
 		q = protowire.AppendTag(q, 1, protowire.VarintType)
@@ -342,6 +526,20 @@ func decodeFromRadio(b []byte) (fromRadio, error) {
 			data []byte
 		)
 		switch num {
+		case 2: // packet
+			n := message(typ, b, &data)
+			if n >= 0 {
+				p, err := decodePacket(data)
+				m.Packet, inner = &p, err
+			}
+			return n
+		case 4: // node_info
+			n := message(typ, b, &data)
+			if n >= 0 {
+				i, err := decodeNodeInfo(data)
+				m.NodeInfo, inner = &i, err
+			}
+			return n
 		case 3: // my_info
 			n := message(typ, b, &data)
 			if n >= 0 {

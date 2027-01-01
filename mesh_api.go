@@ -70,7 +70,8 @@ func (s *apiServer) getMesh(w http.ResponseWriter, _ *http.Request) {
 	var resume *instant
 	if counts.SentHour >= cfg.Rate {
 		var oldest sql.NullString
-		if err := s.st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?`,
+		if err := s.st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?
+			AND origin IN ('send', 'sms')`,
 			ts(s.st.now().Add(-time.Hour))).Scan(&oldest); err != nil {
 			writeError(w, err)
 			return

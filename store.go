@@ -207,7 +207,7 @@ ALTER TABLE event ADD COLUMN network TEXT;
 DROP INDEX IF EXISTS contact_number;
 CREATE UNIQUE INDEX contact_number ON contact (number);
 CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON contact (lower(email)) WHERE email IS NOT NULL;
-`, meshMigration}
+`, meshMigration, meshReplyMigration}
 
 // backfillEvents records one outcome event per finished SMS without one, in
 // the order they finished (research R9): once in migration 6, and after the
@@ -753,8 +753,20 @@ func (st *store) cleanup() error {
 			return err
 		}
 		if st.schema >= meshSchema {
-			if _, err := tx.Exec(`DELETE FROM mesh_message WHERE state NOT IN ('pending', 'sending')
-				AND coalesce(sent_at, created_at) < ?`, cutoff); err != nil {
+			// The direct chunks of the SMS stay the reply window: a reply
+			// names them (FR-014).
+			query, args := `DELETE FROM mesh_message WHERE state NOT IN ('pending', 'sending')
+				AND coalesce(sent_at, created_at) < ?`, []any{cutoff}
+			if st.schema >= meshReplySchema {
+				query += ` AND NOT (origin = 'sms' AND dest IS NOT NULL AND state = 'sent' AND sent_at >= ?)`
+				args = append(args, ts(st.now().Add(-max(st.retention, st.meshReplyWindow(tx)))))
+			}
+			if _, err := tx.Exec(query, args...); err != nil {
+				return err
+			}
+		}
+		if st.schema >= meshReplySchema {
+			if _, err := tx.Exec(`DELETE FROM mesh_rx WHERE received_at < ?`, cutoff); err != nil {
 				return err
 			}
 		}

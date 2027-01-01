@@ -1302,7 +1302,17 @@
           "mesh_node_back",
           "mesh_expired",
           "mesh_cancelled",
-          "mesh_rights_changed"
+          "mesh_rights_changed",
+          "mesh_rx_queued",
+          "mesh_rx_refused",
+          "mesh_rx_rejected",
+          "mesh_rx_duplicate",
+          "mesh_ack_sent",
+          "mesh_replies_on",
+          "mesh_replies_off",
+          "mesh_stop_refused",
+          "mesh_trusted",
+          "mesh_untrusted"
         ]
       },
       "EventLevel": {
@@ -1358,7 +1368,7 @@
           },
           "id": {
             "type": "integer",
-            "description": "SMS envoyé concerné, ou SMS reçu pour sms_received et opt_out_applied."
+            "description": "SMS envoyé concerné, ou SMS reçu pour sms_received, opt_out_applied et les événements mesh_*."
           },
           "ref": {
             "type": "integer",
@@ -1397,7 +1407,16 @@
           },
           "channel": {
             "type": "string",
-            "description": "Clé du canal Meshtastic (événements mesh_*)."
+            "description": "Clé du canal Meshtastic (événements mesh_*), `direct` pour un message direct."
+          },
+          "node": {
+            "type": "string",
+            "pattern": "^![0-9a-f]{8}$",
+            "description": "Nœud Meshtastic émetteur ou destinataire d'un message direct (!%08x) : un appareil, pas un contact."
+          },
+          "sms_id": {
+            "type": "integer",
+            "description": "SMS mis en file depuis une réponse mesh (mesh_rx_queued) ; id est alors le SMS reçu d'origine."
           }
         }
       },

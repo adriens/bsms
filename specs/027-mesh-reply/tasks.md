@@ -14,47 +14,47 @@ Aucun nœud réel, aucun SMS réel.
 
 ## Phase 1: Setup
 
-- [ ] T001 Vérifier qu'aucun module n'est ajouté : `go.mod` et `go.sum` inchangés à la fin (`protowire` déjà direct depuis la 025) (plan.md, Technical Context)
+- [X] T001 Vérifier qu'aucun module n'est ajouté : `go.mod` et `go.sum` inchangés à la fin (`protowire` déjà direct depuis la 025) (plan.md, Technical Context)
 
 ## Phase 2: Foundational (bloque toutes les histoires)
 
-- [ ] T002 [P] Étendre `mesh_proto_test.go` : aller-retour `MeshPacket` avec `from`, `want_ack`, `rx_time`, `via_mqtt`, `public_key` (32 octets), `pki_encrypted` ; `Data` avec `request_id`, `reply_id`, `emoji` ; `ToRadio.heartbeat` ; décodage `FromRadio.packet` et `FromRadio.node_info` (`NodeInfo.num`, `User.long_name`, `User.short_name`, `User.public_key`) ; `ROUTING_APP` reconnu avec `error_reason` ; champs inconnus sautés (research.md R1)
-- [ ] T003 Implémenter les champs de T002 dans `mesh_proto.go` (toujours `protowire`) ; T002 vert
-- [ ] T004 Écrire `mesh_store_test.go` (cas migration 10) puis la migration 10 dans `store.go` et `mesh_store.go`, dans une transaction :
+- [X] T002 [P] Étendre `mesh_proto_test.go` : aller-retour `MeshPacket` avec `from`, `want_ack`, `rx_time`, `via_mqtt`, `public_key` (32 octets), `pki_encrypted` ; `Data` avec `request_id`, `reply_id`, `emoji` ; `ToRadio.heartbeat` ; décodage `FromRadio.packet` et `FromRadio.node_info` (`NodeInfo.num`, `User.long_name`, `User.short_name`, `User.public_key`) ; `ROUTING_APP` reconnu avec `error_reason` ; champs inconnus sautés (research.md R1)
+- [X] T003 Implémenter les champs de T002 dans `mesh_proto.go` (toujours `protowire`) ; T002 vert
+- [X] T004 Écrire `mesh_store_test.go` (cas migration 10) puis la migration 10 dans `store.go` et `mesh_store.go`, dans une transaction :
   - reconstruction de `mesh_message` (copie, suppression, renommage, index recréés) avec data-model.md `Message mesh.origin` (`ack`), `Message mesh.channel` (`direct`), `Message mesh.dest`, `Message mesh.reply_to`, `Message mesh.emoji`, les deux `CHECK` et les index `mesh_message_reply` et `mesh_message_ack` ;
   - tables `mesh_node` (data-model.md `Nœud connu.num`, `Nœud connu.long_name`, `Nœud connu.short_name`, `Nœud connu.public_key`, `Nœud connu.seen_at`), `mesh_trust` (`Nœud de confiance.num`, `Nœud de confiance.name`, `Nœud de confiance.public_key`, `Nœud de confiance.created_at`), `mesh_rx` (`Message direct reçu.node`, `.packet_id`, `.pki`, `.reply_id`, `.received_at`, `.result`, `.cause`, `.batch`, `.sms_id`, `.ack`, `UNIQUE (node, packet_id)`) ;
   - colonnes `sms.mesh_rx_id` (data-model.md `SMS né du mesh.mesh_rx_id`, index `sms_mesh`) et `event.node` (data-model.md `Événements.node`).
 
   Tests : migration sur une base 9 avec des lignes de la 025 conservées (`dest` NULL) ; contraintes refusées (`direct` sans `dest`, `ack` sans `reply_to`, clé de 31 octets, `result` inconnu, doublon `(node, packet_id)`) ; `sms_id` à NULL après suppression du SMS
-- [ ] T005 [P] Ajouter à `knownSettings` (`contacts.go`) `mesh.reply_window`, `mesh.reply_rate`, `mesh.reply_daily` avec les validations de data-model.md (`Réglages et état.mesh.reply_window`, `.mesh.reply_rate`, `.mesh.reply_daily`) ; `config set` refuse `mesh.replies`, `mesh.replies_cause`, `mesh.replies_by`, `mesh.replies_at` (code 2, « utilise bsms mesh on --replies ») ; tests dans `contacts_cli_test.go`
-- [ ] T006 [P] Nouveaux événements dans `journal.go` (`mesh_rx_queued`, `mesh_rx_refused`, `mesh_rx_rejected`, `mesh_rx_duplicate`, `mesh_ack_sent`, `mesh_replies_on`, `mesh_replies_off`, `mesh_stop_refused`, `mesh_trusted`, `mesh_untrusted`, avec leurs niveaux selon data-model.md « Événements ») ; champ `Node` dans `event` (`queue.go`) lu et écrit avec la colonne, affiché par `bsms events` et `/events` ; tests dans `events_cli_test.go` et `api_test.go`, y compris l'absence de nom, de numéro et de texte (SC-006)
-- [ ] T007 Étendre le faux nœud `mesh_sim.go` (research.md R14) :
+- [X] T005 [P] Ajouter à `knownSettings` (`contacts.go`) `mesh.reply_window`, `mesh.reply_rate`, `mesh.reply_daily` avec les validations de data-model.md (`Réglages et état.mesh.reply_window`, `.mesh.reply_rate`, `.mesh.reply_daily`) ; `config set` refuse `mesh.replies`, `mesh.replies_cause`, `mesh.replies_by`, `mesh.replies_at` (code 2, « utilise bsms mesh on --replies ») ; tests dans `contacts_cli_test.go`
+- [X] T006 [P] Nouveaux événements dans `journal.go` (`mesh_rx_queued`, `mesh_rx_refused`, `mesh_rx_rejected`, `mesh_rx_duplicate`, `mesh_ack_sent`, `mesh_replies_on`, `mesh_replies_off`, `mesh_stop_refused`, `mesh_trusted`, `mesh_untrusted`, avec leurs niveaux selon data-model.md « Événements ») ; champ `Node` dans `event` (`queue.go`) lu et écrit avec la colonne, affiché par `bsms events` et `/events` ; tests dans `events_cli_test.go` et `api_test.go`, y compris l'absence de nom, de numéro et de texte (SC-006)
+- [X] T007 Étendre le faux nœud `mesh_sim.go` (research.md R14) :
   - NodeDB configurable (numéro, noms, clé) envoyée en `node_info` à la session ;
   - `inject(packet)` : paquet reçu poussé au client (DM chiffré ou non, clé fausse, canal, doublon, réaction) ;
   - paquets émis enregistrés avec `to`, `pki_encrypted`, `public_key`, `reply_id`, `emoji` ;
   - modes `PKI_FAILED` et `PKI_SEND_FAIL_PUBLIC_KEY` (`res` ≠ 0) ;
   - `KickOnConnect` : un second client ferme le premier ;
   - heartbeats comptés
-- [ ] T008 Écrire `mesh_trust_test.go` puis `mesh_trust.go` (research.md R11) :
+- [X] T008 Écrire `mesh_trust_test.go` puis `mesh_trust.go` (research.md R11) :
   - copie `mesh_node` remplacée à chaque session et mise à jour par une `node_info` (le nœud de bsms exclu) ;
   - `meshTrust(num)` : nœud inconnu, sans clé, nœud de bsms → erreurs d'usage ; déjà déclaré avec la même clé → rien ; autre clé → remplacement signalé (ancienne et nouvelle empreinte) ;
   - `meshUntrust(num)` : absent → sans effet ; morceaux en attente vers ce nœud annulés ;
   - `keyChanged` = `mesh_node.public_key` ≠ `mesh_trust.public_key` ;
   - empreinte base64 de 44 caractères et préfixe de 8
-- [ ] T009 Écrire `mesh_link_test.go` (cas connexion permanente) puis la session longue dans `mesh_link.go` (research.md R3, R4) :
+- [X] T009 Écrire `mesh_link_test.go` (cas connexion permanente) puis la session longue dans `mesh_link.go` (research.md R3, R4) :
   - lecteur qui répartit `packet` / `node_info` / `queueStatus` ;
   - envoi d'un message direct (`to`, `want_ack`, `pki_encrypted`, `public_key` retenue) et d'une réaction (`reply_id`, `emoji` = 1) ;
   - `res` ≠ 0 ou `ROUTING_APP` avec `error_reason` → `refused` avec la cause « clé du nœud refusée », sans renvoi ;
   - `heartbeat` après 5 min sans trafic (raccourci en test) ;
   - `disconnect` propre à la fermeture
-- [ ] T010 Écrire `mesh_pass_test.go` (cas 027) puis adapter `mesh_pass.go` :
+- [X] T010 Écrire `mesh_pass_test.go` (cas 027) puis adapter `mesh_pass.go` :
   - ordre `(origin = 'ack') DESC, id` ;
   - `mesh.rate` ne compte que `origin IN ('send', 'sms')` ;
   - l'espacement s'applique aux accusés ;
   - résolution d'un morceau `direct` vers son nœud (plus de nœud de confiance → `cancelled`) ;
   - purge : morceaux directs `sent` gardés `max(retention, mesh.reply_window)` (data-model.md `Message mesh.dest`, « Rétention ») ;
   - purge des lignes `mesh_rx` avec la rétention de l'historique (data-model.md `Message direct reçu.received_at`, « Effacement »), `sms.mesh_rx_id` passé à NULL
-- [ ] T011 Écrire le test puis `meshLink` (goroutine de connexion permanente, `mesh_pass.go`, research.md R4) :
+- [X] T011 Écrire le test puis `meshLink` (goroutine de connexion permanente, `mesh_pass.go`, research.md R4) :
   - démarre quand `serve` tourne, le transfert est actif et au moins un nœud de confiance existe ; sinon `meshLoop` de la 025 ;
   - tient `<base>.mesh.lock` toute la session ; la CLI (`mesh send`) suit alors `serve` ;
   - passe de la file chaque seconde sur la même session ;

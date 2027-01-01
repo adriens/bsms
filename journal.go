@@ -325,6 +325,7 @@ type eventFilter struct {
 	Level        string
 	Names        []string
 	Sources      []string
+	UpTo         int64 // last seq read, 0: all
 	Limit        int
 }
 
@@ -359,6 +360,9 @@ func (f eventFilter) where() (string, []any) {
 		in, a := inStates(f.Sources)
 		conds, args = append(conds, `source IN `+in), append(args, a...)
 	}
+	if f.UpTo > 0 {
+		conds, args = append(conds, `seq <= ?`), append(args, f.UpTo)
+	}
 	return strings.Join(conds, " AND "), args
 }
 
@@ -390,12 +394,22 @@ func (st *store) events(f eventFilter) ([]event, error) {
 		append(args, limit)...)
 }
 
+// countEvents counts the matching events, without f.Limit.
+func (st *store) countEvents(f eventFilter) (int, error) {
+	where, args := f.where()
+	var n int
+	err := st.db.QueryRow(`SELECT count(*) FROM event WHERE `+where, args...).Scan(&n)
+	return n, err
+}
+
 // eventPage is a page of the journal read after a cursor (research R7).
 type eventPage struct {
 	Events  []event `json:"events"`
 	LastSeq int64   `json:"last_seq"`
 	More    bool    `json:"more"`
 	Missed  bool    `json:"missed"`
+	// Simulation marks the pages of the demo (API).
+	Simulation bool `json:"simulation,omitempty"`
 }
 
 // eventsAfter reads the events seq > after in ascending order, at most

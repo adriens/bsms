@@ -504,3 +504,116 @@ func TestAPIInbox(t *testing.T) {
 		t.Errorf("démo %v", doc)
 	}
 }
+
+// eventsPage decodes a page of GET /events.
+func eventsPage(t *testing.T, w *httptest.ResponseRecorder) eventPage {
+	t.Helper()
+	var p eventPage
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatalf("%v : %s", err, w.Body.String())
+	}
+	return p
+}
+
+func TestAPIEvents(t *testing.T) {
+	at := newAPITest(t)
+	at.api.st = at.st.with(sourceAPI)
+	if code, _, _ := at.do("GET", "/events", nil, noAuth); code != 401 {
+		t.Fatalf("sans identifiants → %d", code)
+	}
+	body := map[string]any{"textMessage": map[string]any{"text": "secret-api"}, "phoneNumbers": []string{"+687000005"}}
+	if code, _, _ := at.do("POST", "/messages", body); code != 202 {
+		t.Fatal(code)
+	}
+	for range 4 {
+		at.st.record(event{Event: "started"})
+	}
+	_, _, w := at.do("GET", "/events?limit=2", nil)
+	if p := eventsPage(t, w); len(p.Events) != 2 || p.Events[0].Seq != 4 || p.LastSeq != 5 || p.More || p.Missed {
+		t.Errorf("derniers : %s", w.Body.String())
+	}
+	_, _, w = at.do("GET", "/events?after=0&source=api", nil)
+	if p := eventsPage(t, w); journalNames(p.Events) != "enqueued/api" || p.LastSeq != 5 ||
+		strings.Contains(w.Body.String(), "687000005") || strings.Contains(w.Body.String(), "secret-api") {
+		t.Errorf("origine api : %s", w.Body.String())
+	}
+	if code, doc, _ := at.do("GET", "/health", nil); code != 200 || doc["events"].(map[string]any)["last_seq"] != 5.0 {
+		t.Errorf("/health : %v", doc)
+	}
+
+	// SC-003: pages read while events are written, no gap nor duplicate.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 300 {
+			at.st.record(event{Event: "started"})
+		}
+	}()
+	var seqs []int64
+	after := int64(0)
+	for finished := false; ; {
+		select {
+		case <-done:
+			finished = true
+		default:
+		}
+		_, _, w := at.do("GET", fmt.Sprintf("/events?after=%d&limit=7", after), nil)
+		p := eventsPage(t, w)
+		for _, ev := range p.Events {
+			seqs = append(seqs, ev.Seq)
+		}
+		after = p.LastSeq
+		if finished && !p.More {
+			break
+		}
+	}
+	for i, s := range seqs {
+		if s != int64(i+1) {
+			t.Fatalf("seq %d en position %d", s, i)
+		}
+	}
+	if len(seqs) != 305 {
+		t.Errorf("%d événements lus", len(seqs))
+	}
+
+	at.st.db.Exec(`DELETE FROM event WHERE seq <= 100`)
+	_, _, w = at.do("GET", "/events?after=10&limit=1", nil)
+	if p := eventsPage(t, w); !p.Missed || p.Events[0].Seq != 101 {
+		t.Errorf("missed : %s", w.Body.String())
+	}
+	_, _, w = at.do("GET", "/events?after=0&level=warn&name=started", nil)
+	// A filtered page still moves the cursor.
+	if p := eventsPage(t, w); len(p.Events) != 0 || p.LastSeq != 200 || !p.More {
+		t.Errorf("filtres : %s", w.Body.String())
+	}
+	for _, q := range []string{"after=-1", "after=x", "limit=0", "limit=1001", "level=debug", "name=x",
+		"source=web", "sms=0", "since=hier"} {
+		if code, doc, _ := at.do("GET", "/events?"+q, nil); code != 400 || doc["message"] == "" {
+			t.Errorf("%s → %d %v", q, code, doc)
+		}
+	}
+	at.api.simulation = true
+	if _, _, w := at.do("GET", "/events?limit=1", nil); !eventsPage(t, w).Simulation {
+		t.Error("simulation absente en démo")
+	}
+}
+
+// openapi.json names exactly the events of the catalogue (FR-015).
+func TestOpenAPIEventNames(t *testing.T) {
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(openapiJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Components.Schemas["EventName"].Enum; !slices.Equal(got, eventNames) {
+		t.Errorf("EventName : %v", got)
+	}
+	if got := doc.Components.Schemas["EventSource"].Enum; !slices.Equal(got, eventSources) {
+		t.Errorf("EventSource : %v", got)
+	}
+}

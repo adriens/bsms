@@ -31,6 +31,10 @@
     {
       "name": "inbox",
       "description": "SMS reçus (bsms 013)."
+    },
+    {
+      "name": "événements",
+      "description": "Journal d'événements (bsms 015) : ce qui est arrivé, d'où et quand, sans aucune donnée personnelle."
     }
   ],
   "paths": {
@@ -525,6 +529,126 @@
         }
       }
     },
+    "/events": {
+      "get": {
+        "summary": "Journal d'événements",
+        "operationId": "listEvents",
+        "tags": [
+          "événements"
+        ],
+        "description": "Événements consignés par la CLI, serve, l'API et la console, triés par `seq` croissant. Pour suivre le journal : repasser `last_seq` comme `after` à l'appel suivant ; ni trou ni doublon entre deux pages. Sans `after` : les `limit` plus récents. `missed` signale des événements effacés par la conservation.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Événements de `seq` strictement supérieur. Absent : les plus récents."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "sms",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "SMS envoyé concerné ou lié (`id` ou `ref`)."
+          },
+          {
+            "name": "received",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "SMS reçu concerné."
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EventLevel"
+            },
+            "description": "Niveau minimal."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/EventName"
+              }
+            },
+            "description": "Nom d'événement (répétable).",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/EventSource"
+              }
+            },
+            "description": "Origine (répétable).",
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Une page du journal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Santé du service",
@@ -833,6 +957,15 @@
                 ]
               }
             }
+          },
+          "events": {
+            "type": "object",
+            "description": "Dernier événement consigné : point de départ d'un suivi (`GET /events?after=`).",
+            "properties": {
+              "last_seq": {
+                "type": "integer"
+              }
+            }
           }
         }
       },
@@ -934,6 +1067,155 @@
           "simulation": {
             "type": "boolean",
             "description": "Présent avec bsms demo."
+          }
+        }
+      },
+      "EventName": {
+        "type": "string",
+        "enum": [
+          "started",
+          "stopped",
+          "enqueued",
+          "sent",
+          "rejected",
+          "unknown",
+          "expired",
+          "cancelled",
+          "priority_changed",
+          "replayed",
+          "deleted",
+          "queue_purged",
+          "history_pruned",
+          "connect_failed",
+          "phone_back",
+          "sms_received",
+          "inbox_fetched",
+          "inbox_failed",
+          "inbox_unread_restored",
+          "inbox_pruned",
+          "inbox_purged",
+          "opt_out_applied"
+        ]
+      },
+      "EventLevel": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warn",
+          "error"
+        ]
+      },
+      "EventSource": {
+        "type": "string",
+        "enum": [
+          "cli",
+          "serve",
+          "api",
+          "console",
+          "demo",
+          "backfill"
+        ],
+        "description": "`backfill` : issues reprises à la mise à jour."
+      },
+      "Event": {
+        "type": "object",
+        "required": [
+          "seq",
+          "time",
+          "event",
+          "level",
+          "queue"
+        ],
+        "description": "Un fait consigné. Champs absents quand ils sont vides. Jamais de numéro, de texte, d'alias ni d'adresse Bluetooth.",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "description": "Numéro d'ordre croissant, jamais réutilisé."
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventName"
+          },
+          "source": {
+            "$ref": "#/components/schemas/EventSource"
+          },
+          "level": {
+            "$ref": "#/components/schemas/EventLevel"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "description": "SMS envoyé concerné, ou SMS reçu pour sms_received et opt_out_applied."
+          },
+          "ref": {
+            "type": "integer",
+            "description": "SMS lié : le nouveau SMS d'un rejeu."
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "high",
+              "urgent"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Cause d'un échec, numéros masqués."
+          },
+          "retry_in": {
+            "type": "string",
+            "description": "Délai avant le prochain essai (connect_failed)."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Nombre de SMS concernés (purges, nettoyages, relève)."
+          },
+          "events": {
+            "type": "integer",
+            "description": "Nombre d'événements effacés (history_pruned)."
+          }
+        }
+      },
+      "EventPage": {
+        "type": "object",
+        "required": [
+          "events",
+          "last_seq",
+          "more",
+          "missed"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "last_seq": {
+            "type": "integer",
+            "description": "Dernier `seq` examiné, même filtré : le `after` de l'appel suivant."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Il reste des événements après last_seq."
+          },
+          "missed": {
+            "type": "boolean",
+            "description": "Des événements après `after` ont été effacés par la conservation."
+          },
+          "simulation": {
+            "type": "boolean",
+            "description": "Présent en démo."
           }
         }
       }

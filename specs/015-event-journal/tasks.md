@@ -84,12 +84,12 @@ encore les derniers événements.
 **Independent Test**: `bsms events --sms 42` retrace mise en file → issue ; `--follow` et l'onglet 7
 montrent un nouvel événement en < 2 s ; `GET /events?after=n` renvoie exactement la suite.
 
-- [ ] T024 [US3] events_cli.go : `bsms events` avec `--since` (durée ou date, comme `inbox list`), `--until`, `--sms`, `--received`, `--level`, `--name` (répétable, validé contre le catalogue), `--source` (répétable, data-model.md `Événement.Source`), `--limit` (défaut 50), `--json` ; sortie texte de contracts/cli.md ; « aucun événement » ; codes 0/1/2 ; enregistrée dans cli.go ; aide générée depuis le catalogue
-- [ ] T025 [US3] events_cli.go : `--follow` : les `--limit` plus récents en ordre croissant puis `journalFollower` ; JSON Lines avec `--json` ; `--until` refusé (code 2) ; Ctrl-C → code 0
-- [ ] T026 [P] [US3] events_cli_test.go : filtres, ordre, `--json`, `--sms` qui suit un rejeu (`ref`, SC-006), erreurs d'usage, `--follow` qui affiche un événement écrit par un autre `store` puis s'arrête sur annulation du contexte
-- [ ] T027 [US3] api.go : `GET /events` (paramètres et réponse de contracts/api.md : `after`, `limit` 1–1000 défaut 100, filtres, `last_seq`, `more`, `missed`, `simulation` en démo) ; 400 en français ; `/health` + `events.last_seq`
-- [ ] T028 [P] [US3] openapi.json : chemin `/events`, schémas `Event` et `EventPage`, noms d'événements et niveaux (FR-015) ; `/health` complété
-- [ ] T029 [US3] api_test.go : authentification ; pagination pendant des écritures concurrentes sans trou ni doublon (SC-003) ; `missed` après conservation ; filtres ; 400 ; `simulation` en démo
+- [X] T024 [US3] events_cli.go : `bsms events` avec `--since` (durée ou date, comme `inbox list`), `--until`, `--sms`, `--received`, `--level`, `--name` (répétable, validé contre le catalogue), `--source` (répétable, data-model.md `Événement.Source`), `--limit` (défaut 50), `--json` ; sortie texte de contracts/cli.md ; « aucun événement » ; codes 0/1/2 ; enregistrée dans cli.go ; aide générée depuis le catalogue
+- [X] T025 [US3] events_cli.go : `--follow` : les `--limit` plus récents en ordre croissant puis `journalFollower` ; JSON Lines avec `--json` ; `--until` refusé (code 2) ; Ctrl-C → code 0
+- [X] T026 [P] [US3] events_cli_test.go : filtres, ordre, `--json`, `--sms` qui suit un rejeu (`ref`, SC-006), erreurs d'usage, `--follow` qui affiche un événement écrit par un autre `store` puis s'arrête sur annulation du contexte
+- [X] T027 [US3] api.go : `GET /events` (paramètres et réponse de contracts/api.md : `after`, `limit` 1–1000 défaut 100, filtres, `last_seq`, `more`, `missed`, `simulation` en démo) ; 400 en français ; `/health` + `events.last_seq`
+- [X] T028 [P] [US3] openapi.json : chemin `/events`, schémas `Event` et `EventPage`, noms d'événements et niveaux (FR-015) ; `/health` complété
+- [X] T029 [US3] api_test.go : authentification ; pagination pendant des écritures concurrentes sans trou ni doublon (SC-003) ; `missed` après conservation ; filtres ; 400 ; `simulation` en démo
 - [ ] T030 [US3] tui_events.go, tui.go, tui_view.go : onglet 7 « journal » (touche `7`, `:events`, `:journal`), 200 derniers, plus récents en tête, filtre `/`, `Entrée` ouvre le SMS dans file/historique/DLQ selon son état ou dans « Reçus », « #id n'existe plus » sinon ; aide `?` ; rafraîchi par `tuiTick` (contracts/console-web.md, research.md R10)
 - [ ] T031 [US3] tui_test.go : onglet 7 affiché, filtre, `Entrée` vers le bon onglet, événement d'un autre `store` visible après un tick, action de la console consignée en origine `console`
 

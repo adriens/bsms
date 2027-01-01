@@ -37,23 +37,21 @@ func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now t
 	if err != nil {
 		return err
 	}
+	if channel == "" || channel == meshDirect {
+		return meshRouteDirect(tx, rec, inboxID, number, at, now, body, cfg)
+	}
 	switch {
 	case !cfg.active(now) || !cfg.active(at) || at.Before(cfg.Since):
 		return refuse("transfert inactif")
-	case channel == "":
-		return refuse("canal manquant")
 	case body == "":
 		return refuse("texte vide")
 	}
-	if number == nil {
-		return refuse("expéditeur inconnu")
-	}
-	c, err := scanContact(tx.QueryRow(`SELECT `+contactColumns+` FROM contact WHERE number = ?`, number))
-	if errors.Is(err, sql.ErrNoRows) {
-		return refuse("expéditeur inconnu")
-	}
+	c, err := meshSender(tx, number)
 	if err != nil {
 		return err
+	}
+	if c == nil {
+		return refuse("expéditeur inconnu")
 	}
 	allowed, err := meshAllowed(tx, c.ID, channel)
 	if err != nil {
@@ -79,6 +77,73 @@ func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now t
 	if truncated > 0 {
 		rec(event{Event: "mesh_truncated", ID: inboxID, Ref: batch, Channel: channel, Count: truncated,
 			Cause: fmt.Sprintf("%d car. coupés (mesh.max_parts = %d)", truncated, cfg.MaxParts)})
+	}
+	return nil
+}
+
+// meshSender is the contact whose number sent the SMS, nil when none.
+func meshSender(tx *sql.Tx, number any) (*contact, error) {
+	if number == nil {
+		return nil, nil
+	}
+	c, err := scanContact(tx.QueryRow(`SELECT `+contactColumns+` FROM contact WHERE number = ?`, number))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// meshRouteDirect forwards mesh: and mesh:direct to each trusted node
+// (research.md R12), whether the replies are on or not.
+func meshRouteDirect(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now time.Time, body string,
+	cfg meshConfig) error {
+	refuse := func(cause string) error {
+		rec(event{Event: "mesh_refused", ID: inboxID, Channel: meshDirect, Cause: cause})
+		return nil
+	}
+	switch {
+	case !cfg.active(now) || !cfg.active(at) || at.Before(cfg.Since):
+		return refuse("transfert inactif")
+	case body == "":
+		return refuse("texte vide")
+	}
+	c, err := meshSender(tx, number)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return refuse("expéditeur inconnu")
+	}
+	allowed, err := meshAllowed(tx, c.ID, meshDirect)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return refuse("expéditeur sans droit au direct")
+	}
+	nodes, err := queryMeshTrusted(tx, "")
+	if err != nil {
+		return err
+	}
+	if len(nodes) == 0 {
+		return refuse("aucun nœud de confiance")
+	}
+	chunks, truncated := meshChunks(c.label(), body, cfg.MaxParts)
+	for _, n := range nodes {
+		q := meshQueued{Origin: "sms", InboxID: inboxID, Channel: meshDirect, Dest: n.Num}
+		batch, err := enqueueMeshMsg(tx, q, chunks, now, cfg.TTL)
+		if err != nil {
+			return err
+		}
+		node := meshNodeID(n.Num)
+		rec(event{Event: "mesh_enqueued", ID: inboxID, Ref: batch, Channel: meshDirect, Node: node, Count: len(chunks)})
+		if truncated > 0 {
+			rec(event{Event: "mesh_truncated", ID: inboxID, Ref: batch, Channel: meshDirect, Node: node, Count: truncated,
+				Cause: fmt.Sprintf("%d car. coupés (mesh.max_parts = %d)", truncated, cfg.MaxParts)})
+		}
 	}
 	return nil
 }

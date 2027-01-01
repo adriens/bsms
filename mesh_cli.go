@@ -584,7 +584,8 @@ func (a *app) meshRight(st *store, target string, channels []string, allow bool)
 			return err
 		}
 		label = l
-		absent := len(known) > 0 && !slices.ContainsFunc(known, func(k meshChannel) bool { return k.Key == key })
+		absent := key != meshDirect && len(known) > 0 &&
+			!slices.ContainsFunc(known, func(k meshChannel) bool { return k.Key == key })
 		results = append(results, result{key, changed, absent})
 	}
 	if a.opts.json {
@@ -593,6 +594,10 @@ func (a *app) meshRight(st *store, target string, channels []string, allow bool)
 	ok, warn := humanStyles(a.stdout).success, humanStyles(a.stderr).warning
 	for _, r := range results {
 		switch {
+		case r.Changed && allow && r.Channel == meshDirect:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s peut transférer en direct (mesh:) et recevoir les réponses", label)))
+		case r.Changed && r.Channel == meshDirect:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s ne peut plus transférer en direct ni recevoir de réponse", label)))
 		case r.Changed && allow:
 			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s peut transférer vers %s", label, r.Channel)))
 		case r.Changed:

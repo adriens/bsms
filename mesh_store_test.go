@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -225,6 +226,14 @@ func TestMeshReplyMigration(t *testing.T) {
 		t.Fatalf("schéma %d", st.schema)
 	}
 	now := e.clock.now()
+	// A 025 right on a node channel named "direct" must not become the
+	// right of the direct messages: migration 10 drops it.
+	seedBook(t, st)
+	for _, r := range [][2]string{{"jeanne", "direct"}, {"@famille", "direct"}, {"@famille", "famille"}} {
+		if _, _, err := st.setMeshRight(r[0], r[1], true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for part, channel := range []string{"pub", "pub", "direct"} {
 		if _, err := st.db.Exec(`INSERT INTO mesh_message (batch, part, parts, origin, channel, text, state,
 			created_at, deadline) VALUES (1, ?, 3, 'send', ?, 'x', 'pending', ?, ?)`,
@@ -244,6 +253,10 @@ func TestMeshReplyMigration(t *testing.T) {
 		list[0].Dest != nil || list[0].ReplyTo != nil || list[0].Emoji || list[1].Part != 2 ||
 		list[2].Channel != "#direct" || list[2].Dest != nil {
 		t.Fatalf("%v %+v", err, list)
+	}
+	if rights, err := st.meshRights(); err != nil || len(rights) != 3 ||
+		slices.ContainsFunc(rights, func(r meshRight) bool { return r.Channel != "famille" }) {
+		t.Fatalf("droits : %v %+v", err, rights)
 	}
 	var idx int
 	if err := st.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index'

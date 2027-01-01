@@ -314,6 +314,29 @@ func TestMeshRights(t *testing.T) {
 	}
 }
 
+// 027: direct is a reserved channel, never absent from the node.
+func TestMeshRightsDirect(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	seedBook(t, st)
+	replaceChannels(t, st, "famille")
+	out, errOut, code := e.run(&fakePhone{}, nil, "mesh", "allow", "jeanne", "DIRECT", "famille")
+	if code != 0 || !strings.Contains(out, "✓ jeanne peut transférer en direct (mesh:) et recevoir les réponses") ||
+		errOut != "" {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if out, _, _ = e.run(&fakePhone{}, nil, "mesh", "rights"); !strings.Contains(out, "jeanne   direct · famille\n") {
+		t.Fatalf("rights : %q", out)
+	}
+	if ok, err := meshAllowed(st.db, 1, meshDirect); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	out, _, code = e.run(&fakePhone{}, nil, "mesh", "deny", "jeanne", "direct")
+	if code != 0 || !strings.Contains(out, "✓ jeanne ne peut plus transférer en direct") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
 // replaceChannels sets the copy of the node's channels: pub and the others.
 func replaceChannels(t *testing.T, st *store, names ...string) {
 	t.Helper()

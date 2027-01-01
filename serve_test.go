@@ -590,3 +590,79 @@ func TestServeMeshLink(t *testing.T) {
 	waitUntil(t, "retour aux passes courtes", func() bool { return len(n.packets()) == 3 })
 	waitUntil(t, "session fermée après la passe", func() bool { s, d := n.counts(); return s == 3 && d == 2 })
 }
+
+// 027 T019: SMS mesh: → direct message → reply → SMS sent, ⏳ then ✅
+// (SC-001), without any text in the journal (SC-006).
+func TestServeMeshReply(t *testing.T) {
+	start := time.Now()
+	_, st, n := meshPassEnv(t)
+	e := newTestEnv(t)
+	e.db = st.path
+	e.clock = &fakeClock{t: st.now()}
+	every, retry, beat := meshLoopEvery, meshRetry, meshHeartbeatEvery
+	meshLoopEvery, meshRetry, meshHeartbeatEvery = 20*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { meshLoopEvery, meshRetry, meshHeartbeatEvery = every, retry, beat })
+	seedBook(t, st)
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0b)})
+	trustNode(t, st, 0x0b, "Poche")
+	putSetting(st.db, meshEnabledS, "true")
+	putSetting(st.db, meshSinceS, ts(st.now().Add(-time.Hour)))
+	putSetting(st.db, meshRepliesS, "true")
+	if _, _, err := st.setMeshRight("jeanne", meshDirect, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.setInboxEnabled("true"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePhone{devices: onePhone}
+	f.receive("+687000001", e.clock.now(), "mesh: Tu es bien arrivé ?")
+	_, stop := startServe(t, e, f)
+	defer stop()
+
+	var dm meshPacket
+	waitFor(t, "message direct émis", func() bool {
+		for _, p := range n.packets() {
+			if p.To == 0x0b && string(p.Payload) == "Jeanne Fictive : Tu es bien arrivé ?" {
+				dm = p
+				return true
+			}
+		}
+		return false
+	})
+	if !n.inject(n.dm(0x0b, 900, "Oui, bien arrivé", dm.ID)) {
+		t.Fatal("réponse non injectée")
+	}
+	waitFor(t, "SMS envoyé", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Contains(f.sent, "+687000001|Oui, bien arrivé")
+	})
+	acks := func() []string {
+		var out []string
+		for _, p := range n.packets() {
+			if p.To == 0x0b && p.ReplyID == 900 {
+				out = append(out, fmt.Sprintf("%d %s", p.Emoji, p.Payload))
+			}
+		}
+		return out
+	}
+	waitFor(t, "⏳ puis ✅", func() bool { return len(acks()) == 2 })
+	if got := acks(); got[0] != "1 ⏳" || got[1] != "1 ✅" {
+		t.Fatalf("accusés %q", got)
+	}
+	var leaks int
+	for _, s := range []string{"arrivé", "Jeanne", "jeanne", "687"} {
+		if err := st.db.QueryRow(`SELECT count(*) FROM event WHERE instr(coalesce(cause, '') || coalesce(state, '') ||
+			coalesce(channel, '') || coalesce(node, '') || coalesce(network, ''), ?) > 0`, s).Scan(&leaks); err != nil || leaks != 0 {
+			t.Fatalf("%q dans %d événements : %v", s, leaks, err)
+		}
+	}
+	for _, name := range []string{"mesh_enqueued", "mesh_sent", "mesh_rx_queued", "enqueued", "sent"} {
+		if countEvents(t, st, name) == 0 {
+			t.Errorf("%s absent", name)
+		}
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Fatalf("aller et retour en %v", d)
+	}
+}

@@ -61,8 +61,11 @@ const meshSchema = 9
 // rebuilt for the direct messages and the acks, the copy of the node list,
 // the trusted nodes, the direct messages received, and their links. A 025
 // chunk on a channel whose key was "direct" keeps its channel as "#direct",
-// a key no channel has: "direct" now means a direct message.
+// a key no channel has: "direct" now means a direct message. A 025 right on
+// such a channel is dropped: it must not become the right to write to the
+// trusted nodes and to receive their replies.
 const meshReplyMigration = `
+DELETE FROM mesh_right WHERE channel = 'direct';
 CREATE TABLE mesh_message_new (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	batch      INTEGER NOT NULL,
@@ -782,7 +785,7 @@ func (st *store) meshRights() ([]meshRight, error) {
 			known[c.Key] = true
 		}
 		for i := range list {
-			list[i].Absent = !known[list[i].Channel]
+			list[i].Absent = list[i].Channel != meshDirect && !known[list[i].Channel]
 		}
 	}
 	return list, nil

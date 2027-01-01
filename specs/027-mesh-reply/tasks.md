@@ -70,31 +70,31 @@ Aucun nœud réel, aucun SMS réel.
 
 **Independent Test**: base avec `!0000000b` de confiance, réponses actives (réglages écrits par le test), `maman` autorisée au direct. SMS fictif `mesh: Tu es bien arrivé ?` → le faux nœud reçoit un message direct chiffré `Maman : Tu es bien arrivé ?`. Une réponse injectée (`reply_id` = ce paquet) → SMS en file vers `+687000001`, réaction ⏳ émise, puis ✅ quand le faux téléphone accepte.
 
-- [ ] T012 [US1] Écrire dans `mesh_route_test.go` les cas directs (research.md R12, data-model.md « Préfixe d'un SMS reçu ») :
+- [X] T012 [US1] Écrire dans `mesh_route_test.go` les cas directs (research.md R12, data-model.md « Préfixe d'un SMS reçu ») :
   - `mesh: texte` et `mesh:direct texte` → un lot par nœud de confiance (`Message mesh.channel` = `direct`, `Message mesh.dest`), morceaux `k/n`, `Nom : texte` ;
   - sans droit `direct`, aucun nœud de confiance, transfert inactif → avertissement, rien en file ;
   - droit `direct` hérité d'un groupe ;
   - `mesh:famille` inchangé (025) ;
   - transfert direct actif même réponses désactivées
-- [ ] T013 [US1] Implémenter le transfert direct dans `mesh_route.go` ; `mesh allow|deny … direct` accepté dans `mesh_cli.go` (canal réservé) ; T012 vert
-- [ ] T014 [US1] Écrire `mesh_reply_test.go` (authentification, research.md R2) :
+- [X] T013 [US1] Implémenter le transfert direct dans `mesh_route.go` ; `mesh allow|deny … direct` accepté dans `mesh_cli.go` (canal réservé) ; T012 vert
+- [X] T014 [US1] Écrire `mesh_reply_test.go` (authentification, research.md R2) :
   - canal, `to` ≠ nœud de bsms, `from` = nœud de bsms → ignoré sans événement ni accusé ;
   - `pki_encrypted` faux, clé absente ou ≠ 32 octets, nœud non déclaré, clé ≠ clé retenue → `mesh_rx_rejected` avec la cause, aucun accusé, aucune ligne `mesh_rx` (SC-002)
-- [ ] T015 [US1] Écrire dans `mesh_reply_test.go` les cas de reconnaissance et de destinataire (research.md R5, data-model.md « Reconnaître une réponse ») :
+- [X] T015 [US1] Écrire dans `mesh_reply_test.go` les cas de reconnaissance et de destinataire (research.md R5, data-model.md « Reconnaître une réponse ») :
   - réponse à un morceau `1/1` puis `2/3` → même contact (US1.2) ;
   - `reply_id` absent, inconnu, d'un autre nœud, ou plus vieux que `mesh.reply_window` → refus avec texte d'usage ;
   - contact supprimé, numéro changé, droit `direct` retiré, contact désinscrit → refus, jamais d'envoi ;
   - texte vide ou blanc → refus ; texte commençant par `mesh:` envoyé tel quel ;
   - réponses désactivées → refus « réponses désactivées » ;
   - chaque refus d'un nœud de confiance écrit une ligne `mesh_rx` (data-model.md `Message direct reçu.result` = `refused`, `Message direct reçu.cause` sans donnée personnelle), aucun SMS, `mesh_rx_refused`
-- [ ] T016 [US1] Écrire dans `mesh_reply_test.go` les cas de mise en file et de doublon (research.md R6, R7) :
+- [X] T016 [US1] Écrire dans `mesh_reply_test.go` les cas de mise en file et de doublon (research.md R6, R7) :
   - SMS en file (data-model.md `SMS né du mesh.mesh_rx_id`), queue `default`, échéance 24 h, segments ≤ 3, texte sans nom ajouté (FR-007) ;
   - `mesh_rx` écrit (data-model.md `Message direct reçu.result` = `queued`, `.batch`, `.sms_id`) ;
   - ⏳ en file dans la même transaction (`Message direct reçu.ack` = `waiting`) ;
   - même `(node, packet_id)` deux fois, et après réouverture de la base → un seul SMS, `mesh_rx_duplicate`, aucun nouvel accusé (SC-004)
-- [ ] T017 [US1] Implémenter `meshReceive` dans `mesh_reply.go` (authentification, doublon, reconnaissance, contact, mise en file, ⏳, textes de refus `bsms : <cause>` ≤ 233 octets, événements sans contact) et l'appeler depuis le lecteur de `meshLink` ; T014 à T016 verts
-- [ ] T018 [US1] Écrire le test puis les accusés finaux dans `mesh_reply.go` / `mesh_pass.go` (research.md R9) : SMS `sent` → ✅ ; `rejected`, `unknown`, `expired`, `cancelled` → ❌ et texte de cause ; états intermédiaires → rien ; `Message direct reçu.ack` passe à `done` une seule fois ; `mesh_ack_sent` avec `state` ; aucun texte en cas de succès (SC-007)
-- [ ] T019 [US1] Test de bout en bout dans `serve_test.go` avec le faux téléphone et le faux nœud : SMS `mesh:` reçu → DM émis → réponse injectée → SMS envoyé → ⏳ puis ✅ émis, en moins de 15 s (SC-001) ; aucun texte dans `event` (SC-006)
+- [X] T017 [US1] Implémenter `meshReceive` dans `mesh_reply.go` (authentification, doublon, reconnaissance, contact, mise en file, ⏳, textes de refus `bsms : <cause>` ≤ 233 octets, événements sans contact) et l'appeler depuis le lecteur de `meshLink` ; T014 à T016 verts
+- [X] T018 [US1] Écrire le test puis les accusés finaux dans `mesh_reply.go` / `mesh_pass.go` (research.md R9) : SMS `sent` → ✅ ; `rejected`, `unknown`, `expired`, `cancelled` → ❌ et texte de cause ; états intermédiaires → rien ; `Message direct reçu.ack` passe à `done` une seule fois ; `mesh_ack_sent` avec `state` ; aucun texte en cas de succès (SC-007)
+- [X] T019 [US1] Test de bout en bout dans `serve_test.go` avec le faux téléphone et le faux nœud : SMS `mesh:` reçu → DM émis → réponse injectée → SMS envoyé → ⏳ puis ✅ émis, en moins de 15 s (SC-001) ; aucun texte dans `event` (SC-006)
 
 **Checkpoint**: MVP, aller et retour complet avec le faux nœud et le faux téléphone.
 

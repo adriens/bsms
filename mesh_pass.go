@@ -525,8 +525,8 @@ func (st *store) meshLinkWanted() bool {
 	return err == nil && trusted
 }
 
-// meshOnText receives the text packets heard by meshLink (research.md R5 to
-// R8); nil: they are ignored.
+// meshOnText receives the text packets heard by meshLink: meshReceive
+// (mesh_reply.go); nil: they are ignored.
 var meshOnText func(st *store, own uint32, p meshPacket) error
 
 // meshLink keeps one session with the node, under the mesh lock, while
@@ -621,6 +621,9 @@ func (st *store) meshLinkSession(ctx context.Context, s *meshSession, warn func(
 			return false
 		}
 		if err := st.meshCheckDeadline(); err != nil {
+			warn("mesh : " + err.Error())
+		}
+		if err := st.meshAckFinal(); err != nil {
 			warn("mesh : " + err.Error())
 		}
 		cfg, err := loadMeshConfig(st.db)

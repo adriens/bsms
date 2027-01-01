@@ -295,7 +295,7 @@ func TestSetupCompleteOffTerminal(t *testing.T) {
 	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--json")
 	m := decode(t, out)
 	conds, _ := m["conditions"].([]any)
-	if code != 0 || m["complete"] != true || m["device"] != testPhone || len(conds) != 9 {
+	if code != 0 || m["complete"] != true || m["device"] != testPhone || len(conds) != 10 {
 		t.Errorf("JSON : code %d, %v", code, m)
 	}
 	first, _ := conds[0].(map[string]any)
@@ -582,5 +582,149 @@ func TestSetupInterruptSearch(t *testing.T) {
 	defer bt.mu.Unlock()
 	if code != 1 || bt.discovering {
 		t.Errorf("code %d, recherche %v :\n%s", code, bt.discovering, errOut)
+	}
+}
+
+func withNet(f *fakePhone, results ...func() (networkState, error)) *fakePhone {
+	f.wrap = &netPhone{fakePhone: f, results: results}
+	return f
+}
+
+func reads(f *fakePhone) int {
+	p := f.wrap.(*netPhone)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reads
+}
+
+// netPhone is a fake phone able to read the network: each reading takes the
+// next result, the last one repeats.
+type netPhone struct {
+	*fakePhone
+	mu      sync.Mutex
+	results []func() (networkState, error)
+	reads   int
+}
+
+func (p *netPhone) readNetwork(context.Context, string) (networkState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.results[min(p.reads, len(p.results)-1)]
+	p.reads++
+	return r()
+}
+
+var (
+	netOK = func() (networkState, error) {
+		return networkState{Service: true, Signal: 4, Operator: "Démo Télécom"}, nil
+	}
+	netReserve = func() (networkState, error) {
+		return networkState{}, &networkError{netReserved, errors.New("already registered")}
+	}
+	netRefuse = func() (networkState, error) { return networkState{}, &networkError{netRefused, errors.New("refused")} }
+)
+
+// fakeAudio makes WirePlumber 0.5.13 run, the user config go to a temporary
+// folder and the restart be recorded; it returns the config folder, the
+// restart count and the function installing the probes, to call after
+// newTestEnv (which installs its own).
+func fakeAudio(t *testing.T) (string, *int, func()) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	proc := t.TempDir()
+	bin := filepath.Join(proc, "wireplumber-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho "+bin+"\necho 'Linked with libwireplumber 0.5.13'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(proc, "7"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proc, "7", "comm"), []byte("wireplumber\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bin, filepath.Join(proc, "7", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	restarts := 0
+	install := func() {
+		probes.procRoot = proc
+		probes.userSystemd = func() bool { return true }
+		probes.restartAudio = func(context.Context) error { restarts++; return nil }
+	}
+	return filepath.Join(dir, "wireplumber", "wireplumber.conf.d"), &restarts, install
+}
+
+// The network is an optional condition: read after the access, shown, but
+// never missing nor counted in complete (US3, R10).
+func TestSetupNetwork(t *testing.T) {
+	conf, restarts, install := fakeAudio(t)
+	written := filepath.Join(conf, wireplumberConfName)
+	env := func() *testEnv {
+		e := newTestEnv(t)
+		install()
+		return e
+	}
+	setupInteractive := func(t *testing.T, f *fakePhone, stdin string) (string, string, int) {
+		e := env()
+		setInteractive(t, true)
+		return e.run(f, strings.NewReader(stdin), "setup")
+	}
+
+	out, _, code := env().run(withNet(setupPhone(readyBT()), netOK), nil, "setup")
+	if code != 0 || !strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
+		t.Errorf("relevé : code %d :\n%s", code, out)
+	}
+
+	// Off a terminal: reported, nothing written.
+	p := withNet(setupPhone(readyBT()), netReserve)
+	m := decode(t, env().mustRun(p, nil, "setup", "--json"))
+	conds := m["conditions"].([]any)
+	last := conds[len(conds)-1].(map[string]any)
+	if m["complete"] != true || last["id"] != condNetwork || last["result"] != resultWarn ||
+		last["hint"] != "profil mains-libres réservé par le service audio" {
+		t.Errorf("réservé hors terminal : %v", m)
+	}
+
+	// Declined: nothing written, still complete.
+	p = withNet(setupPhone(readyBT()), netReserve)
+	out, errOut, code := setupInteractive(t, p, "\nn\n")
+	if code != 0 || !strings.Contains(errOut, "Libérer le profil mains-libres ? [o/N]") ||
+		!strings.Contains(out, "! Réseau du téléphone : profil mains-libres réservé") || *restarts != 0 {
+		t.Errorf("refus : code %d, relances %d :\n%s%s", code, *restarts, out, errOut)
+	}
+	if _, err := os.Stat(written); !os.IsNotExist(err) {
+		t.Errorf("fichier écrit malgré le refus : %v", err)
+	}
+
+	// Accepted: written, WirePlumber restarted, read again.
+	p = withNet(setupPhone(readyBT()), netReserve, netOK)
+	out, errOut, code = setupInteractive(t, p, "\no\n")
+	raw, err := os.ReadFile(written)
+	if code != 0 || err != nil || string(raw) != wireplumberConf || *restarts != 1 || reads(p) != 2 ||
+		!strings.Contains(out, "✓ Réseau du téléphone (Démo Télécom, 4/5)") {
+		t.Errorf("libération : code %d, relances %d, relevés %d, %v :\n%s%s", code, *restarts, reads(p), err, out, errOut)
+	}
+
+	// The roles are now set by a user file: no second offer.
+	p = withNet(setupPhone(readyBT()), netReserve)
+	_, errOut, code = setupInteractive(t, p, "\n")
+	if code != 0 || strings.Contains(errOut, "[o/N]") || !strings.Contains(errOut, "fixe déjà bluez5.roles") || *restarts != 1 {
+		t.Errorf("rôles utilisateur : code %d :\n%s", code, errOut)
+	}
+
+	// Refused by the phone: a hint, no offer.
+	p = withNet(setupPhone(readyBT()), netRefuse)
+	out, errOut, code = setupInteractive(t, p, "\n")
+	if code != 0 || strings.Contains(errOut, "[o/N]") || !strings.Contains(out, "le téléphone refuse (Réglages → Bluetooth → appels)") {
+		t.Errorf("refus du téléphone : code %d :\n%s%s", code, out, errOut)
+	}
+}
+
+func TestAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{"0.5.13": true, "0.5": true, "0.4.17": false, "1.0": true, "": false, "0": false} {
+		if atLeast(v, 0, 5) != want {
+			t.Errorf("%q ≥ 0.5 : %v", v, !want)
+		}
 	}
 }

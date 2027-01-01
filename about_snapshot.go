@@ -204,6 +204,9 @@ type aboutProbes struct {
 	buildInfo   func() (*debug.BuildInfo, bool)
 	rfkill      string          // radio blocks, for bsms setup
 	unitDirs    func() []string // systemd user units, for bsms setup
+	// userSystemd and restartAudio free the hands-free profile in bsms setup.
+	userSystemd  func() bool
+	restartAudio func(ctx context.Context) error
 }
 
 var probes = aboutProbes{
@@ -224,13 +227,15 @@ var probes = aboutProbes{
 		}
 		return sb.String()
 	},
-	bluetoothd:  []string{"/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd", ""},
-	buses:       probeBuses,
-	procRoot:    "/proc",
-	dbusBinDirs: []string{"/usr/bin", "/bin"},
-	buildInfo:   debug.ReadBuildInfo,
-	rfkill:      "/sys/class/rfkill",
-	unitDirs:    userUnitDirs,
+	bluetoothd:   []string{"/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd", ""},
+	buses:        probeBuses,
+	procRoot:     "/proc",
+	dbusBinDirs:  []string{"/usr/bin", "/bin"},
+	buildInfo:    debug.ReadBuildInfo,
+	rfkill:       "/sys/class/rfkill",
+	unitDirs:     userUnitDirs,
+	userSystemd:  hasUserSystemd,
+	restartAudio: restartWireplumber,
 }
 
 // collectSnapshot reads every domain in parallel, within probes.timeout: a

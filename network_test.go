@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,5 +170,83 @@ func TestNetworkWatchEventContent(t *testing.T) {
 	}
 	if evs := w.observe(networkState{}, &networkError{cause: netRefused}, 20); len(evs) != 1 || evs[0].Network != nil {
 		t.Errorf("indisponible : %+v", evs)
+	}
+}
+
+// scriptReader gives the next result at each reading, the last one repeats.
+type scriptReader struct {
+	results []func() (networkState, error)
+	reads   int
+}
+
+func (r *scriptReader) readNetwork(context.Context, string) (networkState, error) {
+	res := r.results[min(r.reads, len(r.results)-1)]
+	r.reads++
+	return res()
+}
+
+// The loop reads once per period, gives way to a send, logs a repeated
+// cause once and the state as soon as a reading succeeds, without restart.
+func TestNetworkLoop(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	reserved := func() (networkState, error) {
+		return networkState{}, &networkError{netReserved, errors.New("already registered")}
+	}
+	ok := func() (networkState, error) {
+		return networkState{Service: true, Signal: 3, Operator: "Démo Télécom"}, nil
+	}
+	r := &scriptReader{results: []func() (networkState, error){reserved, reserved, ok}}
+	sending := false
+	l := &networkLoop{st: st, reader: r, pick: func(context.Context) (string, error) { return "02:00:00:00:00:00", nil },
+		yield: func() bool { return sending }}
+	names := func() []string {
+		evs, err := st.events(eventFilter{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, ev := range evs {
+			if isNetworkEvent(ev.Event) {
+				out = append(out, ev.Event)
+			}
+		}
+		return out
+	}
+	ctx := context.Background()
+
+	l.tick(ctx)
+	l.tick(ctx) // not due yet
+	e.clock.t = e.clock.t.Add(5 * time.Minute)
+	l.tick(ctx)
+	if got := names(); r.reads != 2 || !slices.Equal(got, []string{"network_unavailable"}) {
+		t.Fatalf("réservé deux fois : %d relevés, %v", r.reads, got)
+	}
+	if h := l.health(); !h.Enabled || h.LastError == nil || *h.LastError != netReserved || h.State != nil {
+		t.Errorf("health : %+v", h)
+	}
+
+	e.clock.t = e.clock.t.Add(5 * time.Minute)
+	sending = true
+	l.tick(ctx)
+	if r.reads != 2 {
+		t.Errorf("relevé pendant un envoi")
+	}
+	sending = false
+	l.tick(ctx)
+	if got := names(); r.reads != 3 || !slices.Equal(got, []string{"network_state", "network_unavailable"}) {
+		t.Errorf("rétabli : %d relevés, %v", r.reads, got)
+	}
+	if h := l.health(); h.LastError != nil || h.State == nil || h.State.Operator != "Démo Télécom" {
+		t.Errorf("health : %+v", h)
+	}
+
+	if err := st.setSetting(networkEnabledS, "false"); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.t = e.clock.t.Add(time.Hour)
+	l.tick(ctx)
+	if r.reads != 3 || l.health().Enabled {
+		t.Errorf("relevé désactivé : %d relevés", r.reads)
 	}
 }

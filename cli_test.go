@@ -55,6 +55,7 @@ type fakePhone struct {
 	// setup is the fake Bluetooth of bsms setup (018); openHook, if set,
 	// decides the outcome of each Open instead of openErr.
 	setup    *fakeBT
+	wrap     phone // if set, given to bsms instead of the fake itself
 	openHook func() error
 }
 
@@ -232,6 +233,9 @@ func (e *testEnv) run(f *fakePhone, stdin io.Reader, args ...string) (stdout, st
 		f.mu.Lock()
 		f.verbose = w
 		f.mu.Unlock()
+		if f.wrap != nil {
+			return f.wrap
+		}
 		return f
 	}, func(create bool) (*store, error) {
 		if !create && storeMissing(e.db) {

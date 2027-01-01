@@ -73,12 +73,12 @@ temporaire, sans aucun effet réel.
 
 **Independent Test** : faux `netReader` qui renvoie `reserved` → un seul `network_unavailable` ; `about` « indisponible : profil mains-libres réservé (bsms setup) » ; `setup` dans un `HOME` temporaire écrit la configuration seulement après « o ».
 
-- [ ] T017 [US3] Tests dans `network_test.go` et `about_test.go` : même cause répétée → un seul `network_unavailable` ; cause changée → nouvel événement ; relevé réussi ensuite → état consigné sans redémarrage ; envois et relève non affectés ; lignes « réservé » et « refusé » de `about`
-- [ ] T018 [US3] Tests dans `setup_test.go` : condition `network` en `ok`/`warn`, jamais dans `complete` ni le code de sortie (data-model.md « Condition network ») ; offre seulement si réservé + WirePlumber ≥ 0.5 + pas de `bluez5.roles` utilisateur + `systemctl --user` + interactif (R10) ; « o » → fichier `51-bsms-reseau.conf` écrit dans le `HOME` temporaire, relance simulée, nouveau relevé ; autre réponse ou non interactif → rien écrit
-- [ ] T019 [US3] Consignation de `network_unavailable` par cause dans `network.go` (R7) et `/health.network` (`enabled`, `last_read`, `last_error`, `state`) dans `api.go`
-- [ ] T020 [US3] Variantes « indisponible » de la ligne réseau dans `about_render.go` (contracts/cli.md)
-- [ ] T021 [US3] Dans `audio.go` : détection des rôles utilisateur existants (`~/.config/wireplumber/wireplumber.conf.d/*.conf`), écriture de `51-bsms-reseau.conf` (R10), relance par `systemctl --user restart wireplumber` (remplaçable dans `probes`), attente de reconnexion ≤ 15 s
-- [ ] T022 [US3] Condition `network` après `access` dans `setup.go` et parcours de libération interactif (texte de contracts/cli.md, [o/N]) ; `btSetup` étendu ou `netReader` réutilisé pour le relevé de vérification
+- [X] T017 [US3] Tests dans `network_test.go` et `about_test.go` : même cause répétée → un seul `network_unavailable` ; cause changée → nouvel événement ; relevé réussi ensuite → état consigné sans redémarrage ; envois et relève non affectés ; lignes « réservé » et « refusé » de `about`
+- [X] T018 [US3] Tests dans `setup_test.go` : condition `network` en `ok`/`warn`, jamais dans `complete` ni le code de sortie (data-model.md « Condition network ») ; offre seulement si réservé + WirePlumber ≥ 0.5 + pas de `bluez5.roles` utilisateur + `systemctl --user` + interactif (R10) ; « o » → fichier `51-bsms-reseau.conf` écrit dans le `HOME` temporaire, relance simulée, nouveau relevé ; autre réponse ou non interactif → rien écrit
+- [X] T019 [US3] Consignation de `network_unavailable` par cause dans `network.go` (R7) et `/health.network` (`enabled`, `last_read`, `last_error`, `state`) dans `api.go`
+- [X] T020 [US3] Variantes « indisponible » de la ligne réseau dans `about_render.go` (contracts/cli.md)
+- [X] T021 [US3] Dans `audio.go` : détection des rôles utilisateur existants (`~/.config/wireplumber/wireplumber.conf.d/*.conf`), écriture de `51-bsms-reseau.conf` (R10), relance par `systemctl --user restart wireplumber` (remplaçable dans `probes`), attente de reconnexion ≤ 15 s
+- [X] T022 [US3] Condition `network` après `access` dans `setup.go` et parcours de libération interactif (texte de contracts/cli.md, [o/N]) ; `btSetup` étendu ou `netReader` réutilisé pour le relevé de vérification
 
 **Checkpoint** : un poste par défaut obtient une explication et, sur confirmation, un relevé fonctionnel.
 

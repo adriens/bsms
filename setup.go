@@ -26,6 +26,7 @@ const (
 	condTrusted   = "trusted"
 	condConnected = "connected"
 	condAccess    = "access"
+	condNetwork   = "network"
 
 	resultOK        = "ok"
 	resultMissing   = "missing"
@@ -50,10 +51,11 @@ var setupTitles = map[string]string{
 	condTrusted:   "Appareil de confiance",
 	condConnected: "Connecté",
 	condAccess:    "Accès aux messages",
+	condNetwork:   "Réseau du téléphone",
 }
 
 var setupOrder = []string{condBluetooth, condObex, condAdapter, condPowered, condPhone, condMAP,
-	condTrusted, condConnected, condAccess}
+	condTrusted, condConnected, condAccess, condNetwork}
 
 // setupCondition is one checked step of bsms setup.
 type setupCondition struct {
@@ -213,6 +215,11 @@ type setupRun struct {
 	accessTried, connectTried bool
 	accessErr                 error
 	folders                   []string
+
+	// The network reading (optional: never missing, research R10).
+	netTried, netOffered bool
+	net                  networkState
+	netErr               error
 }
 
 var errSetupIncomplete = errors.New("installation incomplète")
@@ -235,7 +242,7 @@ func (r *setupRun) run(ctx context.Context) (setupReport, error) {
 			return report, err
 		}
 		conds := r.evaluate(st)
-		i, last := firstMissing(conds), len(conds)-1
+		i, last := firstMissing(conds), condIndex(condAccess)
 		if r.ask != nil && !r.connectTried && conds[condIndex(condConnected)].Result == resultWarn && (i < 0 || i == last) {
 			r.connectTried = true
 			fmt.Fprintln(r.ask.out, "Connexion au téléphone…")
@@ -251,6 +258,13 @@ func (r *setupRun) run(ctx context.Context) (setupReport, error) {
 		if i == last && !r.accessTried {
 			r.testAccess(ctx)
 			continue
+		}
+		if i < 0 && !r.netTried {
+			r.readNetwork(ctx)
+			if r.offerFree(ctx) {
+				continue
+			}
+			conds = r.evaluate(st)
 		}
 		report = r.report(st, conds)
 		if i < 0 {
@@ -373,6 +387,17 @@ func (r *setupRun) evaluate(st setupState) []setupCondition {
 	if r.accessTried && r.accessErr == nil {
 		conds[condIndex(condAccess)].detail = "dossiers : " + strings.Join(r.folders, ", ")
 	}
+	net := &conds[condIndex(condNetwork)]
+	switch {
+	case !r.netTried:
+		net.Result = resultUnchecked
+	case r.netErr != nil:
+		net.Result, net.Hint = resultWarn, networkHint(r.netErr)
+	case !r.net.Service:
+		net.detail = "pas de réseau"
+	default:
+		net.detail = strings.TrimPrefix(r.net.Operator+", ", ", ") + strconv.Itoa(r.net.Signal) + "/5"
+	}
 	seen := false
 	for i := range conds {
 		if seen {
@@ -381,6 +406,103 @@ func (r *setupRun) evaluate(st setupState) []setupCondition {
 		seen = seen || conds[i].Result == resultMissing
 	}
 	return conds
+}
+
+// networkHint is the warning of the network condition.
+func networkHint(err error) string {
+	switch cause := networkCause(err); {
+	case errors.Is(err, errNoNetReader):
+		return "lecture impossible avec ce téléphone"
+	case cause == netReserved:
+		return "profil mains-libres réservé par le service audio"
+	default:
+		return networkCauseText(cause)
+	}
+}
+
+var errNoNetReader = errors.New("lecture du réseau indisponible")
+
+// readNetwork reads the network once; it never changes anything.
+func (r *setupRun) readNetwork(ctx context.Context) {
+	r.netTried = true
+	nr, ok := r.a.phone.(netReader)
+	if !ok {
+		r.netErr = errNoNetReader
+		return
+	}
+	if r.ask != nil {
+		fmt.Fprintln(r.ask.out, "Lecture du réseau du téléphone…")
+	}
+	sctx, cancel := context.WithTimeout(ctx, networkTimeout)
+	defer cancel()
+	r.net, r.netErr = nr.readNetwork(sctx, r.device)
+	if r.netErr != nil {
+		stepf(r.a.verbose, "réseau : %v", r.netErr)
+	}
+}
+
+// offerFree offers, once and in a terminal only, to free the hands-free
+// profile reserved by WirePlumber (research R10). It reports whether the
+// network is to be read again.
+func (r *setupRun) offerFree(ctx context.Context) bool {
+	if r.ask == nil || r.netOffered || networkCause(r.netErr) != netReserved {
+		return false
+	}
+	r.netOffered = true
+	out := r.ask.out
+	dir, why := canFreeHandsfree(readAudio(ctx))
+	if why != nil {
+		fmt.Fprintln(out, "! Réseau du téléphone : profil mains-libres réservé par le service audio ; "+why.Error())
+		return false
+	}
+	path := homePath(filepath.Join(dir, wireplumberConfName))
+	fmt.Fprintln(out, "Le service audio (WirePlumber) réserve le profil mains-libres : bsms ne peut pas lire le réseau.")
+	fmt.Fprintln(out, "Le libérer : le poste ne servira plus de kit mains-libres pour les appels, et le téléphone se")
+	fmt.Fprintln(out, "déconnecte quelques secondes. Retour arrière : supprimer")
+	fmt.Fprintln(out, path+".")
+	ok, err := r.ask.confirm(ctx, "Libérer le profil mains-libres ? [o/N] ", false)
+	if err != nil || !ok {
+		return false
+	}
+	sctx, cancel := r.step(ctx)
+	written, err := freeHandsfree(sctx, dir)
+	cancel()
+	if written != "" {
+		fmt.Fprintln(out, "  ✓ "+homePath(written)+" écrit")
+	}
+	if err != nil {
+		fmt.Fprintln(out, "  relance de WirePlumber impossible : "+err.Error())
+		fmt.Fprintln(out, "  lance « systemctl --user restart wireplumber » puis bsms setup")
+		return false
+	}
+	fmt.Fprintln(out, "  WirePlumber relancé, attente de la reconnexion du téléphone…")
+	r.waitConnected(ctx)
+	r.netTried, r.netErr = false, nil
+	return true
+}
+
+// waitConnected waits up to 15 s for the phone to come back after the
+// restart of the audio service, then asks for the connection.
+func (r *setupRun) waitConnected(ctx context.Context) {
+	deadline := time.Now().Add(audioReconnect)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		sctx, cancel := r.step(ctx)
+		cur, err := r.bt.setupState(sctx)
+		cancel()
+		if d, ok := cur.find(r.device); err == nil && ok && d.Connected {
+			return
+		}
+	}
+	sctx, cancel := r.step(ctx)
+	defer cancel()
+	if err := r.bt.connect(sctx, r.device); err != nil {
+		stepf(r.a.verbose, "reconnexion : %v", err)
+	}
 }
 
 func condIndex(id string) int {

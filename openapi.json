@@ -35,6 +35,10 @@
     {
       "name": "événements",
       "description": "Journal d'événements (bsms 015) : ce qui est arrivé, d'où et quand, sans aucune donnée personnelle."
+    },
+    {
+      "name": "mesh",
+      "description": "Transfert Meshtastic (bsms 025), en lecture seule : aucune route n'ouvre de session avec le nœud."
     }
   ],
   "paths": {
@@ -677,6 +681,149 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/mesh": {
+      "get": {
+        "summary": "État du transfert mesh",
+        "operationId": "getMesh",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Transfert actif ou non, nœud configuré (dernière session connue, sans en ouvrir), file et débit.",
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshState"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mesh/channels": {
+      "get": {
+        "summary": "Canaux du nœud",
+        "operationId": "getMeshChannels",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Copie des canaux lus à la dernière session ; jamais de clé de chiffrement.",
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshChannels"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mesh/rights": {
+      "get": {
+        "summary": "Droits de transfert",
+        "operationId": "getMeshRights",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Droits des groupes et des contacts (directs ou hérités) ; alias et noms de groupe, jamais de numéro.",
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshRights"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mesh/messages": {
+      "get": {
+        "summary": "File mesh",
+        "operationId": "getMeshMessages",
+        "tags": [
+          "mesh"
+        ],
+        "description": "Morceaux de la file mesh, du plus récent au plus ancien, sans leur texte.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "sending",
+                "sent",
+                "unknown",
+                "expired",
+                "refused",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Réponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshMessages"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -1326,6 +1473,280 @@
             "type": "string",
             "format": "date-time",
             "description": "Heure du relevé."
+          }
+        }
+      },
+      "MeshState": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Transfert actif maintenant (échéance comprise)."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "node": {
+            "type": "object",
+            "properties": {
+              "link": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "serial",
+                  "tcp",
+                  "simulated",
+                  null
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "local": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "last_seen": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "reachable": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Résultat de la dernière session ; null si aucune."
+              }
+            }
+          },
+          "queue": {
+            "type": "object",
+            "properties": {
+              "pending": {
+                "type": "integer"
+              },
+              "unknown": {
+                "type": "integer"
+              },
+              "expired_24h": {
+                "type": "integer"
+              },
+              "sent_last_hour": {
+                "type": "integer"
+              },
+              "rate": {
+                "type": "integer"
+              },
+              "resume_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "rights": {
+            "type": "integer",
+            "description": "Nombre de droits configurés."
+          },
+          "simulation": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MeshChannels": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 7
+                },
+                "key": {
+                  "type": "string",
+                  "description": "pub pour le canal principal."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "display": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "secondary"
+                  ]
+                },
+                "seen_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "MeshRights": {
+        "type": "object",
+        "properties": {
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "group",
+                    "contact"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "channels": {
+                  "type": "array",
+                  "description": "Groupe : noms de canaux ; contact : {channel, via}.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "channel": {
+                            "type": "string"
+                          },
+                          "via": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "unknown_channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Canaux permis absents du nœud."
+          }
+        }
+      },
+      "MeshMessages": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "batch": {
+                  "type": "integer"
+                },
+                "part": {
+                  "type": "integer"
+                },
+                "parts": {
+                  "type": "integer"
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "send",
+                    "sms"
+                  ]
+                },
+                "inbox_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "channel": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "sending",
+                    "sent",
+                    "unknown",
+                    "expired",
+                    "refused",
+                    "cancelled"
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deadline": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "sent_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "cause": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
           }
         }
       }

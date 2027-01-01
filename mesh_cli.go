@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -19,20 +20,25 @@ var meshFollowPoll = 250 * time.Millisecond
 func newMeshCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mesh",
-		Short: "Envoie sur un réseau Meshtastic et transfère les SMS mesh:<canal> (send)",
+		Short: "Envoie sur un réseau Meshtastic et transfère les SMS mesh:<canal>",
 		Long: "Parle à un nœud Meshtastic configuré (port USB série ou TCP, boucle locale\n" +
 			"recommandée) : bsms n'écoute jamais pour le mesh, la connexion est sortante.\n\n" +
+			"Transfert : quand il est actif (on), un SMS « mesh:<canal> texte » reçu d'un contact\n" +
+			"permis sur ce canal (allow) est mis en file mesh, envoyé par bsms serve ou inbox fetch.\n\n" +
 			"Réglages : mesh.node (/dev/ttyACM0 ou hôte:port, 4403 par défaut), mesh.channel\n" +
 			"(canal par défaut de send ; pub, le public, n'est jamais implicite), mesh.max_parts (3),\n" +
 			"mesh.rate (20 par heure), mesh.spacing (10s), mesh.ttl (6h).\n\n" +
 			"« Remis au nœud » ne garantit pas la réception radio.",
 		Example: "  bsms config set mesh.node 127.0.0.1:4403\n" +
 			"  bsms mesh send --channel pub \"Hello world from github.com/adriens/bsms\"\n" +
-			"  echo 'Bien arrivé' | bsms mesh send --channel famille -",
+			"  bsms mesh allow famille famille\n" +
+			"  bsms mesh on --until 3d\n" +
+			"  bsms mesh status",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
-	cmd.AddCommand(newMeshSendCmd(a))
+	cmd.AddCommand(newMeshSendCmd(a), newMeshOnCmd(a), newMeshOffCmd(a), newMeshRightCmd(a, true),
+		newMeshRightCmd(a, false), newMeshRightsCmd(a), newMeshStatusCmd(a))
 	return cmd
 }
 
@@ -370,5 +376,468 @@ func (a *app) meshDryRun(doc map[string]any, where string, known *meshChannel, c
 	if truncated > 0 {
 		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(fmt.Sprintf("texte tronqué : %d car. coupés", truncated)))
 	}
+	return nil
+}
+
+// parseMeshUntil reads --until: a duration from now (2d, 12h) or a date
+// (2027-01-04: the end of that day; RFC 3339). It must be in the future.
+func parseMeshUntil(s string, now time.Time) (time.Time, error) {
+	t, err := parseInstant("--until", s, now, false, true)
+	if d, derr := parseDays(s); derr == nil && d > 0 {
+		t, err = now.Add(d), nil
+	}
+	if err != nil {
+		return time.Time{}, usagef("--until invalide : %q (exemples : 12h, 3d, 2027-01-04, 2027-01-04T18:00:00+11:00)", s)
+	}
+	if !t.After(now) {
+		return time.Time{}, usagef("--until doit désigner un instant futur : %q", s)
+	}
+	return t.UTC(), nil
+}
+
+func meshUntilText(t time.Time) string {
+	if t.IsZero() {
+		return "sans échéance"
+	}
+	return "jusqu'au " + t.Local().Format("2006-01-02 15:04")
+}
+
+func newMeshOnCmd(a *app) *cobra.Command {
+	var until string
+	cmd := &cobra.Command{
+		Use:   "on [--until <date|durée>]",
+		Short: "Active le transfert des SMS mesh:<canal> vers le nœud",
+		Long: "Transfère les SMS « mesh:<canal> texte » reçus à partir de maintenant, venus d'un\n" +
+			"contact qui a le droit sur ce canal (bsms mesh allow). --until arrête le transfert\n" +
+			"seul à l'échéance. Sans effet si déjà actif (--until remplace alors l'échéance).",
+		Example: "  bsms mesh on\n  bsms mesh on --until 3d\n  bsms mesh on --until 2027-01-04",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.withStore(func(st *store) error {
+				return a.meshOn(st.with("cli"), until, cmd.Flags().Changed("until"))
+			})
+		},
+	}
+	cmd.Flags().StringVar(&until, "until", "", "échéance : une durée (12h, 3d) ou une date (2027-01-04)")
+	return cmd
+}
+
+func (a *app) meshOn(st *store, until string, withUntil bool) error {
+	now := st.now()
+	var end time.Time
+	if withUntil {
+		var err error
+		if end, err = parseMeshUntil(until, now); err != nil {
+			return err
+		}
+	}
+	var cfg meshConfig
+	changed := false
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
+		var err error
+		if cfg, err = loadMeshConfig(tx); err != nil {
+			return err
+		}
+		active := cfg.active(now)
+		if active && (!withUntil || end.Equal(cfg.Until)) {
+			return nil
+		}
+		changed = true
+		if !active {
+			cfg.Since = now
+			if err := putSetting(tx, meshSinceS, ts(now)); err != nil {
+				return err
+			}
+		}
+		cfg.Enabled, cfg.Until = true, end
+		if err := putSetting(tx, meshEnabledS, "true"); err != nil {
+			return err
+		}
+		u := ""
+		if !end.IsZero() {
+			u = ts(end)
+		}
+		if err := putSetting(tx, meshUntilS, u); err != nil {
+			return err
+		}
+		rec(event{Event: "mesh_enabled", Cause: meshUntilText(end)})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var warnings []string
+	if n, err := st.meshRightsCount(); err != nil {
+		return err
+	} else if n == 0 {
+		warnings = append(warnings, "aucun droit configuré : aucun SMS ne sera transféré (bsms mesh allow <contact|groupe> <canal>)")
+	}
+	if cfg.Node == "" && !st.demo {
+		warnings = append(warnings, "mesh.node n'est pas réglé : les SMS resteront en file (bsms config set mesh.node /dev/ttyACM0 ou hôte:port)")
+	}
+	if a.opts.json {
+		doc := map[string]any{"enabled": true, "changed": changed, "since": instant{cfg.Since}, "until": nil,
+			"warnings": append([]string{}, warnings...)}
+		if !cfg.Until.IsZero() {
+			doc["until"] = instant{cfg.Until}
+		}
+		return printJSON(a.stdout, doc)
+	}
+	msg := "✓ transfert mesh actif " + meshUntilText(cfg.Until)
+	if !changed {
+		msg = "transfert mesh déjà actif " + meshUntilText(cfg.Until)
+	}
+	printHuman(a.stdout, humanStyles(a.stdout).success.Render(msg))
+	warn := humanStyles(a.stderr).warning
+	for _, w := range warnings {
+		printHuman(a.stderr, warn.Render("⚠ "+w))
+	}
+	return nil
+}
+
+func newMeshOffCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "off",
+		Short: "Désactive le transfert et annule les SMS mesh encore en file",
+		Long: "Arrête le transfert des SMS mesh:<canal> ; les morceaux en attente venus de SMS\n" +
+			"sont annulés, ceux de bsms mesh send restent. Sans effet si déjà inactif.",
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.withStore(func(st *store) error { return a.meshOff(st.with("cli")) })
+		},
+	}
+}
+
+func (a *app) meshOff(st *store) error {
+	changed, cancelled := false, 0
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
+		cfg, err := loadMeshConfig(tx)
+		if err != nil || !cfg.Enabled {
+			return err
+		}
+		changed = true
+		cancelled, err = meshDisable(tx, rec, "manuel")
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if a.opts.json {
+		return printJSON(a.stdout, map[string]any{"enabled": false, "changed": changed, "cancelled": cancelled})
+	}
+	switch {
+	case !changed:
+		printHuman(a.stdout, "transfert mesh déjà inactif")
+	case cancelled > 0:
+		printHuman(a.stdout, humanStyles(a.stdout).success.Render(fmt.Sprintf("✓ transfert mesh désactivé, %s annulé%s",
+			plural(cancelled, "message"), map[bool]string{true: "s"}[cancelled > 1])))
+	default:
+		printHuman(a.stdout, humanStyles(a.stdout).success.Render("✓ transfert mesh désactivé"))
+	}
+	return nil
+}
+
+func newMeshRightCmd(a *app, allow bool) *cobra.Command {
+	use, short := "allow", "Permet à un contact ou un groupe de transférer vers des canaux"
+	if !allow {
+		use, short = "deny", "Retire à un contact ou un groupe le droit sur des canaux"
+	}
+	return &cobra.Command{
+		Use:   use + " <contact|groupe> <canal>…",
+		Short: short,
+		Long: "La cible est l'alias d'un contact ou le nom d'un groupe (jamais un numéro) ; les\n" +
+			"membres d'un groupe héritent de ses droits. Le public (pub) n'est permis qu'explicitement.",
+		Example: "  bsms mesh " + use + " famille famille\n  bsms mesh " + use + " jeanne bsms-prive pub",
+		Args:    usageArgs(cobra.MinimumNArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.withStore(func(st *store) error { return a.meshRight(st.with("cli"), args[0], args[1:], allow) })
+		},
+	}
+}
+
+func (a *app) meshRight(st *store, target string, channels []string, allow bool) error {
+	if isNumberLike(target) {
+		return usagef("cible mesh invalide : %q (un alias de contact ou un nom de groupe, jamais un numéro)", target)
+	}
+	for _, c := range channels {
+		if err := validMeshChannel(meshKey(c)); err != nil {
+			return usageError{err}
+		}
+	}
+	known, err := st.meshChannels()
+	if err != nil {
+		return err
+	}
+	type result struct {
+		Channel string `json:"channel"`
+		Changed bool   `json:"changed"`
+		Absent  bool   `json:"absent"`
+	}
+	var (
+		label   string
+		results []result
+	)
+	for _, c := range channels {
+		key := meshKey(c)
+		l, changed, err := st.setMeshRight(target, key, allow)
+		if err != nil {
+			return err
+		}
+		label = l
+		absent := len(known) > 0 && !slices.ContainsFunc(known, func(k meshChannel) bool { return k.Key == key })
+		results = append(results, result{key, changed, absent})
+	}
+	if a.opts.json {
+		return printJSON(a.stdout, map[string]any{"target": label, "allow": allow, "channels": results})
+	}
+	ok, warn := humanStyles(a.stdout).success, humanStyles(a.stderr).warning
+	for _, r := range results {
+		switch {
+		case r.Changed && allow:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s peut transférer vers %s", label, r.Channel)))
+		case r.Changed:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s ne peut plus transférer vers %s", label, r.Channel)))
+		case allow:
+			printHuman(a.stdout, fmt.Sprintf("%s a déjà le droit sur %s", label, r.Channel))
+		default:
+			printHuman(a.stdout, fmt.Sprintf("%s n'avait pas de droit sur %s", label, r.Channel))
+		}
+		if r.Absent && allow {
+			printHuman(a.stderr, warn.Render(fmt.Sprintf("⚠ canal %s absent du nœud pour l'instant (le nœud fait foi à l'envoi)", r.Channel)))
+		}
+	}
+	return nil
+}
+
+func newMeshRightsCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rights",
+		Short: "Liste les droits de transfert, directs et hérités des groupes",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.withStore(func(st *store) error {
+				list, err := st.meshRights()
+				if err != nil {
+					return err
+				}
+				if a.opts.json {
+					return printJSON(a.stdout, list)
+				}
+				if len(list) == 0 {
+					printHuman(a.stdout, "aucun droit mesh (bsms mesh allow <contact|groupe> <canal>)")
+					return nil
+				}
+				for _, line := range meshRightsLines(list) {
+					printHuman(a.stdout, line)
+				}
+				return nil
+			})
+		},
+	}
+}
+
+// meshRightsLines is one line per contact or group, its channels joined.
+func meshRightsLines(list []meshRight) []string {
+	var (
+		order []string
+		chans = map[string][]string{}
+		width int
+	)
+	for _, r := range list {
+		if _, ok := chans[r.Target]; !ok {
+			order = append(order, r.Target)
+			width = max(width, len([]rune(r.Target)))
+		}
+		c := r.Channel
+		if r.Via != "" {
+			c += " (via @" + r.Via + ")"
+		}
+		if r.Absent {
+			c += " (absent du nœud)"
+		}
+		chans[r.Target] = append(chans[r.Target], c)
+	}
+	lines := make([]string, len(order))
+	for i, t := range order {
+		lines[i] = t + strings.Repeat(" ", width-len([]rune(t))+3) + strings.Join(chans[t], " · ")
+	}
+	return lines
+}
+
+// meshLocal tells whether the node is on this machine: a serial port, or
+// TCP on the loopback.
+func meshLocal(m meshAddr) bool {
+	if m.Serial {
+		return true
+	}
+	host, _, _ := net.SplitHostPort(m.Host)
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func newMeshStatusCmd(a *app) *cobra.Command {
+	var offline bool
+	cmd := &cobra.Command{
+		Use:   "status [--offline]",
+		Short: "Montre le transfert, le nœud, ses canaux, les droits et la file mesh",
+		Long: "Ouvre une courte session avec le nœud pour relire ses canaux, sauf --offline\n" +
+			"(copie en base seulement). Code 0 même si le nœud est injoignable.",
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.withStore(func(st *store) error { return a.meshStatus(cmd.Context(), st.with("cli"), offline) })
+		},
+	}
+	cmd.Flags().BoolVar(&offline, "offline", false, "sans session avec le nœud : la copie en base seulement")
+	return cmd
+}
+
+func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
+	if err := st.meshCheckDeadline(); err != nil {
+		return err
+	}
+	cfg, err := loadMeshConfig(st.db)
+	if err != nil {
+		return err
+	}
+	if cfg.Node == "" && !st.demo && !offline {
+		return usageError{errMeshNoNode}
+	}
+	type nodeJSON struct {
+		Address   string  `json:"address"`
+		Link      string  `json:"link"`
+		Local     bool    `json:"local"`
+		ID        string  `json:"id,omitempty"`
+		Reachable *bool   `json:"reachable"`
+		Error     *string `json:"error,omitempty"`
+	}
+	var node *nodeJSON
+	switch {
+	case st.demo:
+		node = &nodeJSON{Address: "démo", Link: "simulé", Local: true}
+	case cfg.Node != "":
+		m, err := parseMeshNode(cfg.Node)
+		if err != nil {
+			return err
+		}
+		node = &nodeJSON{Address: a.show().scrub(m.String()), Link: m.kind(), Local: meshLocal(m)}
+	}
+	if node != nil && !offline {
+		check, cancel := context.WithTimeout(ctx, a.opts.timeout)
+		s, err := func() (*meshSession, error) {
+			unlock, err := acquireMeshLock(check, st.path)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+			return st.meshRefresh(check, cfg)
+		}()
+		cancel()
+		reachable := err == nil
+		node.Reachable = &reachable
+		if err != nil {
+			cause := meshReason(err)
+			var ue meshUnreachableError
+			if errors.As(err, &ue) {
+				cause = meshCause(ue.cause)
+			}
+			if errors.Is(err, errMeshBusy) {
+				cause = "une passe mesh est en cours, réessaie"
+			}
+			node.Error = &cause
+		} else {
+			node.ID = s.nodeName()
+		}
+	}
+	channels, err := st.meshChannels()
+	if err != nil {
+		return err
+	}
+	rights, err := st.meshRights()
+	if err != nil {
+		return err
+	}
+	counts, err := st.meshCounts()
+	if err != nil {
+		return err
+	}
+	var resume time.Time
+	if counts.SentHour >= cfg.Rate {
+		var oldest sql.NullString
+		if err := st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?`,
+			ts(st.now().Add(-time.Hour))).Scan(&oldest); err != nil {
+			return err
+		}
+		if t, err := parseTS(oldest.String); err == nil && oldest.Valid {
+			resume = t.Add(time.Hour)
+		}
+	}
+
+	if a.opts.json {
+		doc := map[string]any{"enabled": cfg.Enabled, "active": cfg.active(st.now()), "since": nil, "until": nil,
+			"node": node, "channels": channels, "rights": rights, "queue": counts, "rate": cfg.Rate, "resume_at": nil}
+		if cfg.Enabled && !cfg.Since.IsZero() {
+			doc["since"] = instant{cfg.Since}
+		}
+		if !cfg.Until.IsZero() {
+			doc["until"] = instant{cfg.Until}
+		}
+		if !resume.IsZero() {
+			doc["resume_at"] = instant{resume}
+		}
+		return printJSON(a.stdout, doc)
+	}
+	warn := humanStyles(a.stdout).warning
+	row := func(k, v string) { printHuman(a.stdout, fmt.Sprintf("%-11s %s", k, v)) }
+	if cfg.active(st.now()) {
+		row("transfert", "actif "+meshUntilText(cfg.Until))
+	} else {
+		row("transfert", "inactif (bsms mesh on)")
+	}
+	switch {
+	case node == nil:
+		row("nœud", "non réglé (bsms config set mesh.node /dev/ttyACM0 ou hôte:port)")
+	default:
+		v := node.Link + " " + node.Address
+		if !node.Local {
+			v += " · " + warn.Render("non locale (trafic TCP en clair sur le réseau)")
+		}
+		switch {
+		case node.Reachable == nil:
+		case *node.Reachable:
+			v += " · " + node.ID + " · joignable"
+		default:
+			v += " · " + warn.Render("injoignable : "+*node.Error)
+		}
+		row("nœud", v)
+	}
+	if len(channels) == 0 {
+		row("canaux", "inconnus (jamais relus)")
+	} else {
+		parts := make([]string, len(channels))
+		for i, c := range channels {
+			parts[i] = fmt.Sprintf("#%d %s", c.Index, c.display())
+		}
+		row("canaux", strings.Join(parts, " · "))
+	}
+	if len(rights) == 0 {
+		row("droits", "aucun (bsms mesh allow <contact|groupe> <canal>)")
+	} else {
+		for i, line := range meshRightsLines(rights) {
+			k := ""
+			if i == 0 {
+				k = "droits"
+			}
+			row(k, line)
+		}
+	}
+	file := fmt.Sprintf("%d en attente · %d inconnu · %d expiré sur 24 h · débit %d/%d sur l'heure",
+		counts.Pending, counts.Unknown, counts.Expired, counts.SentHour, cfg.Rate)
+	if !resume.IsZero() {
+		file += " · reprise à " + resume.Local().Format("15:04")
+	}
+	row("file", file)
 	return nil
 }

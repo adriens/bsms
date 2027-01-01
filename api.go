@@ -59,6 +59,10 @@ var apiRoutes = []apiRoute{
 	{"GET", "/inbox", true, true, (*apiServer).listInbox},
 	{"GET", "/inbox/{id}", true, true, (*apiServer).getInbox},
 	{"GET", "/events", true, true, (*apiServer).listEvents},
+	{"GET", "/mesh", true, true, (*apiServer).getMesh},
+	{"GET", "/mesh/channels", true, true, (*apiServer).getMeshChannels},
+	{"GET", "/mesh/rights", true, true, (*apiServer).getMeshRights},
+	{"GET", "/mesh/messages", true, true, (*apiServer).getMeshMessages},
 	{"GET", "/health", false, true, (*apiServer).health},
 	{"GET", "/openapi.json", false, false, (*apiServer).openAPI},
 	{"GET", "/docs", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {

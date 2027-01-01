@@ -9,14 +9,16 @@ Aucune écriture (#86). Documentées dans `/openapi.json`.
 ```json
 {"enabled": true, "since": "2027-01-01T10:00:00Z", "until": "2027-01-04T10:00:00Z",
  "node": {"link": "tcp", "address": "127.0.0.1:4403", "local": true,
-          "num": "!0000000a", "last_seen": "2027-01-01T10:05:00Z", "reachable": true},
+          "last_seen": "2027-01-01T10:05:00Z", "reachable": true},
  "queue": {"pending": 2, "unknown": 0, "expired_24h": 0, "sent_last_hour": 3, "rate": 20,
            "resume_at": null},
  "rights": 3}
 ```
 
-`link` : `serial`, `tcp` ou `null` (non configuré) ; `reachable` : résultat de la dernière
-session (`null` si aucune). Pour `serial`, `address` est le chemin du port.
+`link` : `serial`, `tcp`, `simulated` (démo) ou `null` (non configuré) ; `last_seen` : dernière
+lecture des canaux ; `reachable` : résultat de la dernière session (`null` si aucune). Pour
+`serial`, `address` est le chemin du port. L'identifiant du nœud n'est pas conservé en base :
+`bsms mesh status` l'affiche après sa session.
 
 ## `GET /mesh/channels`
 

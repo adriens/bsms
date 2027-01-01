@@ -319,29 +319,13 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %s", n, word)
 }
 
-var eventLabels = map[string]string{
-	"started":        "démarré",
-	"sent":           "envoyé",
-	"rejected":       "rejeté",
-	"unknown":        "résultat inconnu",
-	"expired":        "expiré",
-	"connect_failed": "connexion impossible",
-	"phone_back":     "téléphone de retour",
-	"stopped":        "arrêté",
-
-	"sms_received":          "SMS reçu",
-	"inbox_fetched":         "relève",
-	"inbox_failed":          "relève impossible",
-	"inbox_unread_restored": "remis en non lu",
-	"inbox_pruned":          "SMS reçus effacés",
-}
-
 // eventLogger writes one line per event: JSON Lines on stdout with --json,
 // a line with a level in the log otherwise.
 func eventLogger(jsonMode bool, stdout io.Writer, logs *logSink) func(event) {
 	if jsonMode {
 		return func(e event) { printJSONLine(stdout, e) }
 	}
+	logs.self = sourceCLI
 	return logs.event
 }
 

@@ -38,6 +38,9 @@ func (m *tuiModel) renderCells(v *tuiView) {
 	case viewInbox:
 		m.renderInboxCells(v)
 		return
+	case viewEvents:
+		m.renderEventCells(v)
+		return
 	case viewQueue:
 		headers, row = pendingHeaders, r.pendingRow
 	case viewHistory:
@@ -179,10 +182,11 @@ func (m *tuiModel) headerLines() []string {
 	return append(lines, m.tabsLine())
 }
 
-// tabsLine shows the three views, the current one highlighted, and the filter.
+// tabsLine shows the views, the current one highlighted, and the filter;
+// the tabs lose their gaps when they do not fit.
 func (m *tuiModel) tabsLine() string {
 	active := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(animPurple)
-	var b strings.Builder
+	tabs := make([]string, len(tuiViewOrder))
 	for i, kind := range tuiViewOrder {
 		title := tuiViewTitles[kind]
 		if kind == viewInbox && m.inboxUnread > 0 {
@@ -194,16 +198,20 @@ func (m *tuiModel) tabsLine() string {
 		} else {
 			tab = m.styles.border.Render(tab)
 		}
-		b.WriteString(tab + " ")
+		tabs[i] = tab
+	}
+	line := strings.Join(tabs, " ") + " "
+	if ansi.StringWidth(line) > m.width {
+		line = strings.Join(tabs, "")
 	}
 	f := m.view().filter
 	if m.members != nil {
 		f = m.members.filter
 	}
 	if f != "" {
-		return spread(b.String(), "filtre : "+cleanText(f, false), m.width)
+		return spread(line, "filtre : "+cleanText(f, false), m.width)
 	}
-	return b.String()
+	return line
 }
 
 // processing tells who sends the queue (data-model.md, tuiHeader.serve).
@@ -237,6 +245,9 @@ func shortPath(p string) string {
 func (m *tuiModel) countsLine() string {
 	if m.cur == viewInbox {
 		return fmt.Sprintf("%s · %s", plural(m.view().total, "reçu"), plural(m.inboxUnread, "non lu"))
+	}
+	if m.cur == viewEvents {
+		return plural(m.view().total, "événement") + " · lecture seule"
 	}
 	if m.isBook() {
 		b := m.book
@@ -328,7 +339,7 @@ func (m *tuiModel) statusLine() string {
 func (m *tuiModel) listLines(page int) []string {
 	v := m.view()
 	if v.len() == 0 {
-		what := map[string]string{viewContacts: "aucun contact", viewGroups: "aucun groupe", viewInbox: "aucun SMS reçu"}[v.kind]
+		what := map[string]string{viewContacts: "aucun contact", viewGroups: "aucun groupe", viewInbox: "aucun SMS reçu", viewEvents: "aucun événement"}[v.kind]
 		if what == "" {
 			what = "aucun SMS"
 		}
@@ -501,6 +512,12 @@ func (m *tuiModel) helpLines() []string {
 			"  /                              filtrer sur alias, nom ou numéro de l'expéditeur",
 			"  ●  non lu · ⚑ demande de désinscription (bsms inbox stop <id> pour l'appliquer)",
 			"  lecture seule : rien n'est modifié sur le téléphone")
+	case m.cur == viewEvents:
+		lines = append(lines,
+			"  Entrée                         ouvrir le SMS concerné dans son onglet",
+			"  /                              filtrer : événement, origine, niveau, #12",
+			"  Échap                          effacer le filtre",
+			"  les 200 derniers, lecture seule ; bsms events lit tout")
 	case m.cur == viewGroups:
 		lines = append(lines,
 			"  Entrée                         membres du groupe (Espace coche ou décoche)",
@@ -522,7 +539,7 @@ func (m *tuiModel) helpLines() []string {
 		lines = append(lines, "  Suppr, Ctrl-D                  effacer définitivement le SMS sélectionné")
 	}
 	return append(lines,
-		"  1 à 6, :file :history :dlq :contacts :groups :inbox   changer de vue",
+		"  1 à 7, :file :history :dlq :contacts :groups :inbox :events   changer de vue",
 		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
 		"  p                              lancer une passe d'envoi",
 		"  m                              masquer ou démasquer noms et numéros (démos)",

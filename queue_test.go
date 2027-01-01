@@ -593,6 +593,34 @@ func benchmarkPass(b *testing.B, live bool) {
 func BenchmarkPassPlain(b *testing.B) { benchmarkPass(b, false) }
 func BenchmarkPassLive(b *testing.B)  { benchmarkPass(b, true) }
 
+// SC-005 (015): compare with -bench 'Pass(Journal|NoJournal)' -count 6; a
+// pass of 200 SMS with a phone without delay, so that only the database
+// counts. Without journal, insertEvent skips the insertion as on a schema
+// older than the event table.
+func benchmarkJournal(b *testing.B, journal bool) {
+	for range b.N {
+		b.StopTimer()
+		e := newTestEnv(b)
+		st, _ := e.openStore()
+		for range 200 {
+			st.enqueue("+687000001", "texte", "gsm7", 1, low, st.now().Add(time.Hour))
+		}
+		if !journal {
+			st.schema = 5
+		}
+		ps := e.pass(st, &fakePhone{devices: onePhone})
+		b.StartTimer()
+		if sum, err := ps.run(context.Background()); err != nil || sum.Sent != 200 {
+			b.Fatal(sum, err)
+		}
+		b.StopTimer()
+		st.Close()
+	}
+}
+
+func BenchmarkPassJournal(b *testing.B)   { benchmarkJournal(b, true) }
+func BenchmarkPassNoJournal(b *testing.B) { benchmarkJournal(b, false) }
+
 // hidesContacts fails if an output shows a number, an alias or a text.
 func hidesContacts(t *testing.T, outputs ...string) {
 	t.Helper()

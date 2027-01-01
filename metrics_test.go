@@ -173,7 +173,7 @@ func TestActivityPerformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := &apiTest{t: t, e: e, st: st, api: &apiServer{st: st, user: "bsms", password: "motdepasse-de-test",
-		port: 8080, poll: true, events: &eventRing{}, tracker: &statusTracker{}}}
+		port: 8080, poll: true, tracker: &statusTracker{}}}
 	start := time.Now()
 	for _, p := range []string{"24h", "7d"} {
 		if code, _, _ := at.do("GET", "/dashboard?period="+p, nil); code != 200 {

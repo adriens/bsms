@@ -307,7 +307,7 @@ func TestInboxRetention(t *testing.T) {
 		_, err := st.getReceived(id)
 		return err == nil
 	}
-	if err := st.purge(); err != nil {
+	if err := st.cleanup(); err != nil {
 		t.Fatal(err)
 	}
 	if exists(old) || exists(ambiguous) || !exists(kept) || !exists(recent) {
@@ -322,7 +322,7 @@ func TestInboxRetention(t *testing.T) {
 
 	st.setSetting(inboxRetention, "0")
 	again := received(t, e, st, "5", "+687000009", "très ancien", 400*day)
-	st.purge()
+	st.cleanup()
 	if !exists(again) {
 		t.Error("conservation illimitée : effacé")
 	}

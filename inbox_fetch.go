@@ -51,16 +51,17 @@ type fetchResult struct {
 	StoppedEarly bool `json:"stopped_early"`
 }
 
-func (f fetcher) emit(name string, apply func(*event)) {
+// journal is the store whose committed events go to f.log, if set.
+func (f fetcher) journal() *store {
 	if f.log == nil {
-		return
+		return f.st
 	}
-	e := event{Time: instant{f.st.now()}, Event: name, Queue: f.st.queue}
-	if apply != nil {
-		apply(&e)
-	}
-	f.log(e)
+	return f.st.observing(f.log)
 }
+
+// record records a standalone event of the fetch (research R3); a journal
+// failure does not stop the fetch.
+func (f fetcher) record(e event) { f.journal().record(e) }
 
 // start is the first reception date to list: the later of inbox.since (or
 // --since) and now − inbox.retention (research R5).
@@ -83,10 +84,10 @@ func (f fetcher) start(c inboxConfig) time.Time {
 func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 	defer func() {
 		if err != nil && !errors.Is(err, errTransferBusy) && ctx.Err() == nil {
-			f.emit("inbox_failed", func(e *event) { e.Cause = causeOf(err) })
+			f.record(event{Event: "inbox_failed", Cause: causeOf(err)})
 		}
 	}()
-	st := f.st
+	st := f.journal()
 	if _, sim := f.phone.(*simPhone); st.demo && !sim {
 		return res, errDemoStore
 	}
@@ -148,10 +149,10 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 	began := time.Now()
 	defer func() {
 		if res.New > 0 {
-			f.emit("inbox_fetched", func(e *event) { e.Count = res.New })
+			f.record(event{Event: "inbox_fetched", Count: res.New})
 		}
 		if res.Restored > 0 {
-			f.emit("inbox_unread_restored", func(e *event) { e.Count = res.Restored })
+			f.record(event{Event: "inbox_unread_restored", Count: res.Restored})
 		}
 	}()
 	for _, e := range entries {
@@ -185,7 +186,7 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		}
 		switch {
 		case errors.Is(err, errRestoreUnread):
-			f.emit("inbox_failed", func(ev *event) { ev.Cause = causeOf(err) })
+			f.record(event{Event: "inbox_failed", Cause: causeOf(err)})
 		case err != nil:
 			if ctx.Err() != nil {
 				return res, ctx.Err()
@@ -206,7 +207,6 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		if isNew {
 			res.New++
 			stepf(f.verbose, "SMS reçu #%d enregistré", id)
-			f.emit("sms_received", func(ev *event) { ev.ID = id })
 		}
 	}
 	return res, nil
@@ -255,12 +255,8 @@ func (l *inboxLoop) tick(ctx context.Context) {
 		return
 	}
 	// serve runs for days: the retention applies without reopening the base.
-	n, perr := l.st.pruneInbox()
-	if perr != nil && err == nil {
+	if _, perr := l.journal().pruneInbox(); perr != nil && err == nil {
 		err = perr
-	}
-	if n > 0 {
-		l.emit("inbox_pruned", func(e *event) { e.Count = n })
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

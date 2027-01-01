@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,6 @@ type apiServer struct {
 	// logRequest receives one line per request; never a body nor an id.
 	logRequest func(method, route string, status int, d time.Duration)
 	tracker    *statusTracker // last status of the sending pass, may be nil
-	events     *eventRing     // last events for the dashboard, may be nil
 	loc        *time.Location // time zone of the dashboard, time.Local if nil
 	simulation bool           // bsms demo: nothing is really sent (011)
 	masked     bool           // masked pages (014); the API is never masked
@@ -57,6 +57,7 @@ var apiRoutes = []apiRoute{
 	{"DELETE", "/messages/{id}", true, true, (*apiServer).deleteMessage},
 	{"GET", "/inbox", true, true, (*apiServer).listInbox},
 	{"GET", "/inbox/{id}", true, true, (*apiServer).getInbox},
+	{"GET", "/events", true, true, (*apiServer).listEvents},
 	{"GET", "/health", false, true, (*apiServer).health},
 	{"GET", "/openapi.json", false, false, (*apiServer).openAPI},
 	{"GET", "/docs", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {
@@ -514,6 +515,81 @@ func (s *apiServer) listInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
+// listEvents reads the journal after a cursor (contracts/api.md): without
+// after, the last limit events; always oldest first.
+func (s *apiServer) listEvents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	after, limit := int64(-1), 100
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			apiError(w, http.StatusBadRequest, "after invalide : seq entier positif ou nul", nil)
+			return
+		}
+		after = n
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1000 {
+			apiError(w, http.StatusBadRequest, "limit invalide : de 1 à 1000", nil)
+			return
+		}
+		limit = n
+	}
+	f, err := eventQueryFilter(q)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	p, err := s.st.eventsAfter(after, limit, f)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	p.Simulation = s.simulation
+	writeJSON(w, http.StatusOK, p)
+}
+
+// eventQueryFilter reads the filters of GET /events.
+func eventQueryFilter(q url.Values) (eventFilter, error) {
+	var f eventFilter
+	for name, dst := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return f, badRequestf("%s invalide : date RFC 3339 attendue", name)
+			}
+			*dst = t
+		}
+	}
+	for name, dst := range map[string]*int64{"sms": &f.SMS, "received": &f.Received} {
+		if v := q.Get(name); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 1 {
+				return f, badRequestf("%s invalide : identifiant entier positif", name)
+			}
+			*dst = n
+		}
+	}
+	if f.Level = q.Get("level"); f.Level != "" {
+		if _, ok := levelRanks[f.Level]; !ok {
+			return f, badRequestf("level invalide : info, warn ou error")
+		}
+	}
+	for _, n := range q["name"] {
+		if _, ok := eventKinds[n]; !ok {
+			return f, badRequestf("name inconnu : %q", n)
+		}
+	}
+	for _, src := range q["source"] {
+		if !slices.Contains(eventSources, src) {
+			return f, badRequestf("source invalide : %s", strings.Join(eventSources, ", "))
+		}
+	}
+	f.Names, f.Sources = q["name"], q["source"]
+	return f, nil
+}
+
 func (s *apiServer) inboxFilter(q url.Values) (inboxFilter, error) {
 	f := inboxFilter{Limit: 50}
 	for _, name := range []string{"since", "until"} {
@@ -710,6 +786,9 @@ func (s *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 		doc["status"], status = "fail", http.StatusServiceUnavailable
 	}
 	doc["checks"] = map[string]healthCheck{"queue:pending": queue, "poll": poll}
+	if seq, err := s.st.lastSeq(); err == nil {
+		doc["events"] = map[string]int64{"last_seq": seq}
+	}
 	if s.inbox != nil {
 		doc["inbox"] = s.inbox.health()
 	} else if c, err := s.st.inboxConfig(); err == nil {

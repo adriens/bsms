@@ -33,7 +33,7 @@
 <section>
 <h2>Derniers événements</h2>
 {{if .Feed}}<ol class="feed">
-{{range .Feed}}<li class="{{.Level}}"><time>{{.Time}}</time> <span class="sym">{{.Symbol}}</span> {{.Label}}{{with .SMS}} <span class="sms">{{.}}</span>{{end}}{{with .Cause}} <span class="cause">{{.}}</span>{{end}}</li>
+{{range .Feed}}<li class="{{.Level}}"><time>{{.Time}}</time> <span class="sym">{{.Symbol}}</span> {{.Label}}{{with .SMS}} <span class="sms">{{.}}</span>{{end}}{{with .Cause}} <span class="cause">{{.}}</span>{{end}}{{with .Source}} <small class="src">{{.}}</small>{{end}}</li>
 {{end}}</ol>{{else}}<p class="empty">Aucun événement depuis le démarrage.</p>{{end}}
 </section>
 </div>

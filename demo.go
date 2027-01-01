@@ -302,6 +302,7 @@ func seedDemoHistory(st *store, rnd *rand.Rand) error {
 				}
 			}
 		}
-		return nil
+		_, err = tx.Exec(backfillEvents)
+		return err
 	})
 }

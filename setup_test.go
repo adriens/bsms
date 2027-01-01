@@ -609,13 +609,14 @@ type netPhone struct {
 	results []func() (networkState, error)
 	reads   int
 	number  string // answered to AT+CNUM
+	mcc     string // country of the network (AT+COPS=3,2)
 }
 
 func (p *netPhone) readNetwork(ctx context.Context, _ string) (networkState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if sink, ok := ctx.Value(ownNumberKey{}).(*string); ok {
-		*sink = p.number
+	if id, ok := ctx.Value(identityKey{}).(*phoneIdentity); ok {
+		id.number, id.mcc = p.number, p.mcc
 	}
 	r := p.results[min(p.reads, len(p.results)-1)]
 	p.reads++
@@ -791,5 +792,45 @@ func TestSetupPhoneNumber(t *testing.T) {
 	}
 	if out, _, _ := e.run(phone(), nil, "setup", "--json"); strings.Contains(out, "687000042") {
 		t.Errorf("numéro dans le JSON :\n%s", out)
+	}
+}
+
+// bsms setup offers the calling code of the network, else of the time zone,
+// when the country setting is unset (never in roaming, nor once set).
+func TestSetupCountry(t *testing.T) {
+	const question = "Indicatif du pays, pour les numéros locaux"
+	phone := func(mcc string, roaming bool) *fakePhone {
+		f := withNet(setupPhone(readyBT()), func() (networkState, error) {
+			return networkState{Service: true, Signal: 4, Roaming: roaming}, nil
+		})
+		f.wrap.(*netPhone).mcc = mcc
+		return f
+	}
+	country := func(e *testEnv) string { return e.mustRun(phone("", false), nil, "config", "get", "country") }
+
+	e := newTestEnv(t)
+	setInteractive(t, true)
+	_, errOut, code := e.run(phone("546", false), strings.NewReader("\n\n\n"), "setup")
+	if code != 0 || !strings.Contains(errOut, question+" : +687 (réseau du téléphone)") || !strings.Contains(country(e), "+687") {
+		t.Errorf("réseau : code %d :\n%s", code, errOut)
+	}
+	if _, errOut, _ = e.run(phone("208", false), strings.NewReader("\n\n"), "setup"); strings.Contains(errOut, question) {
+		t.Errorf("redemandé :\n%s", errOut)
+	}
+
+	e = newTestEnv(t)
+	probes.zoneCountry = func() string { return "FR" }
+	_, errOut, _ = e.run(phone("208", true), strings.NewReader("\nn\n0044\n+44\n\n"), "setup")
+	if !strings.Contains(errOut, question+" : +33 (fuseau horaire)") || !strings.Contains(errOut, "indicatif invalide") ||
+		!strings.Contains(country(e), "+44") {
+		t.Errorf("fuseau, autre indicatif :\n%s", errOut)
+	}
+
+	e = newTestEnv(t)
+	if _, errOut, _ = e.run(phone("208", true), strings.NewReader("\n\n"), "setup"); strings.Contains(errOut, question) {
+		t.Errorf("itinérance sans fuseau :\n%s", errOut)
+	}
+	if _, errOut, _ = e.run(phone("546", false), nil, "setup", "--json"); strings.Contains(errOut, question) {
+		t.Errorf("--json :\n%s", errOut)
 	}
 }

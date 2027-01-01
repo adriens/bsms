@@ -107,13 +107,14 @@ func atReadNetwork(ctx context.Context, rw io.ReadWriter, step time.Duration) (n
 		pct := min(max(b, 0), 5) * 20
 		s.Battery = &pct
 	}
-	if sink, ok := ctx.Value(ownNumberKey{}).(*string); ok {
+	id, _ := ctx.Value(identityKey{}).(*phoneIdentity)
+	if id != nil {
 		// Optional too: many Android phones answer an empty list.
 		nums, err := cmd("AT+CNUM")
 		if err != nil && !errors.Is(err, errATError) {
 			return s, err
 		}
-		*sink = ownNumber(nums)
+		id.number = ownNumber(nums)
 	}
 	if !s.Service {
 		return s, nil
@@ -133,18 +134,45 @@ func atReadNetwork(ctx context.Context, rw io.ReadWriter, step time.Duration) (n
 			}
 		}
 	}
+	if id != nil {
+		// The numeric operator (MCC+MNC) gives the country of the network;
+		// optional, so a failure keeps the state read.
+		if _, err := cmd("AT+COPS=3,2"); err == nil {
+			if ops, err := cmd("AT+COPS?"); err == nil {
+				id.mcc = networkMCC(ops)
+			}
+		}
+	}
 	return s, nil
 }
 
 var errATError = errors.New("ERROR")
 
-// ownNumberKey asks atReadNetwork for the number of the phone (AT+CNUM),
-// written to the *string it holds. Only bsms setup asks, to show it in its
-// closing hint: the number is never logged nor stored.
-type ownNumberKey struct{}
+// phoneIdentity is what bsms setup alone asks atReadNetwork: the number of
+// the phone (AT+CNUM), for its closing hint, and the country code of the
+// network (MCC), to offer the country setting. Neither is ever logged, nor
+// part of networkState.
+type phoneIdentity struct {
+	number string
+	mcc    string
+}
 
-func withOwnNumber(ctx context.Context, sink *string) context.Context {
-	return context.WithValue(ctx, ownNumberKey{}, sink)
+type identityKey struct{}
+
+func withIdentity(ctx context.Context, id *phoneIdentity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
+var copsNumRe = regexp.MustCompile(`^\+COPS:\s*\d+\s*,\s*2\s*,\s*"(\d{3})\d{2,3}"`)
+
+// networkMCC reads the MCC of +COPS: mode,2,"54601"[,act].
+func networkMCC(lines []string) string {
+	for _, l := range lines {
+		if m := copsNumRe.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 var cnumRe = regexp.MustCompile(`^\+CNUM:\s*(?:"[^"]*"|[^,]*),\s*"([^"]*)"\s*,\s*(\d+)`)

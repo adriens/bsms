@@ -118,6 +118,11 @@ Installation terminée. Essaie :
   pour partager la sortie sans l'identifiant du téléphone ; seule la ligne
   `export BSMS_DEVICE=…`, faite pour être copiée, la montre entière (`bsms
   devices` aussi).
+- Si l'indicatif du pays (`country`) n'est pas réglé, `setup` le propose
+  d'après le réseau du téléphone (hors itinérance), sinon d'après le fuseau
+  horaire du poste : `Indicatif du pays, pour les numéros locaux : +33
+  (réseau du téléphone). Le garder ? [O/n]`. « n » permet d'en saisir un
+  autre (Entrée pour passer) ; `bsms config set country` le change ensuite.
 - L'exemple final utilise le numéro du téléphone émetteur : un SMS à soi-même
   fait un premier essai réel. C'est le réglage `phone.number` s'il est défini,
   sinon le numéro que donne le téléphone ; si aucun des deux n'est connu,

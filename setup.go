@@ -168,6 +168,8 @@ func newSetupCmd(a *app) *cobra.Command {
 			"plus de kit mains-libres ; supprimer le fichier et relancer WirePlumber pour revenir en arrière.\n\n" +
 			"Les questions [o/N] et [O/n] se répondent d'une touche, sans Entrée. La fin des adresses\n" +
 			"Bluetooth est masquée (sortie faite pour être partagée), sauf dans export BSMS_DEVICE=….\n" +
+			"Si country n'est pas réglé, il propose l'indicatif du réseau du téléphone (hors itinérance),\n" +
+			"sinon celui du fuseau horaire.\n" +
 			"L'exemple final utilise le numéro du téléphone (phone.number, sinon celui qu'il donne,\n" +
 			"sinon demandé et enregistré dans phone.number).\n\n" +
 			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
@@ -231,8 +233,9 @@ type setupRun struct {
 	netTried, netOffered bool
 	net                  networkState
 	netErr               error
-	number               string // of the phone (AT+CNUM), often unknown
+	id                   phoneIdentity // number often unknown
 	numberAsked          bool
+	countryAsked         bool
 }
 
 var errSetupIncomplete = errors.New("installation incomplète")
@@ -280,6 +283,7 @@ func (r *setupRun) run(ctx context.Context) (setupReport, error) {
 			conds = r.evaluate(st)
 		}
 		if i < 0 {
+			r.askCountry(ctx)
 			r.askNumber(ctx)
 		}
 		report = r.report(st, conds)
@@ -451,7 +455,7 @@ func (r *setupRun) readNetwork(ctx context.Context) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, networkTimeout)
 	defer cancel()
-	r.net, r.netErr = nr.readNetwork(withOwnNumber(sctx, &r.number), r.device)
+	r.net, r.netErr = nr.readNetwork(withIdentity(sctx, &r.id), r.device)
 	if r.netErr != nil {
 		stepf(r.a.verbose, "réseau : %v", r.netErr)
 	}
@@ -497,49 +501,93 @@ func (r *setupRun) offerFree(ctx context.Context) bool {
 	return true
 }
 
-// storedNumber reads phone.number; "" when unset or without a database
-// (setup never creates it just to read).
-func (r *setupRun) storedNumber() string {
-	var n string
+// stored reads a setting; "" when unset or without a database (setup
+// never creates it just to read).
+func (r *setupRun) stored(key string) string {
+	var v string
 	err := r.a.withExistingStore(func(st *store) error {
 		if st == nil {
 			return nil
 		}
 		var err error
-		n, err = getSetting(st.db, phoneNumberS)
+		v, err = getSetting(st.db, key)
 		return err
 	})
 	if err != nil {
-		stepf(r.a.verbose, "phone.number : %v", err)
+		stepf(r.a.verbose, "%s : %v", key, err)
 	}
-	return n
+	return v
+}
+
+// save stores a setting, normalized, and tells where to change it.
+func (r *setupRun) save(key, value string) error {
+	err := r.a.withStore(func(st *store) error { return st.setSetting(key, value) })
+	if err == nil {
+		fmt.Fprintf(r.ask.out, "  ✓ enregistré (bsms config set %s pour le changer)\n", key)
+	}
+	return err
+}
+
+// guessCountry gives the calling code of the network of the phone, out of
+// roaming, else of the time zone; "" when neither is known.
+func (r *setupRun) guessCountry() (code, from string) {
+	if r.netErr == nil && !r.net.Roaming {
+		if c := countryOfMCC(r.id.mcc); c != "" {
+			return c, "réseau du téléphone"
+		}
+	}
+	if probes.zoneCountry != nil {
+		if c := dialCodes[probes.zoneCountry()]; c != "" {
+			return c, "fuseau horaire"
+		}
+	}
+	return "", ""
+}
+
+// askCountry offers, once and in a terminal, the guessed calling code when
+// the country setting is unset: one key keeps it, « n » asks another one
+// (Enter skips). Without a guess, nothing is asked.
+func (r *setupRun) askCountry(ctx context.Context) {
+	if r.ask == nil || r.a.opts.json || r.countryAsked || r.stored("country") != "" {
+		return
+	}
+	r.countryAsked = true
+	code, from := r.guessCountry()
+	if code == "" {
+		return
+	}
+	ok, err := r.ask.confirm(ctx, fmt.Sprintf("Indicatif du pays, pour les numéros locaux : %s (%s). Le garder ? [O/n] ", code, from), true)
+	switch {
+	case err != nil:
+		return
+	case ok:
+		if err := r.save("country", code); err != nil {
+			fmt.Fprintln(r.ask.out, "  "+err.Error())
+		}
+		return
+	}
+	_, _ = r.ask.askValid(ctx, "Indicatif du pays (ex. +33, Entrée pour passer) : ", func(s string) (string, error) {
+		if s == "" {
+			return "", nil
+		}
+		return s, r.save("country", s)
+	})
 }
 
 // askNumber asks, once and in a terminal, the number of the phone when
 // neither phone.number nor the phone gives it, and saves it as phone.number.
 // Enter skips: the question comes back at the next setup.
 func (r *setupRun) askNumber(ctx context.Context) {
-	if r.ask == nil || r.a.opts.json || r.numberAsked || r.number != "" || r.storedNumber() != "" {
+	if r.ask == nil || r.a.opts.json || r.numberAsked || r.id.number != "" || r.stored(phoneNumberS) != "" {
 		return
 	}
 	r.numberAsked = true
-	var saved string
-	_, err := r.ask.askValid(ctx, "Numéro de ce téléphone (facultatif, Entrée pour passer) : ", func(s string) (string, error) {
+	_, _ = r.ask.askValid(ctx, "Numéro de ce téléphone (facultatif, Entrée pour passer) : ", func(s string) (string, error) {
 		if s == "" {
 			return "", nil
 		}
-		return s, r.a.withStore(func(st *store) error {
-			err := st.setSetting(phoneNumberS, s)
-			if err != nil {
-				return err
-			}
-			saved, err = getSetting(st.db, phoneNumberS)
-			return err
-		})
+		return s, r.save(phoneNumberS, s)
 	})
-	if err == nil && saved != "" {
-		fmt.Fprintln(r.ask.out, "  ✓ enregistré (bsms config set phone.number pour le changer)")
-	}
 }
 
 // waitConnected gives the phone back its connection after the restart of
@@ -1021,7 +1069,7 @@ func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
 			rep.Folders = []string{}
 		}
 		rep.Next = []string{"bsms send", "bsms inbox"}
-		rep.number = cmpOr(r.storedNumber(), r.number)
+		rep.number = cmpOr(r.stored(phoneNumberS), r.id.number)
 		if serveUnitInstalled() {
 			rep.Next = append(rep.Next, setupServeCmd)
 		}

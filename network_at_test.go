@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -15,8 +16,8 @@ import (
 const cindTest = `+CIND: ("call",(0,1)),("callsetup",(0-3)),("service",(0-1)),("signal",(0-5)),("roam",(0,1)),` +
 	`("battchg",(0-5)),("callheld",(0-2))`
 
-// atPhone answers the AT commands with the script; a command without answer
-// is never answered (timeout). It returns the commands received.
+// atPhone answers the AT commands with the script; "CMD#2" answers the
+// second CMD only. A command without answer is never answered (timeout). It returns the commands received.
 func atPhone(t *testing.T, script map[string]string) (net.Conn, func() []string) {
 	t.Helper()
 	pc, phone := net.Pipe()
@@ -26,6 +27,7 @@ func atPhone(t *testing.T, script map[string]string) (net.Conn, func() []string)
 	)
 	go func() {
 		r := bufio.NewReader(phone)
+		seen := map[string]int{}
 		for {
 			cmd, err := r.ReadString('\r')
 			if err != nil {
@@ -35,7 +37,12 @@ func atPhone(t *testing.T, script map[string]string) (net.Conn, func() []string)
 			mu.Lock()
 			cmds = append(cmds, cmd)
 			mu.Unlock()
-			if resp, ok := script[cmd]; ok {
+			seen[cmd]++
+			resp, ok := script[fmt.Sprintf("%s#%d", cmd, seen[cmd])]
+			if !ok {
+				resp, ok = script[cmd]
+			}
+			if ok {
 				if _, err := phone.Write([]byte(resp)); err != nil {
 					return
 				}
@@ -139,10 +146,35 @@ func TestATOwnNumber(t *testing.T) {
 		script := atScript("0,0,1,4,0,3,0", "\r\n+COPS: 0,0,\"X\"\r\n\r\nOK\r\n")
 		script["AT+CNUM"] = c.resp
 		conn, _ := atPhone(t, script)
-		var number string
-		s, err := atReadNetwork(withOwnNumber(context.Background(), &number), conn, time.Second)
-		if err != nil || number != c.want || s.Operator != "X" {
-			t.Errorf("%q : %q, %+v, %v", c.resp, number, s, err)
+		var id phoneIdentity
+		s, err := atReadNetwork(withIdentity(context.Background(), &id), conn, time.Second)
+		if err != nil || id.number != c.want || s.Operator != "X" {
+			t.Errorf("%q : %q, %+v, %v", c.resp, id.number, s, err)
 		}
+	}
+}
+
+func TestATNetworkMCC(t *testing.T) {
+	for _, c := range []struct{ setFmt, resp, want string }{
+		{"\r\nOK\r\n", "\r\n+COPS: 0,2,\"54601\",7\r\n\r\nOK\r\n", "546"},
+		{"\r\nOK\r\n", "\r\n+COPS: 0,2,\"310260\"\r\n\r\nOK\r\n", "310"},
+		{"\r\nOK\r\n", "\r\n+COPS: 0,0,\"X\"\r\n\r\nOK\r\n", ""},
+		{"\r\nERROR\r\n", "", ""},
+		{"\r\nOK\r\n", "", ""}, // no answer: the state stays
+	} {
+		script := atScript("0,0,1,4,0,3,0", "\r\n+COPS: 0,0,\"X\"\r\n\r\nOK\r\n")
+		script["AT+CNUM"] = "\r\nOK\r\n"
+		script["AT+COPS=3,2"] = c.setFmt
+		script["AT+COPS?#2"] = c.resp
+		conn, _ := atPhone(t, script)
+		var id phoneIdentity
+		s, err := atReadNetwork(withIdentity(context.Background(), &id), conn, 100*time.Millisecond)
+		if err != nil || id.mcc != c.want || s.Operator != "X" {
+			t.Errorf("%q : %q, %+v, %v", c.resp, id.mcc, s, err)
+		}
+	}
+	conn, cmds := atPhone(t, atScript("0,0,1,4,0,3,0", "\r\n+COPS: 0,0,\"X\"\r\n\r\nOK\r\n"))
+	if _, err := atReadNetwork(context.Background(), conn, time.Second); err != nil || slices.Contains(cmds(), "AT+COPS=3,2") {
+		t.Errorf("MCC lu sans demande : %v %v", cmds(), err)
 	}
 }

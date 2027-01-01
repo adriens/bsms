@@ -79,7 +79,44 @@ task install        # ou : task build → bin/bsms
 Puis `sudo systemctl enable --now bluetooth`. Le service utilisateur `obex`
 démarre à la demande ; `systemctl --user status obex` permet de le vérifier.
 
-### 2. Appairer avec `bluetoothctl`
+### 2. Lancer l'assistant `bsms setup`
+
+Téléphone visible (Réglages → Bluetooth ouvert), puis `bsms setup`. L'assistant
+vérifie chaque condition dans l'ordre et guide jusqu'au premier envoi, sans
+`sudo` et sous n'importe quel bureau (GNOME, KDE, XFCE…) ou sans bureau :
+
+```text
+✓ Service Bluetooth
+✓ Service de transfert (obexd)
+✓ Adaptateur hci0
+✓ Adaptateur allumé
+✓ Téléphone : Téléphone de test (AA:BB:CC:DD:EE:FF)
+✓ Accès aux messages annoncé
+✓ Appareil de confiance
+✓ Connecté
+✓ Accès aux messages (dossiers : inbox, outbox, sent)
+
+Installation terminée. Essaie :
+  bsms send +687000001 "Bonjour"
+  bsms inbox
+```
+
+- Il allume l'adaptateur, recherche les téléphones proches (`--scan`, 30s par
+  défaut ; taper le numéro dès que le téléphone apparaît), appaire en affichant
+  le code à comparer, marque le téléphone de confiance, le connecte et teste
+  l'accès aux messages. Pendant l'appairage, bsms est l'agent Bluetooth par
+  défaut ; celui du bureau reprend la main ensuite.
+- Ce qui demande des droits (paquet manquant, service arrêté, Bluetooth
+  bloqué) est expliqué avec la commande à lancer pour sa distribution ; Entrée
+  revérifie, « n » abandonne.
+- Relancer `bsms setup` reprend là où il s'était arrêté ; déjà prêt, il se
+  contente de le confirmer. Un appairage n'est supprimé qu'après confirmation.
+- Hors terminal (ou avec `--json`), il ne pose aucune question et ne modifie
+  rien : il indique la première condition manquante (code 1) ou confirme
+  l'installation (code 0). `--device MAC` vérifie directement un téléphone
+  appairé.
+
+### 3. Ou appairer à la main avec `bluetoothctl`
 
 Téléphone visible (Réglages → Bluetooth ouvert), puis :
 
@@ -97,14 +134,14 @@ $ bluetoothctl
 [bluetooth]# quit
 ```
 
-### 3. Autoriser l'accès aux messages (Android)
+### 4. Autoriser l'accès aux messages (Android)
 
 Réglages → Bluetooth → ⚙ à côté du PC → activer **Accès aux messages** (selon
 les marques : « Partage des SMS », « Accès aux messages SIM »…). Au premier
-`bsms check`, accepter la demande qui s'affiche sur le téléphone. Le nom du
+`bsms setup` ou `bsms check`, accepter la demande qui s'affiche sur le téléphone. Le nom du
 réglage selon les téléphones est recensé dans [COMPATIBILITE.md](COMPATIBILITE.md).
 
-### 4. Vérifier
+### 5. Vérifier
 
 ```bash
 bsms devices   # AA:BB:CC:DD:EE:FF  NomDuTéléphone  connecté
@@ -124,6 +161,7 @@ bsms check     # AA:BB:CC:DD:EE:FF : accès aux messages OK (dossiers : inbox, o
 ## Utilisation
 
 ```bash
+bsms setup                                # installation guidée et appairage
 bsms devices                              # téléphones compatibles
 bsms check                                # teste l'accès, sans rien envoyer
 bsms send +687XXXXXX "hello"              # numéro local ou international

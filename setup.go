@@ -1,0 +1,920 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+)
+
+// Conditions of a working installation, in the order they are checked
+// (data-model.md).
+const (
+	condBluetooth = "bluetooth"
+	condObex      = "obex"
+	condAdapter   = "adapter"
+	condPowered   = "powered"
+	condPhone     = "phone"
+	condMAP       = "map"
+	condTrusted   = "trusted"
+	condConnected = "connected"
+	condAccess    = "access"
+
+	resultOK        = "ok"
+	resultMissing   = "missing"
+	resultUnchecked = "unchecked"
+	resultWarn      = "warn"
+
+	kindPhone   = "phone"
+	kindUnknown = "unknown"
+
+	setupPairTimeout = 90 * time.Second
+	setupServeUnit   = "bsms-serve.service"
+	setupServeCmd    = "systemctl --user enable --now bsms-serve"
+)
+
+var setupTitles = map[string]string{
+	condBluetooth: "Service Bluetooth",
+	condObex:      "Service de transfert (obexd)",
+	condAdapter:   "Adaptateur",
+	condPowered:   "Adaptateur allumé",
+	condPhone:     "Téléphone",
+	condMAP:       "Accès aux messages annoncé",
+	condTrusted:   "Appareil de confiance",
+	condConnected: "Connecté",
+	condAccess:    "Accès aux messages",
+}
+
+var setupOrder = []string{condBluetooth, condObex, condAdapter, condPowered, condPhone, condMAP,
+	condTrusted, condConnected, condAccess}
+
+// setupCondition is one checked step of bsms setup.
+type setupCondition struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Result string `json:"result"`
+	Hint   string `json:"hint,omitempty"`
+	detail string // human output only (adapter, phone, folders)
+}
+
+// setupState is what BlueZ, the buses and rfkill tell.
+type setupState struct {
+	Bluetooth bool
+	Obex      bool
+	NoSession bool // no D-Bus session bus
+	Adapter   string
+	Powered   bool
+	Blocked   string // "", "soft" or "hard"
+	Paired    []pairedDevice
+}
+
+type pairedDevice struct {
+	Address   string
+	Name      string
+	Phone     bool // class or icon of a phone
+	MAP       bool // advertises message access
+	Trusted   bool
+	Connected bool
+}
+
+// nearbyDevice is a device found by the search. Its name and address are
+// only shown on screen, never traced nor stored (FR-017).
+type nearbyDevice struct {
+	Address string
+	Name    string
+	Kind    string // kindPhone or kindUnknown
+}
+
+// pairPrompts are the questions of the pairing agent.
+type pairPrompts struct {
+	confirm func(ctx context.Context, passkey uint32) bool
+	display func(code string)
+	ask     func(ctx context.Context) (string, bool)
+}
+
+// btSetup is implemented by the phones able to set up Bluetooth: dbusPhone
+// and the tests' fake (research R11).
+type btSetup interface {
+	setupState(ctx context.Context) (setupState, error)
+	powerOn(ctx context.Context) error
+	// discover sends the phones and unknown devices seen until ctx ends,
+	// then always stops the search.
+	discover(ctx context.Context, found chan<- nearbyDevice) error
+	// pair pairs addr with bsms as default agent, cancels the pairing if ctx
+	// ends first, and always gives the agent back.
+	pair(ctx context.Context, addr string, prompts pairPrompts) error
+	trust(ctx context.Context, addr string) error
+	connect(ctx context.Context, addr string) error
+	remove(ctx context.Context, addr string) error
+}
+
+// setupReport is the result of bsms setup.
+type setupReport struct {
+	Complete   bool             `json:"complete"`
+	Device     string           `json:"device,omitempty"`
+	Folders    []string         `json:"folders,omitempty"`
+	Conditions []setupCondition `json:"conditions"`
+	Next       []string         `json:"next,omitempty"`
+}
+
+// setupError is an incomplete setup: exit code 1, with its report.
+type setupError struct {
+	err    error
+	report setupReport
+}
+
+func (e setupError) Error() string { return e.err.Error() }
+func (e setupError) Unwrap() error { return e.err }
+
+// deviceKind classifies a device from its class of device and icon
+// (research R2): "" means not a phone, to leave out.
+func deviceKind(class uint32, icon string) string {
+	switch {
+	case (class>>8)&0x1F == 2 || icon == "phone":
+		return kindPhone
+	case class == 0 && icon == "":
+		return kindUnknown
+	}
+	return ""
+}
+
+func newSetupCmd(a *app) *cobra.Command {
+	var scan time.Duration
+	cmd := &cobra.Command{
+		Use:   "setup",
+		Short: "Assistant d'installation : appaire le téléphone et vérifie l'accès aux messages",
+		Long: "Vérifie dans l'ordre ce dont bsms a besoin : service Bluetooth, service de transfert\n" +
+			"(obexd), adaptateur allumé, téléphone appairé annonçant l'accès aux messages, de confiance\n" +
+			"et connecté, puis un test d'accès aux messages (le même que bsms check).\n\n" +
+			"Dans un terminal, l'assistant allume l'adaptateur, recherche les téléphones à proximité,\n" +
+			"appaire celui choisi (le code s'affiche ici, quel que soit le bureau, ou sans bureau),\n" +
+			"le marque de confiance et le connecte. Pour le reste, il affiche la consigne et revérifie\n" +
+			"après Entrée. Il ne lance jamais sudo, n'installe rien et n'envoie aucun SMS.\n\n" +
+			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
+			"Codes de sortie : 0 installation complète, 1 incomplète ou abandon, 2 usage.",
+		Example: "  bsms setup\n" +
+			"  bsms setup --scan 1m\n" +
+			"  bsms setup --json < /dev/null",
+		Args:        usageArgs(cobra.NoArgs),
+		Annotations: map[string]string{stepTimeout: "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if scan <= 0 {
+				return usagef("--scan doit être positif : %s", scan)
+			}
+			if err := a.refuseDemo(); err != nil {
+				return err
+			}
+			bt, ok := a.phone.(btSetup)
+			if !ok {
+				return errors.New("assistant indisponible avec ce téléphone")
+			}
+			r := &setupRun{a: a, bt: bt, scan: scan, device: a.opts.device}
+			if interactive(a.stdin, a.stderr) {
+				r.ask = newPrompter(a.stdin, a.stderr)
+			}
+			report, err := r.run(cmd.Context())
+			var ue usageError
+			if errors.As(err, &ue) {
+				return err
+			}
+			if a.opts.json {
+				if err != nil {
+					return setupError{err, report}
+				}
+				return printJSON(a.stdout, report)
+			}
+			writeSetup(a.stdout, a.show(), report)
+			if err != nil {
+				return setupError{err, report}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().DurationVar(&scan, "scan", 30*time.Second, "durée maximale d'une recherche de téléphones")
+	return cmd
+}
+
+// setupRun is one run of bsms setup. ask is nil off a terminal: then
+// nothing is changed.
+type setupRun struct {
+	a      *app
+	bt     btSetup
+	ask    *prompter
+	scan   time.Duration
+	device string // chosen phone
+
+	accessTried, connectTried bool
+	accessErr                 error
+	folders                   []string
+}
+
+var errSetupIncomplete = errors.New("installation incomplète")
+
+// step bounds one call to Bluetooth by --timeout.
+func (r *setupRun) step(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, r.a.opts.timeout)
+}
+
+// run checks the conditions until they are all met, acting on the first
+// missing one when it can.
+func (r *setupRun) run(ctx context.Context) (setupReport, error) {
+	var report setupReport
+	for {
+		st, err := r.state(ctx)
+		if err != nil {
+			return report, err
+		}
+		if err := r.checkDevice(st); err != nil {
+			return report, err
+		}
+		conds := r.evaluate(st)
+		i, last := firstMissing(conds), len(conds)-1
+		if r.ask != nil && !r.connectTried && conds[condIndex(condConnected)].Result == resultWarn && (i < 0 || i == last) {
+			r.connectTried = true
+			fmt.Fprintln(r.ask.out, "Connexion au téléphone…")
+			sctx, cancel := r.step(ctx)
+			err := r.bt.connect(sctx, r.device)
+			cancel()
+			if err != nil {
+				fmt.Fprintln(r.ask.out, "  connexion impossible pour l'instant : le test d'accès ouvre sa propre connexion")
+				stepf(r.a.verbose, "connexion : %v", err)
+			}
+			continue
+		}
+		if i == last && !r.accessTried {
+			r.testAccess(ctx)
+			continue
+		}
+		report = r.report(st, conds)
+		if i < 0 {
+			return report, nil
+		}
+		if r.ask == nil {
+			return report, fmt.Errorf("%w : %s", errSetupIncomplete, conds[i].Title)
+		}
+		if err := r.act(ctx, st, conds[i]); err != nil {
+			report = r.report(st, r.evaluate(st))
+			if errors.Is(err, errAborted) {
+				return report, errors.New("abandon : installation incomplète")
+			}
+			return report, err
+		}
+	}
+}
+
+// state reads BlueZ, the session bus (obexd) and rfkill.
+func (r *setupRun) state(ctx context.Context) (setupState, error) {
+	sctx, cancel := r.step(ctx)
+	defer cancel()
+	st, err := r.bt.setupState(sctx)
+	if err != nil {
+		return st, err
+	}
+	if ctx.Err() != nil {
+		return st, errAborted
+	}
+	b := probes.buses(sctx)
+	st.NoSession = !b.Session
+	st.Obex = b.Session && (b.ObexRunning || b.ObexActivatable)
+	if !st.Powered {
+		st.Blocked = rfkillBlocked(probes.rfkill)
+	}
+	return st, nil
+}
+
+// checkDevice refuses a --device that is not paired (usage error).
+func (r *setupRun) checkDevice(st setupState) error {
+	want := r.a.opts.device
+	if want == "" || st.Adapter == "" {
+		return nil
+	}
+	for _, d := range st.Paired {
+		if strings.EqualFold(d.Address, want) {
+			return nil
+		}
+	}
+	return usagef("%s n'est pas appairé : lance bsms setup sans --device pour l'appairer", r.a.show().mac(want))
+}
+
+// candidates are the paired phones offered: those with message access, or
+// else every paired phone.
+func candidates(st setupState) []pairedDevice {
+	var withMAP, phones []pairedDevice
+	for _, d := range st.Paired {
+		if d.MAP {
+			withMAP = append(withMAP, d)
+		}
+		if d.MAP || d.Phone {
+			phones = append(phones, d)
+		}
+	}
+	if len(withMAP) > 0 {
+		return withMAP
+	}
+	return phones
+}
+
+func (st setupState) find(addr string) (pairedDevice, bool) {
+	for _, d := range st.Paired {
+		if addr != "" && strings.EqualFold(d.Address, addr) {
+			return d, true
+		}
+	}
+	return pairedDevice{}, false
+}
+
+// evaluate gives the state of each condition: those after the first
+// missing one are unchecked; only the connection is a warning.
+func (r *setupRun) evaluate(st setupState) []setupCondition {
+	conds := make([]setupCondition, len(setupOrder))
+	for i, id := range setupOrder {
+		conds[i] = setupCondition{ID: id, Title: setupTitles[id], Result: resultOK}
+	}
+	if r.device == "" && r.ask == nil {
+		if c := candidates(st); len(c) == 1 {
+			r.device = c[0].Address
+		}
+	}
+	d, found := st.find(r.device)
+	missing := func(id, hint string) bool {
+		conds[condIndex(id)].Result, conds[condIndex(id)].Hint = resultMissing, hint
+		return true
+	}
+	stop := (!st.Bluetooth && missing(condBluetooth, "démarre le service : sudo systemctl enable --now bluetooth")) ||
+		(!st.Obex && missing(condObex, obexHint(st.NoSession))) ||
+		(st.Adapter == "" && missing(condAdapter, "aucun adaptateur Bluetooth : branche une clé Bluetooth USB")) ||
+		(!st.Powered && missing(condPowered, poweredHint(st.Blocked, r.ask != nil))) ||
+		(!found && missing(condPhone, r.phoneHint(st))) ||
+		(!d.MAP && missing(condMAP, "sur le téléphone, Bluetooth → ⚙ à côté de ce PC → active « Accès aux messages », "+
+			"puis supprime l'appairage et appaire à nouveau (bsms setup le propose)")) ||
+		(!d.Trusted && missing(condTrusted, "relance bsms setup dans un terminal pour le marquer de confiance"))
+	if !stop {
+		if !d.Connected {
+			conds[condIndex(condConnected)].Result, conds[condIndex(condConnected)].Hint = resultWarn, "non connecté : le test d'accès ouvre sa propre connexion"
+		}
+		switch {
+		case r.accessErr != nil:
+			missing(condAccess, compatAccessHint+", puis réessaie ("+scrubAddresses(r.accessErr.Error())+")")
+		case !r.accessTried:
+			missing(condAccess, "test non lancé")
+		}
+	}
+	conds[condIndex(condAdapter)].detail = st.Adapter
+	if found {
+		conds[condIndex(condPhone)].detail = cmpOr(d.Name, "(sans nom)")
+	}
+	if r.accessTried && r.accessErr == nil {
+		conds[condIndex(condAccess)].detail = "dossiers : " + strings.Join(r.folders, ", ")
+	}
+	seen := false
+	for i := range conds {
+		if seen {
+			conds[i].Result, conds[i].Hint, conds[i].detail = resultUnchecked, "", ""
+		}
+		seen = seen || conds[i].Result == resultMissing
+	}
+	return conds
+}
+
+func condIndex(id string) int {
+	for i, c := range setupOrder {
+		if c == id {
+			return i
+		}
+	}
+	panic("condition inconnue " + id)
+}
+
+func firstMissing(conds []setupCondition) int {
+	for i, c := range conds {
+		if c.Result == resultMissing {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *setupRun) phoneHint(st setupState) string {
+	switch c := candidates(st); {
+	case len(c) > 1:
+		return fmt.Sprintf("%d téléphones appairés : précise --device (voir bsms devices)", len(c))
+	case r.ask == nil:
+		return "aucun téléphone appairé : lance bsms setup dans un terminal pour l'appairer"
+	}
+	return "aucun téléphone choisi"
+}
+
+// poweredHint explains how to turn the adapter on (research R4).
+func poweredHint(blocked string, interactive bool) string {
+	switch {
+	case blocked == "hard":
+		return "Bluetooth bloqué par le matériel : active-le avec l'interrupteur ou la touche du PC"
+	case blocked == "soft":
+		return "Bluetooth bloqué : rfkill unblock bluetooth"
+	case interactive:
+		return "allumage impossible"
+	}
+	return "Bluetooth du PC éteint : lance bsms setup dans un terminal pour l'allumer"
+}
+
+// obexHint names the package providing obexd on this distribution
+// (research R5).
+func obexHint(noSession bool) string {
+	if noSession {
+		return "aucun bus de session D-Bus (nécessaire à obexd) : ouvre une session utilisateur " +
+			"(sur un serveur : loginctl enable-linger $USER)"
+	}
+	ids := osReleaseIDs()
+	has := func(names ...string) bool {
+		for _, n := range names {
+			for _, id := range ids {
+				if id == n {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var install string
+	switch {
+	case has("nixos"):
+		return "ajoute hardware.bluetooth.enable = true; à configuration.nix, puis nixos-rebuild switch"
+	case has("debian", "ubuntu"):
+		install = "sudo apt install bluez-obexd"
+	case has("fedora", "rhel"):
+		install = "sudo dnf install bluez-obexd"
+	case has("arch"):
+		install = "sudo pacman -S bluez bluez-utils"
+	default:
+		install = "installe le paquet obexd de ta distribution (souvent bluez-obexd)"
+	}
+	return install + ", puis systemctl --user start obex"
+}
+
+// osReleaseIDs reads ID and ID_LIKE from the first os-release file found.
+func osReleaseIDs() []string {
+	for _, p := range probes.osRelease {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var ids []string
+		for _, line := range strings.Split(string(data), "\n") {
+			k, v, ok := strings.Cut(line, "=")
+			if !ok || (k != "ID" && k != "ID_LIKE") {
+				continue
+			}
+			if u, err := strconv.Unquote(v); err == nil {
+				v = u
+			}
+			ids = append(ids, strings.Fields(strings.ToLower(strings.Trim(v, `"'`)))...)
+		}
+		return ids
+	}
+	return nil
+}
+
+// rfkillBlocked reads the Bluetooth radio block in dir (/sys/class/rfkill).
+func rfkillBlocked(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	entries, _ := os.ReadDir(dir)
+	blocked := ""
+	read := func(p string) string {
+		b, _ := os.ReadFile(p)
+		return strings.TrimSpace(string(b))
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if read(filepath.Join(p, "type")) != "bluetooth" {
+			continue
+		}
+		if read(filepath.Join(p, "hard")) == "1" {
+			return "hard"
+		}
+		if read(filepath.Join(p, "soft")) == "1" {
+			blocked = "soft"
+		}
+	}
+	return blocked
+}
+
+// testAccess is the test of bsms check: a MAP session and its folders.
+func (r *setupRun) testAccess(ctx context.Context) {
+	r.accessTried = true
+	if r.ask != nil {
+		fmt.Fprintln(r.ask.out, "Test d'accès aux messages… accepte la demande sur le téléphone si elle s'affiche.")
+	}
+	sctx, cancel := r.step(ctx)
+	defer cancel()
+	s, release, err := r.a.openSession(sctx, r.device)
+	if err == nil {
+		defer release()
+		r.folders, err = s.Folders(sctx)
+	}
+	r.accessErr = err
+}
+
+// act fixes the missing condition c when it can, or shows its hint and
+// waits for Enter.
+func (r *setupRun) act(ctx context.Context, st setupState, c setupCondition) error {
+	out := r.ask.out
+	switch c.ID {
+	case condAdapter:
+		return fmt.Errorf("%w : %s", errSetupIncomplete, c.Hint)
+	case condPowered:
+		fmt.Fprintln(out, "Allumage du Bluetooth du PC…")
+		sctx, cancel := r.step(ctx)
+		err := r.bt.powerOn(sctx)
+		cancel()
+		if err == nil {
+			fmt.Fprintln(out, "  ✓ Bluetooth du PC allumé")
+			return nil
+		}
+		stepf(r.a.verbose, "allumage : %v", err)
+		c.Hint = poweredHint(rfkillBlocked(probes.rfkill), true)
+	case condPhone:
+		return r.choosePhone(ctx, st)
+	case condMAP:
+		fmt.Fprintln(out, "✗ "+c.Title+" : "+c.Hint)
+		ok, err := r.ask.confirm(ctx, "Supprimer cet appairage pour appairer à nouveau le téléphone ? [o/N] ", false)
+		if err != nil {
+			return err
+		}
+		if ok {
+			sctx, cancel := r.step(ctx)
+			err := r.bt.remove(sctx, r.device)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("suppression de l'appairage : %w", err)
+			}
+			fmt.Fprintln(out, "  appairage supprimé")
+			r.device = ""
+			return nil
+		}
+		return r.waitEnter(ctx)
+	case condTrusted:
+		sctx, cancel := r.step(ctx)
+		err := r.bt.trust(sctx, r.device)
+		cancel()
+		if err == nil {
+			fmt.Fprintln(out, "  ✓ téléphone marqué de confiance")
+			return nil
+		}
+		c.Hint = "marquage impossible : " + err.Error()
+	case condAccess:
+		r.accessTried, r.accessErr = false, nil
+	}
+	fmt.Fprintln(out, "✗ "+c.Title+" : "+c.Hint)
+	return r.waitEnter(ctx)
+}
+
+func (r *setupRun) waitEnter(ctx context.Context) error {
+	answer, err := r.ask.ask(ctx, "Appuie sur Entrée pour revérifier (n pour abandonner) : ")
+	if err != nil {
+		return err
+	}
+	if a := strings.ToLower(answer); a == "n" || a == "non" {
+		return errAborted
+	}
+	return nil
+}
+
+// choosePhone keeps a paired phone or pairs a new one (FR-013).
+func (r *setupRun) choosePhone(ctx context.Context, st setupState) error {
+	out, d := r.ask.out, r.a.show()
+	list := candidates(st)
+	switch len(list) {
+	case 0:
+	case 1:
+		p := list[0]
+		keep, err := r.ask.confirm(ctx, fmt.Sprintf("Téléphone appairé : %s (%s). Le garder ? [O/n] ", p.Name, d.mac(p.Address)), true)
+		if err != nil {
+			return err
+		}
+		if keep {
+			r.device = p.Address
+			return nil
+		}
+	default:
+		fmt.Fprintln(out, "Téléphones appairés :")
+		for i, p := range list {
+			fmt.Fprintf(out, "  %d) %s (%s)\n", i+1, p.Name, d.mac(p.Address))
+		}
+		fmt.Fprintf(out, "  %d) appairer un nouveau téléphone\n", len(list)+1)
+		for {
+			answer, err := r.ask.ask(ctx, "Numéro : ")
+			if err != nil {
+				return err
+			}
+			n, err := strconv.Atoi(answer)
+			if err != nil || n < 1 || n > len(list)+1 {
+				fmt.Fprintln(out, "numéro invalide")
+				continue
+			}
+			if n <= len(list) {
+				r.device = list[n-1].Address
+				return nil
+			}
+			break
+		}
+	}
+	return r.pairNew(ctx)
+}
+
+// pairNew searches, then pairs the phone chosen (FR-005 to FR-009).
+func (r *setupRun) pairNew(ctx context.Context) error {
+	out := r.ask.out
+	for {
+		fmt.Fprintf(out, "Rends le téléphone visible (Réglages → Bluetooth, écran ouvert). Recherche pendant %s…\n", r.scan)
+		fmt.Fprintln(out, "Tape le numéro de ton téléphone dès qu'il apparaît.")
+		dev, err := r.search(ctx)
+		if err != nil {
+			return err
+		}
+		if dev.Address != "" {
+			ok, err := r.pairOne(ctx, dev)
+			if err != nil || ok {
+				return err
+			}
+		}
+		again, err := r.ask.confirm(ctx, "Relancer la recherche ? [O/n] ", true)
+		if err != nil {
+			return err
+		}
+		if !again {
+			return fmt.Errorf("%w : aucun téléphone appairé (rends-le visible dans Réglages → Bluetooth, "+
+				"écran ouvert, puis relance bsms setup)", errSetupIncomplete)
+		}
+	}
+}
+
+// search lists the phones as they appear; a number typed during the search
+// chooses one and stops it (research R2). The unknown devices are listed
+// after the search. An empty result means nothing chosen.
+func (r *setupRun) search(ctx context.Context) (nearbyDevice, error) {
+	out, d := r.ask.out, r.a.show()
+	sctx, cancel := context.WithTimeout(ctx, r.scan)
+	defer cancel()
+	found := make(chan nearbyDevice, 64)
+	done := make(chan error, 1)
+	go func() { done <- r.bt.discover(sctx, found) }()
+	stop := func() {
+		cancel()
+		<-done
+	}
+
+	var listed, unknown []nearbyDevice
+	seen := map[string]bool{}
+	show := func(dev nearbyDevice) {
+		listed = append(listed, dev)
+		name := cmpOr(dev.Name, "(sans nom)")
+		if dev.Kind == kindUnknown {
+			name += " — type inconnu"
+		}
+		fmt.Fprintf(out, "  %d) %s (%s)\n", len(listed), name, d.mac(dev.Address))
+	}
+	add := func(dev nearbyDevice) {
+		key := strings.ToUpper(dev.Address)
+		switch {
+		case seen[key]:
+		case dev.Kind == kindPhone:
+			seen[key] = true
+			for i, u := range unknown {
+				if strings.EqualFold(u.Address, dev.Address) {
+					unknown = append(unknown[:i], unknown[i+1:]...)
+					break
+				}
+			}
+			show(dev)
+		case dev.Kind == kindUnknown:
+			for _, u := range unknown {
+				if strings.EqualFold(u.Address, dev.Address) {
+					return
+				}
+			}
+			unknown = append(unknown, dev)
+		}
+	}
+	pending := 0
+	pick := func() (nearbyDevice, bool) {
+		if pending >= 1 && pending <= len(listed) {
+			return listed[pending-1], true
+		}
+		return nearbyDevice{}, false
+	}
+	eof := false
+scan:
+	for {
+		// A line is read only when there is a phone to choose and no number
+		// waiting: the answers typed ahead stay for the next questions.
+		var lines <-chan string
+		if !eof && pending == 0 && len(listed) > 0 {
+			lines = r.ask.lines
+		}
+		select {
+		case dev := <-found:
+			add(dev)
+			if dev, ok := pick(); ok {
+				stop()
+				return dev, nil
+			}
+		case line, ok := <-lines:
+			if !ok {
+				eof = true
+				continue
+			}
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			n, err := strconv.Atoi(line)
+			if err != nil || n < 1 {
+				fmt.Fprintln(out, "numéro invalide")
+				continue
+			}
+			pending = n
+			if dev, ok := pick(); ok {
+				stop()
+				return dev, nil
+			}
+		case err := <-done:
+			if err != nil && ctx.Err() == nil {
+				return nearbyDevice{}, fmt.Errorf("recherche impossible : %w", err)
+			}
+			break scan
+		}
+	}
+	if ctx.Err() != nil {
+		return nearbyDevice{}, errAborted
+	}
+	for more := true; more; {
+		select {
+		case dev := <-found:
+			add(dev)
+		default:
+			more = false
+		}
+	}
+	stepf(r.a.verbose, "recherche : %d téléphone(s), %d appareil(s) de type inconnu", len(listed), len(unknown))
+	for _, u := range unknown {
+		show(u)
+	}
+	if dev, ok := pick(); ok {
+		return dev, nil
+	}
+	if len(listed) == 0 {
+		fmt.Fprintln(out, "Aucun téléphone trouvé.")
+		return nearbyDevice{}, nil
+	}
+	if eof {
+		return nearbyDevice{}, errAborted
+	}
+	for {
+		answer, err := r.ask.ask(ctx, "Numéro de ton téléphone (Entrée : aucun) : ")
+		if err != nil || answer == "" {
+			return nearbyDevice{}, err
+		}
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(listed) {
+			return listed[n-1], nil
+		}
+		fmt.Fprintln(out, "numéro invalide")
+	}
+}
+
+// pairOne pairs dev, the code being checked in the terminal. ok is false
+// when the pairing failed or was refused: nothing is left half paired.
+func (r *setupRun) pairOne(ctx context.Context, dev nearbyDevice) (ok bool, err error) {
+	out, mac := r.ask.out, r.a.show().mac(dev.Address)
+	fmt.Fprintf(out, "Appairage de %s (%s)… accepte la demande sur le téléphone.\n", cmpOr(dev.Name, "(sans nom)"), mac)
+	stepf(r.a.verbose, "appairage de %s", display{true}.mac(dev.Address))
+	shown := ""
+	prompts := pairPrompts{
+		confirm: func(ctx context.Context, passkey uint32) bool {
+			fmt.Fprintf(out, "Code d'appairage : %06d\n", passkey)
+			answer, err := r.ask.ask(ctx, "Le même code s'affiche-t-il sur le téléphone ? [o/N] ")
+			a := strings.ToLower(answer)
+			return err == nil && (a == "o" || a == "oui")
+		},
+		display: func(code string) {
+			if code != shown {
+				shown = code
+				fmt.Fprintf(out, "Saisis ce code sur le téléphone : %s\n", code)
+			}
+		},
+		ask: func(ctx context.Context) (string, bool) {
+			answer, err := r.ask.ask(ctx, "Code affiché par le téléphone : ")
+			return answer, err == nil && answer != ""
+		},
+	}
+	pctx, cancel := context.WithTimeout(ctx, setupPairTimeout)
+	err = r.bt.pair(pctx, dev.Address, prompts)
+	cancel()
+	switch {
+	case ctx.Err() != nil:
+		return false, errAborted
+	case err != nil:
+		fmt.Fprintf(out, "✗ appairage échoué ou refusé (%s) : rien n'est resté appairé\n", scrubAddresses(err.Error()))
+		return false, nil
+	}
+	fmt.Fprintln(out, "  ✓ téléphone appairé")
+	r.device = dev.Address
+	return true, nil
+}
+
+// report builds the report; on success it gives the next commands (FR-012).
+func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
+	rep := setupReport{Complete: firstMissing(conds) < 0, Conditions: conds}
+	if _, ok := st.find(r.device); ok {
+		rep.Device = r.device
+	}
+	if rep.Complete {
+		rep.Folders = r.folders
+		if rep.Folders == nil {
+			rep.Folders = []string{}
+		}
+		rep.Next = []string{"bsms send", "bsms inbox"}
+		if serveUnitInstalled() {
+			rep.Next = append(rep.Next, setupServeCmd)
+		}
+		if len(candidates(st)) > 1 {
+			rep.Next = append(rep.Next, "export BSMS_DEVICE="+r.device)
+		}
+	}
+	return rep
+}
+
+// serveUnitInstalled looks for the user unit of bsms serve (research R10).
+func serveUnitInstalled() bool {
+	if probes.unitDirs == nil {
+		return false
+	}
+	for _, dir := range probes.unitDirs() {
+		if _, err := os.Stat(filepath.Join(dir, setupServeUnit)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// userUnitDirs are the folders of the systemd user units.
+func userUnitDirs() []string {
+	dirs := []string{"/usr/lib/systemd/user", "/etc/systemd/user"}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".config", "systemd", "user"))
+	}
+	return dirs
+}
+
+// writeSetup writes the report for a human (contracts/cli.md).
+func writeSetup(w io.Writer, d display, r setupReport) {
+	st := humanStyles(w)
+	for _, c := range r.Conditions {
+		title := c.Title
+		switch {
+		case c.ID == condPhone && c.detail != "":
+			title += " : " + c.detail + " (" + d.mac(r.Device) + ")"
+		case c.detail != "" && c.ID == condAdapter:
+			title += " " + c.detail
+		case c.detail != "":
+			title += " (" + c.detail + ")"
+		}
+		var line string
+		switch c.Result {
+		case resultOK:
+			line = st.success.Render("✓ " + title)
+		case resultMissing:
+			line = st.warning.Render("✗ " + title + " : " + c.Hint)
+		case resultWarn:
+			line = st.warning.Render("! " + title + " : " + c.Hint)
+		default:
+			line = "· " + title + " (non vérifié)"
+		}
+		printHuman(w, line)
+	}
+	if !r.Complete {
+		return
+	}
+	printHuman(w)
+	printHuman(w, "Installation terminée. Essaie :")
+	printHuman(w, "  bsms send +687000001 \"Bonjour\"")
+	printHuman(w, "  bsms inbox")
+	for _, n := range r.Next {
+		switch {
+		case n == setupServeCmd:
+			printHuman(w, "Pour lancer bsms en arrière-plan (API locale, file traitée en continu) :")
+			printHuman(w, "  "+n)
+		case strings.HasPrefix(n, "export BSMS_DEVICE="):
+			printHuman(w, "Plusieurs téléphones compatibles : pour choisir celui-ci par défaut :")
+			printHuman(w, "  export BSMS_DEVICE="+d.mac(strings.TrimPrefix(n, "export BSMS_DEVICE=")))
+		}
+	}
+}

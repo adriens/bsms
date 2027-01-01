@@ -188,6 +188,8 @@ type aboutProbes struct {
 	procRoot    string
 	dbusBinDirs []string
 	buildInfo   func() (*debug.BuildInfo, bool)
+	rfkill      string          // radio blocks, for bsms setup
+	unitDirs    func() []string // systemd user units, for bsms setup
 }
 
 var probes = aboutProbes{
@@ -219,6 +221,8 @@ var probes = aboutProbes{
 	procRoot:    "/proc",
 	dbusBinDirs: []string{"/usr/bin", "/bin"},
 	buildInfo:   debug.ReadBuildInfo,
+	rfkill:      "/sys/class/rfkill",
+	unitDirs:    userUnitDirs,
 }
 
 // collectSnapshot reads every domain in parallel, within probes.timeout: a

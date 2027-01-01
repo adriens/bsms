@@ -143,7 +143,7 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 	pf.BoolVar(&opts.mask, "mask", envMask, "masque noms de famille, numéros et champs personnels à l'affichage (défaut : $BSMS_MASK) ; le JSON reste complet")
 
 	root.AddCommand(newSendCmd(a), newCheckCmd(a), newDevicesCmd(a), newQueueCmd(a),
-		newContactCmd(a), newGroupCmd(a), newInboxCmd(a), newEventsCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newCompatCmd(a), newVersionCmd(a))
+		newContactCmd(a), newGroupCmd(a), newInboxCmd(a), newEventsCmd(a), newConfigCmd(a), newServeCmd(a), newDemoCmd(a), newTUICmd(a), newAboutCmd(a), newCompatCmd(a), newSetupCmd(a), newVersionCmd(a))
 	return root
 }
 

@@ -102,8 +102,8 @@ temporaire, sans aucun effet réel.
 - [X] T027 [P] README.md : événements réseau, lignes « réseau » et « audio » de `about`, réglages `network.*`, section profil mains-libres (cause, libération par `bsms setup`, retour arrière), agnostique du bureau
 - [X] T028 [P] Aide des commandes : `events --help` (28 événements), `about`, `setup`, `config`
 - [X] T029 `gofmt`, `go vet`, `go test -p 1 ./...` et `CGO_ENABLED=0 go build`
-- [ ] T030 Expériences réelles en lecture seule (identifiants masqués) : UUID de `ConnectProfile` (AG ou HF), réponse COPS sans CMER, durée avant fermeture RFCOMM ; ajuster T010 si besoin
-- [ ] T031 Validation manuelle selon quickstart.md
+- [X] T030 Expériences réelles en lecture seule (identifiants masqués) : UUID de `ConnectProfile` (AG ou HF), réponse COPS sans CMER, durée avant fermeture RFCOMM ; ajuster T010 si besoin
+- [ ] T031 Validation manuelle selon quickstart.md — étapes 1 à 3 validées sur un vrai téléphone (2027-01-01 : libération, relevé `network_state`, ligne réseau, téléphone resté connecté) ; étapes 4 à 8 (musique 30 min, appels, mode avion, retour arrière, SSH) à faire à la main
 
 ## Phase 8 : Retours du premier essai réel
 

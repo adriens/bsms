@@ -22,7 +22,7 @@ BSMS_DB=~/.config/bsms/demo/bsms.db bsms inbox list
 ```
 
 Attendu : SMS reçus fictifs (carnet fictif, inconnus +6870000xx, « INFO », un « STOP »),
-onglet 6 « Reçus » de la console, carte « SMS reçus 24 h » sur `http://127.0.0.1:8090/dashboard`.
+onglet 6 « Reçus » de la console, carte « SMS reçus » (période du tableau de bord) sur `http://127.0.0.1:8090/dashboard`.
 
 ## 3. Téléphone réel (manuel, avec accord explicite — principe IV)
 

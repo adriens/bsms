@@ -161,6 +161,10 @@ func TestInboxStop(t *testing.T) {
 			t.Errorf("stop %s : %d %s", id, code, errOut)
 		}
 	}
+	if _, errOut, _ := e.run(f, nil, "inbox", "stop", "5", "--mask"); strings.Contains(errOut, "+687000099") ||
+		!strings.Contains(errOut, "expéditeur inconnu du carnet") {
+		t.Errorf("stop masqué : %s", errOut)
+	}
 }
 
 func TestInboxPurge(t *testing.T) {

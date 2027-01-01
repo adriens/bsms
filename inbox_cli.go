@@ -268,7 +268,7 @@ func newInboxStopCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop <id>",
 		Short: "Applique une demande de désinscription reçue : le contact refuse désormais les SMS",
-		Long: "Applique la demande de désinscription d'un SMS reçu (STOP, ARRET, DESINSCRIRE…) :\n" +
+		Long: "Applique la demande de désinscription d'un SMS reçu (STOP, ARRÊT, DÉSABONNER…) :\n" +
 			"le seul contact du carnet ayant ce numéro refuse désormais les SMS, depuis la date du\n" +
 			"SMS reçu. Expéditeur inconnu ou partagé par plusieurs contacts : rien n'est fait.\n" +
 			"Annuler : bsms contact edit <alias> --sms-opt-out=false.",

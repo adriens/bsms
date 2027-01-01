@@ -5,7 +5,7 @@ téléphone, numéros fictifs ; aucun nœud réel, aucun SMS réel).
 
 ## Banc sans matériel (TCP)
 
-Prérequis : le banc de #82 (commentaire « banc de test reproductible ») : `mesh-mqtt`,
+Prérequis : le banc décrit dans [`docs/mesh-banc.md`](../../docs/mesh-banc.md) : `mesh-mqtt`,
 `mesh-a` (127.0.0.1:4404, pour bsms), `mesh-b` (4403, pour l'appli Meshtastic du téléphone).
 
 1. `bsms config set mesh.node 127.0.0.1:4404`

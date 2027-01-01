@@ -78,13 +78,18 @@ func fullSnapshot() snapshot {
 		Inbox:     okPart(inboxInfo{Total: 12, Unread: 2}),
 		Serve:     okPart(serveInfo{Running: true, Port: 8080, Since: &since}),
 		Journal:   okPart(journalInfo{Events: 2149, LastSeq: 2149, LastEvent: "sent", LastAt: &last}),
+		Network: okPart(networkInfo{Enabled: true, networkState: &networkState{Service: true, Signal: 4,
+			Operator: "Démo Télécom", At: instant{last.Add(time.Minute)}}}),
+		Number: okPart(numberInfo{CountryCode: "+687", ISO3: "NCL", Number: "+687 00.••.••"}),
+		Audio: okPart(audioStack{Server: "PipeWire", ServerVersion: "1.6.2", Manager: "WirePlumber", ManagerVersion: "0.5.13",
+			Handsfree: handsfreeFree}),
 	}
 }
 
 func TestRenderAbout(t *testing.T) {
 	now := time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)
 	s := fullSnapshot()
-	keys := []string{"bsms", "interfaces", "système", "bureau", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "base", "file", "reçus",
+	keys := []string{"bsms", "interfaces", "système", "bureau", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "numéro", "réseau", "audio", "base", "file", "reçus",
 		"service", "journal", "licence", "liens"}
 	for _, width := range []int{40, 59, 60, 80, 200} {
 		for _, colored := range []bool{false, true} {
@@ -125,6 +130,9 @@ func TestRenderAbout(t *testing.T) {
 		"bluetooth  BlueZ 5.85 · hci0 allumé",
 		"obex       obexd démarrable à la demande",
 		"téléphone  Pixel de test · connecté · ▕████░▏╸ 76 % · +1 autres",
+		"numéro     +687 · NCL · +687 00.••.••",
+		"réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min",
+		"audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre",
 		"base       2,1 Mo · schéma 5 · démo · migrée au prochain usage · /srv/bsms/bsms.db",
 		"file       3 en attente · 0 en échec",
 		"reçus      12 · 2 non lus · relève désactivée (bsms config set inbox.enabled true)",
@@ -146,10 +154,39 @@ func TestRenderAbout(t *testing.T) {
 	s.Database = noPart[dbInfo](reasonBadDB)
 	s.Queue = noPart[queueInfo](reasonBadDB)
 	out = renderAbout(s, 200, display{masked: true}, styles{}, false, now)
-	for _, want := range []string{"bsms@linux\n", "système    —", "bureau     —", "base       base illisible", "file       —", "téléphone  téléphone masqué"} {
+	for _, want := range []string{"bsms@linux\n", "système    —", "bureau     —", "base       base illisible", "file       —", "réseau     —", "téléphone  téléphone masqué"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q absent de\n%s", want, out)
 		}
+	}
+}
+
+func TestNetworkRow(t *testing.T) {
+	now := time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)
+	at := func(ago time.Duration) instant { return instant{now.Add(-ago)} }
+	for _, c := range []struct {
+		n    networkInfo
+		want string
+	}{
+		{networkInfo{Enabled: true, networkState: &networkState{Service: true, Signal: 3, Roaming: true, Operator: "Opérateur", At: at(time.Minute)}},
+			"Opérateur · ▂▄▆_ 3/5 · itinérance · il y a 1 min"},
+		{networkInfo{Enabled: true, networkState: &networkState{At: at(4 * time.Minute)}}, "pas de réseau · il y a 4 min"},
+		{networkInfo{Enabled: true, Stale: true, networkState: &networkState{Service: true, Signal: 4, Operator: "Opérateur", At: at(3 * time.Hour)}},
+			"Opérateur · ▂▄▆█ 4/5 · ancien : il y a 3 h"},
+		{networkInfo{Enabled: true}, "lance bsms serve pour relever le réseau"},
+		{networkInfo{Enabled: true, Reason: netReserved, networkState: &networkState{Service: true, At: at(time.Hour)}},
+			"indisponible : profil mains-libres réservé (bsms setup)"},
+		{networkInfo{Enabled: true, Reason: netRefused}, "indisponible : le téléphone refuse (Réglages → Bluetooth → appels)"},
+		{networkInfo{Reason: netRefused}, "relevé désactivé (bsms config set network.enabled true)"},
+	} {
+		if got := networkRow(c.n, now); got != c.want {
+			t.Errorf("%+v : %q, attendu %q", c.n, got, c.want)
+		}
+	}
+	// --mask hides the phone, not the operator.
+	out := renderAbout(fullSnapshot(), 200, display{masked: true}, styles{}, false, now)
+	if !strings.Contains(out, "réseau     Démo Télécom") {
+		t.Errorf("opérateur masqué :\n%s", out)
 	}
 }
 

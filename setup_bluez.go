@@ -438,3 +438,16 @@ func (g *setupAgent) AuthorizeService(dev dbus.ObjectPath, _ string) *dbus.Error
 }
 
 var _ btSetup = dbusPhone{}
+
+func (p dbusPhone) isConnected(ctx context.Context, addr string) (bool, error) {
+	var ok bool
+	err := withDevice(ctx, addr, func(bus *dbus.Conn, _, dev dbus.ObjectPath) error {
+		v, err := bus.Object(bluezService, dev).GetProperty("org.bluez.Device1.Connected")
+		if err != nil {
+			return err
+		}
+		ok, _ = v.Value().(bool)
+		return nil
+	})
+	return ok, err
+}

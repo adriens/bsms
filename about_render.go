@@ -123,15 +123,6 @@ func aboutHeader(s snapshot) string {
 }
 
 func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, string) string) []aboutRow {
-	dot := func(parts ...string) string {
-		var kept []string
-		for _, p := range parts {
-			if p != "" {
-				kept = append(kept, p)
-			}
-		}
-		return strings.Join(kept, " · ")
-	}
 	reason := func(ok bool, why string) string {
 		if !ok && why == "" {
 			return "—"
@@ -202,6 +193,30 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		phone = dot(name, map[bool]string{true: "connecté", false: "déconnecté"}[v.Connected], battery, others)
 	}
 	rows = append(rows, aboutRow{"téléphone", phone})
+	number := reason(false, s.Number.reason)
+	if s.Number.ok {
+		v := s.Number.v
+		if d.masked {
+			v.Number = ""
+		}
+		if number = dot(v.CountryCode, v.ISO3, v.Number); number == "" {
+			number = "non réglé : bsms config set phone.number"
+		}
+	} else if !s.Database.ok {
+		number = "—"
+	}
+	rows = append(rows, aboutRow{"numéro", number})
+	network := reason(false, s.Network.reason)
+	if s.Database.ok && s.Network.ok {
+		network = networkRow(s.Network.v, now)
+	} else if !s.Database.ok {
+		network = "—"
+	}
+	audio := reason(false, s.Audio.reason)
+	if s.Audio.ok {
+		audio = audioRow(s.Audio.v)
+	}
+	rows = append(rows, aboutRow{"réseau", network}, aboutRow{"audio", audio})
 
 	// Without a database, only the base line says why; the others show "—".
 	dbOK := s.Database.ok
@@ -279,6 +294,53 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		aboutRow{"", "docker pull " + b.Docker},
 	)
 	return rows
+}
+
+// dot joins the non-empty parts of a line with " · ".
+func dot(parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
+}
+
+// audioRow is the « audio » line of about: the server, its session manager
+// and whether the hands-free profile is left to bsms.
+func audioRow(a audioStack) string {
+	if a.Server == "" && a.Manager == "" {
+		return "aucun serveur audio"
+	}
+	hf := map[string]string{handsfreeFree: "mains-libres libre", handsfreeReserved: "mains-libres réservé"}[a.Handsfree]
+	return dot(strings.TrimSpace(a.Server+" "+a.ServerVersion), strings.TrimSpace(a.Manager+" "+a.ManagerVersion), hf)
+}
+
+// networkRow is the « réseau » line of about (contracts/cli.md); the operator
+// is not masked: it says nothing of the owner.
+func networkRow(n networkInfo, now time.Time) string {
+	switch {
+	case !n.Enabled:
+		return "relevé désactivé (bsms config set network.enabled true)"
+	case n.Reason != "":
+		return "indisponible : " + networkCauseText(n.Reason)
+	case n.networkState == nil:
+		return "lance bsms serve pour relever le réseau"
+	}
+	st := n.networkState
+	age := "il y a " + ageText(now.Sub(st.At.Time))
+	if n.Stale {
+		age = "ancien : " + age
+	}
+	if !st.Service {
+		return dot("pas de réseau", age)
+	}
+	roaming := ""
+	if st.Roaming {
+		roaming = "itinérance"
+	}
+	return dot(st.Operator, signalBars(st.Signal)+" "+strconv.Itoa(st.Signal)+"/5", roaming, age)
 }
 
 var (

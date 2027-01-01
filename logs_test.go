@@ -28,17 +28,14 @@ func TestLogSink(t *testing.T) {
 
 	buf.Reset()
 	pretty := newLogSink(&buf, true)
-	pretty.day = "2026-12-30"
 	pretty.request("GET", "/health", 200, time.Millisecond)
-	pretty.warn("écoute sur [::1] impossible")
+	pretty.event(event{Time: instant{at}, Event: "phone_back"})
 	got := squeeze(stripANSI(buf.String()))
-	for _, want := range []string{"── " + time.Now().Format(time.DateOnly) + " ──", "INFO GET /health 200 1ms",
-		"WARN écoute sur [::1] impossible"} {
+	// Every line carries its ISO date and time.
+	for _, want := range []string{time.Now().Format(time.DateOnly) + " ", "INFO GET /health 200 1ms",
+		at.Local().Format(time.DateTime) + " INFO"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sortie sans %q :\n%s", want, got)
 		}
-	}
-	if strings.Count(got, "──") != 2 {
-		t.Errorf("date répétée :\n%s", got)
 	}
 }

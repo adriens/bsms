@@ -200,7 +200,9 @@ CREATE INDEX event_at ON event (at);
 CREATE INDEX event_sms ON event (sms_id) WHERE sms_id IS NOT NULL;
 CREATE INDEX event_ref ON event (ref) WHERE ref IS NOT NULL;
 CREATE INDEX event_inbox ON event (inbox_id) WHERE inbox_id IS NOT NULL;
-` + backfillEvents}
+` + backfillEvents, `
+ALTER TABLE event ADD COLUMN network TEXT;
+`}
 
 // backfillEvents records one outcome event per finished SMS without one, in
 // the order they finished (research R9): once in migration 6, and after the
@@ -277,7 +279,7 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 		}
 	}
 	if st.schema >= 6 { // older schemas: only the tests of the migrations
-		if st.addEvent, err = db.Prepare(insertEventSQL); err != nil {
+		if st.addEvent, err = db.Prepare(insertEventSQL(st.schema)); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("base de la file illisible : %w", err)
 		}

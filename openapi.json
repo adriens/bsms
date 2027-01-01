@@ -958,6 +958,45 @@
               }
             }
           },
+          "network": {
+            "type": "object",
+            "description": "Relevé du réseau du téléphone par serve (toutes les network.interval).",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "last_read": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "last_error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "reserved",
+                  "refused",
+                  "unreachable",
+                  null
+                ],
+                "description": "Cause du dernier échec : profil mains-libres réservé, refusé par le téléphone, téléphone injoignable."
+              },
+              "state": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NetworkState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "events": {
             "type": "object",
             "description": "Dernier événement consigné : point de départ d'un suivi (`GET /events?after=`).",
@@ -1094,7 +1133,13 @@
           "inbox_unread_restored",
           "inbox_pruned",
           "inbox_purged",
-          "opt_out_applied"
+          "opt_out_applied",
+          "network_state",
+          "network_lost",
+          "network_back",
+          "network_changed",
+          "battery_low",
+          "network_unavailable"
         ]
       },
       "EventLevel": {
@@ -1183,6 +1228,9 @@
           "events": {
             "type": "integer",
             "description": "Nombre d'événements effacés (history_pruned)."
+          },
+          "network": {
+            "$ref": "#/components/schemas/NetworkState"
           }
         }
       },
@@ -1216,6 +1264,48 @@
           "simulation": {
             "type": "boolean",
             "description": "Présent en démo."
+          }
+        }
+      },
+      "NetworkState": {
+        "type": "object",
+        "description": "État du réseau mobile lu par le profil mains-libres (jamais d'état d'appel, de numéro ni d'adresse).",
+        "required": [
+          "service",
+          "signal",
+          "roaming",
+          "at"
+        ],
+        "properties": {
+          "service": {
+            "type": "boolean",
+            "description": "Réseau mobile présent."
+          },
+          "signal": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "0 sans service."
+          },
+          "roaming": {
+            "type": "boolean",
+            "description": "Itinérance."
+          },
+          "operator": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Nom court de l'opérateur, absent s'il est inconnu."
+          },
+          "battery": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Batterie du téléphone en %."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Heure du relevé."
           }
         }
       }

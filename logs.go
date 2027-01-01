@@ -46,14 +46,12 @@ type logSink struct {
 	pretty bool
 	st     styles
 	text   slog.Handler
-	day    string
 	prefix string // starts every line: "démo · " in bsms demo
 	self   string // origin of the writer: the others are named on each line
 }
 
 func newLogSink(w io.Writer, pretty bool) *logSink {
-	l := &logSink{w: w, out: colorprofile.NewWriter(w, os.Environ()), pretty: pretty, st: humanStyles(w),
-		day: time.Now().Format(time.DateOnly)}
+	l := &logSink{w: w, out: colorprofile.NewWriter(w, os.Environ()), pretty: pretty, st: humanStyles(w)}
 	l.text = slog.NewTextHandler(w, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 		if a.Key == slog.TimeKey {
 			return slog.String(a.Key, a.Value.Time().Format(time.RFC3339))
@@ -82,11 +80,7 @@ func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs 
 		l.text.Handle(context.Background(), r)
 		return
 	}
-	if day := at.Format(time.DateOnly); day != l.day {
-		l.day = day
-		fmt.Fprintln(l.out, l.prefix+l.st.border.Render("── "+day+" ──"))
-	}
-	fmt.Fprintln(l.out, l.prefix+l.st.disconnected.Render(at.Format(time.TimeOnly))+"  "+
+	fmt.Fprintln(l.out, l.prefix+l.st.disconnected.Render(at.Format(time.DateTime))+"  "+
 		levelColors[level].Render(levelNames[level])+"  "+pretty)
 }
 
@@ -136,6 +130,9 @@ func (l *logSink) event(e event) {
 	if e.Cause != "" {
 		attrs = append(attrs, slog.String("cause", e.Cause))
 	}
+	if e.Network != nil {
+		attrs = append(attrs, slog.String("network", e.Network.summary()))
+	}
 	if e.RetryIn != "" {
 		attrs = append(attrs, slog.String("retry_in", e.RetryIn))
 	}
@@ -155,18 +152,22 @@ func eventText(e event, st styles, self string) string {
 	label := eventSymbol(e.Event) + " " + eventLabel(e.Event)
 	label += strings.Repeat(" ", max(eventLabelWidth-ansi.StringWidth(label), 0))
 	switch e.Event {
-	case "sent", "phone_back":
+	case "sent", "phone_back", "network_back":
 		label = st.success.Render(label)
-	case "rejected", "unknown", "connect_failed", "inbox_failed":
+	case "rejected", "unknown", "connect_failed", "inbox_failed", "network_lost", "battery_low", "network_unavailable":
 		label = st.warning.Render(label)
 	}
 	parts := []string{label}
 	if s := eventSubject(e); s != "" {
 		parts = append(parts, s)
-	} else if !isInboxEvent(e.Event) {
+	} else if e.Network != nil {
+		parts = append(parts, e.Network.summary())
+	} else if !isInboxEvent(e.Event) && !isNetworkEvent(e.Event) {
 		parts = append(parts, "file "+e.Queue)
 	}
-	if e.Cause != "" {
+	if e.Event == "network_unavailable" {
+		parts = append(parts, networkCauseText(e.Cause))
+	} else if e.Cause != "" {
 		parts = append(parts, e.Cause)
 	}
 	if e.RetryIn != "" {
@@ -196,6 +197,11 @@ func eventSubject(e event) string {
 		return fmt.Sprintf("%d SMS", e.Count)
 	}
 	return ""
+}
+
+// isNetworkEvent tells the events of the phone state, which have no queue.
+func isNetworkEvent(name string) bool {
+	return strings.HasPrefix(name, "network_") || name == "battery_low"
 }
 
 // isInboxEvent tells the events of the reception, which have no queue.

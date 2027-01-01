@@ -159,12 +159,16 @@ func newAboutCmd(a *app) *cobra.Command {
 		Short: "Présente bsms et son état : système, Bluetooth, téléphone, file, service",
 		Long: "Présente bsms façon fastfetch : le logo, puis une ligne par information locale :\n" +
 			"version et build, système (distribution et noyau), bureau et type de session, pile Bluetooth (BlueZ et adaptateur, obexd, bus D-Bus,\n" +
-			"bibliothèque godbus), téléphone retenu (connecté, jauge de batterie si BlueZ la connaît),\n" +
+			"bibliothèque godbus), téléphone retenu (connecté, jauge de batterie si BlueZ la connaît) et son numéro,\n" +
+			"réseau du téléphone (dernier relevé de bsms serve : opérateur, signal, itinérance),\n" +
+			"audio (PipeWire ou PulseAudio, WirePlumber, profil mains-libres libre ou réservé),\n" +
 			"base, file, SMS reçus, service bsms serve, journal, licence et liens.\n\n" +
 			"Tout est lu localement, en moins d'une seconde : rien n'est envoyé, la commande ne\n" +
 			"contacte ni le téléphone ni le réseau, ne crée ni ne modifie la base, et réussit même si\n" +
-			"une information manque (« — » ou un conseil). Seuls des nombres sont lus : aucun numéro\n" +
-			"ni texte de SMS. --mask cache l'utilisateur, la machine et le téléphone ; --json ajoute\n" +
+			"une information manque (« — » ou un conseil). Aucun texte de SMS ni numéro en clair : la\n" +
+			"ligne numéro donne l'indicatif, le pays (ISO 3166-1 alpha-3) et le numéro du téléphone\n" +
+			"masqué au format de son pays (+687 84.••.••, réglages phone.number et country). --mask\n" +
+			"cache le téléphone et ce numéro (pas l'opérateur ni le pays) ; --json ajoute\n" +
 			"une partie par domaine (available, reason) aux champs de bsms version.",
 		Example: "  bsms about\n  bsms about --json\n  bsms about --mask\n  bsms about | cat",
 		Args:    usageArgs(cobra.NoArgs),
@@ -173,6 +177,9 @@ func newAboutCmd(a *app) *cobra.Command {
 			collect := func() snapshot {
 				s := collectSnapshot(cmd.Context(), a.phone, a.opts.device, dbPath)
 				s.Masked = a.opts.mask
+				if s.Masked {
+					s.Number.v.Number = ""
+				}
 				return s
 			}
 			if a.opts.json {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -22,7 +23,8 @@ var eventNames = []string{
 	"started", "stopped", "enqueued", "sent", "rejected", "unknown", "expired", "cancelled",
 	"priority_changed", "replayed", "deleted", "queue_purged", "history_pruned", "connect_failed",
 	"phone_back", "sms_received", "inbox_fetched", "inbox_failed", "inbox_unread_restored",
-	"inbox_pruned", "inbox_purged", "opt_out_applied",
+	"inbox_pruned", "inbox_purged", "opt_out_applied", "network_state", "network_lost", "network_back",
+	"network_changed", "battery_low", "network_unavailable",
 }
 
 var eventKinds = map[string]eventKind{
@@ -48,6 +50,12 @@ var eventKinds = map[string]eventKind{
 	"inbox_pruned":          {"SMS reçus effacés", "info", "⌫"},
 	"inbox_purged":          {"SMS reçus purgés", "warn", "⌫"},
 	"opt_out_applied":       {"désinscription", "warn", "⊘"},
+	"network_state":         {"état du réseau", "info", "◉"},
+	"network_lost":          {"réseau perdu", "warn", "⊗"},
+	"network_back":          {"réseau retrouvé", "info", "↻"},
+	"network_changed":       {"réseau changé", "info", "⇄"},
+	"battery_low":           {"batterie faible", "warn", "▁"},
+	"network_unavailable":   {"réseau illisible", "warn", "⚠"},
 }
 
 // eventLabel is the French label of an event, its name if unknown.
@@ -262,14 +270,38 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 			smsID = e.ID
 		}
 	}
-	err := tx.Stmt(st.addEvent).QueryRow(ts(e.Time.Time), e.Source, e.Event, e.Level, e.Queue, smsID, inboxID, nullInt(e.Ref), nullable(e.Priority),
-		nullable(e.State), nullInt(int64(e.Count)), nullInt(int64(e.Events)), nullable(e.Cause),
-		nullable(e.RetryIn)).Scan(&e.Seq)
+	args := []any{ts(e.Time.Time), e.Source, e.Event, e.Level, e.Queue, smsID, inboxID, nullInt(e.Ref),
+		nullable(e.Priority), nullable(e.State), nullInt(int64(e.Count)), nullInt(int64(e.Events)), nullable(e.Cause),
+		nullable(e.RetryIn)}
+	if st.schema >= 7 {
+		args = append(args, networkJSON(e.Network))
+	}
+	err := tx.Stmt(st.addEvent).QueryRow(args...).Scan(&e.Seq)
 	return e, err
 }
 
-const insertEventSQL = `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+// insertEventSQL inserts an event; the schema 6, only seen by the tests of
+// the migrations, has no network column.
+func insertEventSQL(schema int) string {
+	if schema < 7 {
+		return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
 	state, count, events, cause, retry_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
+	}
+	return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	state, count, events, cause, retry_in, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
+}
+
+// networkJSON is the stored network state, NULL without one.
+func networkJSON(s *networkState) any {
+	if s == nil {
+		return nil
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil
+	}
+	return string(b)
+}
 
 // cleanCause removes any number or Bluetooth address and bounds the length
 // (research R13).
@@ -289,7 +321,7 @@ func nullInt(n int64) any {
 }
 
 const eventColumns = `seq, at, source, name, level, queue, sms_id, inbox_id, ref, priority, state, count, events,
-	cause, retry_in`
+	cause, retry_in, network`
 
 func scanEvent(row scanner) (event, error) {
 	var (
@@ -299,9 +331,10 @@ func scanEvent(row scanner) (event, error) {
 		prio, state         sql.NullString
 		count, evs          sql.NullInt64
 		cause, retryIn      sql.NullString
+		network             sql.NullString
 	)
 	err := row.Scan(&e.Seq, &at, &e.Source, &e.Event, &e.Level, &e.Queue, &smsID, &inboxID, &ref, &prio, &state,
-		&count, &evs, &cause, &retryIn)
+		&count, &evs, &cause, &retryIn, &network)
 	if err != nil {
 		return e, err
 	}
@@ -315,6 +348,12 @@ func scanEvent(row scanner) (event, error) {
 	e.Ref, e.Priority, e.State = ref.Int64, prio.String, state.String
 	e.Count, e.Events = int(count.Int64), int(evs.Int64)
 	e.Cause, e.RetryIn = cause.String, retryIn.String
+	if network.Valid {
+		var n networkState
+		if json.Unmarshal([]byte(network.String), &n) == nil {
+			e.Network = &n
+		}
+	}
 	return e, nil
 }
 

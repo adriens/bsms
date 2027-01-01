@@ -237,6 +237,58 @@ func TestAboutBuses(t *testing.T) {
 	}
 }
 
+// about reads the network from the journal, never from the phone (SC-003).
+func TestAboutNetwork(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.open().Close()
+	m := decode(t, e.mustRun(f, nil, "about", "--json"))
+	if n := part2map(t, m, "network"); n["available"] != true || n["enabled"] != true || n["service"] != nil {
+		t.Errorf("network sans relevé : %v", n)
+	}
+
+	e.clock.t = time.Now().Add(-time.Minute)
+	st := e.open()
+	battery := 80
+	s := networkState{Service: true, Signal: 4, Operator: "Démo Télécom", Battery: &battery, At: instant{e.clock.now()}}
+	if _, err := st.record(event{Event: "network_state", Network: &s}); err != nil {
+		t.Fatal(err)
+	}
+	m = decode(t, e.mustRun(f, nil, "about", "--json"))
+	n := part2map(t, m, "network")
+	if n["service"] != true || n["signal"] != float64(4) || n["operator"] != "Démo Télécom" || n["battery"] != float64(80) ||
+		n["stale"] != nil || n["reason"] != nil {
+		t.Errorf("network : %v", n)
+	}
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "Démo Télécom · ▂▄▆█ 4/5 · il y a") {
+		t.Errorf("ligne réseau : %q", out)
+	}
+
+	if _, err := st.record(event{Event: "network_unavailable", Cause: netReserved}); err != nil {
+		t.Fatal(err)
+	}
+	if n := part2map(t, decode(t, e.mustRun(f, nil, "about", "--json")), "network"); n["reason"] != netReserved || n["service"] != true {
+		t.Errorf("network indisponible : %v", n)
+	}
+
+	e.clock.t = time.Now().Add(-time.Hour)
+	s.At = instant{e.clock.now()}
+	if _, err := st.record(event{Event: "network_lost", Network: &s}); err != nil {
+		t.Fatal(err)
+	}
+	if n := part2map(t, decode(t, e.mustRun(f, nil, "about", "--json")), "network"); n["stale"] != true || n["reason"] != nil {
+		t.Errorf("network ancien : %v", n)
+	}
+	if f.opened != 0 {
+		t.Errorf("about a ouvert le téléphone %d fois", f.opened)
+	}
+
+	e.mustRun(f, nil, "config", "set", "network.enabled", "false")
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "relevé désactivé") {
+		t.Errorf("relevé désactivé absent : %q", out)
+	}
+}
+
 // A database from before the inbox and the journal (schema 4) is read as is:
 // no migration, the missing parts stay empty.
 func TestAboutOldSchema(t *testing.T) {
@@ -352,5 +404,38 @@ func TestAboutHidesLoginAndHost(t *testing.T) {
 				t.Errorf("%v : %q visible dans %q", args, secret, out)
 			}
 		}
+	}
+}
+
+// about shows the calling code, the ISO 3166-1 alpha-3 country and the
+// number of the phone in the format of its country, masked after its first
+// two digits; --mask keeps only the country.
+func TestAboutNumber(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "config", "set", "inbox.enabled", "false")
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "numéro     non réglé : bsms config set phone.number") {
+		t.Errorf("non réglé :\n%s", out)
+	}
+	e.mustRun(f, nil, "config", "set", "country", "+1")
+	probes.zoneCountry = func() string { return "CA" }
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "numéro     +1 · CAN\n") {
+		t.Errorf("indicatif seul :\n%s", out)
+	}
+	e.mustRun(f, nil, "config", "set", "phone.number", "+687000042")
+	out := e.mustRun(f, nil, "about")
+	if !strings.Contains(out, "numéro     +687 · NCL · +687 00.••.••\n") || strings.Contains(out, "0042") {
+		t.Errorf("numéro :\n%s", out)
+	}
+	if out := e.mustRun(f, nil, "about", "--mask"); !strings.Contains(out, "numéro     +687 · NCL\n") {
+		t.Errorf("--mask :\n%s", out)
+	}
+	js := e.mustRun(f, nil, "about", "--json")
+	if !strings.Contains(js, `"number":{"available":true,"country_code":"+687","iso3":"NCL","number":"+687 00.••.••"}`) ||
+		strings.Contains(js, "0042") {
+		t.Errorf("--json :\n%s", js)
+	}
+	if js := e.mustRun(f, nil, "about", "--json", "--mask"); strings.Contains(js, "00.••") {
+		t.Errorf("--json --mask :\n%s", js)
 	}
 }

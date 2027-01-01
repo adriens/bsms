@@ -271,6 +271,13 @@ func (l *inboxLoop) tick(ctx context.Context) {
 	}
 }
 
+// now makes the next tick fetch, whatever the interval.
+func (l *inboxLoop) now() {
+	l.mu.Lock()
+	l.next = time.Time{}
+	l.mu.Unlock()
+}
+
 // loop fetches until ctx is done, for serve --no-poll which has no
 // sending loop.
 func (l *inboxLoop) loop(ctx context.Context, every time.Duration) {

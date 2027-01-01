@@ -85,6 +85,14 @@ type phoneInfo struct {
 	SelectedBy string `json:"selected_by"`
 }
 
+// numberInfo is the country and the number of the phone (settings country
+// and phone.number): the number is only ever given masked, "+687 84 ••••".
+type numberInfo struct {
+	CountryCode string `json:"country_code,omitempty"`
+	ISO3        string `json:"iso3,omitempty"` // ISO 3166-1 alpha-3
+	Number      string `json:"number,omitempty"`
+}
+
 type dbInfo struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
@@ -119,6 +127,18 @@ type journalInfo struct {
 	LastAt    *time.Time `json:"last_at,omitempty"`
 }
 
+// networkInfo is the last network state recorded by serve (research R9):
+// about never contacts the phone for it.
+type networkInfo struct {
+	Enabled bool `json:"enabled"`
+	*networkState
+	// Stale is set when the state is older than three periods.
+	Stale bool `json:"stale,omitempty"`
+	// Reason is the cause of the last failed reading, when it follows the
+	// last state: reserved, refused or unreachable.
+	Reason string `json:"reason,omitempty"`
+}
+
 // snapshot is the local state read by bsms about in one pass (research R1,
 // R10): the build fields stay at the root, one part per domain is added.
 type snapshot struct {
@@ -130,11 +150,14 @@ type snapshot struct {
 	Obex       part[obexInfo]    `json:"obex"`
 	DBus       part[dbusInfo]    `json:"dbus"`
 	Phone      part[phoneInfo]   `json:"phone"`
+	Number     part[numberInfo]  `json:"number"`
 	Database   part[dbInfo]      `json:"database"`
 	Queue      part[queueInfo]   `json:"queue"`
 	Inbox      part[inboxInfo]   `json:"inbox"`
 	Serve      part[serveInfo]   `json:"serve"`
 	Journal    part[journalInfo] `json:"journal"`
+	Network    part[networkInfo] `json:"network"`
+	Audio      part[audioStack]  `json:"audio"`
 }
 
 const (
@@ -191,6 +214,10 @@ type aboutProbes struct {
 	buildInfo   func() (*debug.BuildInfo, bool)
 	rfkill      string          // radio blocks, for bsms setup
 	unitDirs    func() []string // systemd user units, for bsms setup
+	// userSystemd and restartAudio free the hands-free profile in bsms setup.
+	userSystemd  func() bool
+	restartAudio func(ctx context.Context) error
+	zoneCountry  func() string // country of the time zone, for bsms setup
 }
 
 var probes = aboutProbes{
@@ -211,13 +238,16 @@ var probes = aboutProbes{
 		}
 		return sb.String()
 	},
-	bluetoothd:  []string{"/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd", ""},
-	buses:       probeBuses,
-	procRoot:    "/proc",
-	dbusBinDirs: []string{"/usr/bin", "/bin"},
-	buildInfo:   debug.ReadBuildInfo,
-	rfkill:      "/sys/class/rfkill",
-	unitDirs:    userUnitDirs,
+	bluetoothd:   []string{"/usr/libexec/bluetooth/bluetoothd", "/usr/lib/bluetooth/bluetoothd", ""},
+	buses:        probeBuses,
+	procRoot:     "/proc",
+	dbusBinDirs:  []string{"/usr/bin", "/bin"},
+	buildInfo:    debug.ReadBuildInfo,
+	rfkill:       "/sys/class/rfkill",
+	unitDirs:     userUnitDirs,
+	userSystemd:  hasUserSystemd,
+	restartAudio: restartWireplumber,
+	zoneCountry:  zoneCountry,
 }
 
 // collectSnapshot reads every domain in parallel, within probes.timeout: a
@@ -228,9 +258,10 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 	s := snapshot{buildInfo: currentBuild(), License: licenseID, Interfaces: interfaces,
 		System: noPart[sysInfo](reasonLate), Bluetooth: noPart[btStack](reasonLate),
 		Obex: noPart[obexInfo](reasonLate), DBus: noPart[dbusInfo](reasonLate),
-		Phone: noPart[phoneInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
+		Phone: noPart[phoneInfo](reasonLate), Number: noPart[numberInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
 		Queue: noPart[queueInfo](reasonLate), Inbox: noPart[inboxInfo](reasonLate),
-		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate)}
+		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate),
+		Network: noPart[networkInfo](reasonLate), Audio: noPart[audioStack](reasonLate)}
 	var bluez string
 	tasks := []func() func(*snapshot){
 		func() func(*snapshot) {
@@ -250,10 +281,15 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 			return func(s *snapshot) { s.Obex, s.DBus = obex, bus }
 		},
 		func() func(*snapshot) {
+			a := readAudio(ctx)
+			return func(s *snapshot) { s.Audio = okPart(a) }
+		},
+		func() func(*snapshot) {
 			var d snapshot
 			readDatabase(ctx, dbPath, &d)
 			return func(s *snapshot) {
 				s.Database, s.Queue, s.Inbox, s.Serve, s.Journal = d.Database, d.Queue, d.Inbox, d.Serve, d.Journal
+				s.Network, s.Number = d.Network, d.Number
 			}
 		},
 	}
@@ -271,6 +307,14 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 	}
 	if s.Bluetooth.ok {
 		s.Bluetooth.v.Version = bluez
+	}
+	if n := s.Network.v; s.Audio.ok && s.Network.ok {
+		switch {
+		case n.Reason == netReserved:
+			s.Audio.v.Handsfree = handsfreeReserved
+		case n.Reason == "" && n.networkState != nil:
+			s.Audio.v.Handsfree = handsfreeFree
+		}
 	}
 	return s
 }
@@ -490,6 +534,7 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	fail := func(reason string) {
 		s.Database, s.Queue, s.Inbox = noPart[dbInfo](reason), noPart[queueInfo](reason), noPart[inboxInfo](reason)
 		s.Serve, s.Journal = noPart[serveInfo](reason), noPart[journalInfo](reason)
+		s.Network, s.Number = noPart[networkInfo](reason), noPart[numberInfo](reason)
 	}
 	if path == "" {
 		fail(reasonNoDB)
@@ -600,6 +645,56 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	}
 	s.Database, s.Queue, s.Inbox = okPart(info), okPart(q), okPart(in)
 	s.Serve, s.Journal = okPart(sv), okPart(j)
+	s.Network = okPart(readNetworkInfo(ctx, tx, info.Schema, tables["event"]))
+	s.Number = okPart(readNumberInfo(tx))
+}
+
+// readNumberInfo reads the settings phone.number and country: the number,
+// when valid, gives its calling code and country, else the setting does.
+func readNumberInfo(tx *sql.Tx) numberInfo {
+	code, _ := getSetting(tx, "country")
+	number, _ := getSetting(tx, phoneNumberS)
+	if shown, cc, country, ok := formatNumber(number); ok {
+		return numberInfo{CountryCode: cc, ISO3: country, Number: maskFormatted(shown, cc)}
+	}
+	n := numberInfo{CountryCode: code}
+	if code != "" {
+		zone := ""
+		if probes.zoneCountry != nil {
+			zone = probes.zoneCountry()
+		}
+		n.ISO3 = numberCountry(code, zone)
+	}
+	return n
+}
+
+// readNetworkInfo reads the last network state of the journal and the failed
+// reading that follows it, if any; a database older than schema 7 has none.
+func readNetworkInfo(ctx context.Context, tx *sql.Tx, schema int, events bool) networkInfo {
+	c, err := readNetworkConfig(tx)
+	if err != nil {
+		c = networkConfig{Enabled: true, Interval: defaultNetworkInterval}
+	}
+	n := networkInfo{Enabled: c.Enabled}
+	if !events || schema < 7 {
+		return n
+	}
+	var seq int64
+	var raw string
+	if tx.QueryRowContext(ctx, `SELECT seq, network FROM event WHERE network IS NOT NULL
+		ORDER BY seq DESC LIMIT 1`).Scan(&seq, &raw) == nil {
+		var st networkState
+		if json.Unmarshal([]byte(raw), &st) == nil {
+			n.networkState = &st
+			n.Stale = time.Since(st.At.Time) > 3*c.Interval
+		}
+	}
+	var cause sql.NullString
+	if tx.QueryRowContext(ctx, `SELECT cause FROM event WHERE name = 'network_unavailable' AND seq > ?
+		ORDER BY seq DESC LIMIT 1`, seq).Scan(&cause) == nil {
+		n.Reason = cause.String
+	}
+	return n
 }
 
 func parseAt(s string) *time.Time {

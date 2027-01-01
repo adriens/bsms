@@ -109,10 +109,9 @@ func newEventsCmd(a *app) *cobra.Command {
 				printHuman(a.stdout, "aucun événement")
 				return nil
 			}
-			today := st.now().Local().Format(time.DateOnly)
 			st2 := humanStyles(a.stdout)
 			for _, e := range list {
-				fmt.Fprintln(a.stdout, eventRow(e, st2, today))
+				fmt.Fprintln(a.stdout, eventRow(e, st2))
 			}
 			return nil
 		})
@@ -140,7 +139,7 @@ func (a *app) followEvents(ctx context.Context, st *store, f eventFilter) error 
 			if a.opts.json {
 				printJSONLine(a.stdout, e)
 			} else {
-				fmt.Fprintln(a.stdout, eventRow(e, styles, time.Now().Local().Format(time.DateOnly)))
+				fmt.Fprintln(a.stdout, eventRow(e, styles))
 			}
 		}
 	}
@@ -161,12 +160,8 @@ func (a *app) followEvents(ctx context.Context, st *store, f eventFilter) error 
 
 // eventRow is one line of bsms events: date, level, origin, then the event
 // as in the log (contracts/cli.md).
-func eventRow(e event, st styles, today string) string {
-	l := e.Time.Local()
-	when := l.Format("02/01 15:04:05")
-	if l.Format(time.DateOnly) == today {
-		when = "      " + l.Format("15:04:05")
-	}
+func eventRow(e event, st styles) string {
+	when := e.Time.Local().Format(time.DateTime)
 	level := eventLevel(e.Event)
 	return st.disconnected.Render(when) + "  " + levelColors[level].Render(levelNames[level]) + "  " +
 		padRight(sourceLabel(e.Source), 8) + " " + eventText(e, st, e.Source)

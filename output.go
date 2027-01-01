@@ -46,25 +46,6 @@ func usagef(format string, a ...any) error {
 	return usageError{fmt.Errorf(format, a...)}
 }
 
-// sendError carries the details of a send whose outcome is not "accepted".
-type sendError struct {
-	err    error
-	result string // "refused" or "unknown"
-	sendDetails
-}
-
-func (e sendError) Error() string { return e.err.Error() }
-func (e sendError) Unwrap() error { return e.err }
-
-type sendDetails struct {
-	Device   string  `json:"device"`
-	Alias    string  `json:"alias,omitempty"`
-	Name     *string `json:"name,omitempty"`
-	Number   string  `json:"number"`
-	Encoding string  `json:"encoding"`
-	Segments int     `json:"segments"`
-}
-
 func exitCode(err error) int {
 	var ue usageError
 	switch {
@@ -114,15 +95,6 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			}{err.Error(), exitCode(err), pe.sum})
 			return
 		}
-		var gr groupSendError
-		if errors.As(err, &gr) {
-			printJSON(stdout, struct {
-				Error string `json:"error"`
-				Code  int    `json:"code"`
-				groupReport
-			}{err.Error(), exitCode(err), gr.report})
-			return
-		}
 		var sr setupError
 		if errors.As(err, &sr) {
 			printJSON(stdout, struct {
@@ -145,17 +117,10 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			Error       string   `json:"error"`
 			Code        int      `json:"code"`
 			Suggestions []string `json:"suggestions,omitempty"`
-			Result      string   `json:"result,omitempty"`
-			*sendDetails
 		}{Error: err.Error(), Code: exitCode(err)}
 		var nf notFoundError
 		if errors.As(err, &nf) {
 			out.Error, out.Suggestions = nf.message(), nf.suggestions
-		}
-		var se sendError
-		if errors.As(err, &se) {
-			out.Result = se.result
-			out.sendDetails = &se.sendDetails
 		}
 		printJSON(stdout, out)
 	}

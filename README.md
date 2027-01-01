@@ -216,10 +216,29 @@ bsms send +33639980001 "Bonjour"          # tout pays, au format international
 bsms send "+44 7700 900001" "Hello"       # espaces, points, tirets, () acceptés
 bsms send --dry-run +687XXXXXX "test"     # affiche le bMessage, sans l'envoyer
 uptime | bsms send +687XXXXXX             # texte lu sur l'entrée standard
+uptime | bsms send                        # sans destinataire : à toi-même
 bsms send +687XXXXXX - < message.txt      # « - » : entrée standard
 bsms send +687XXXXXX -- "-1 °C ce matin"  # « -- » termine les options
 bsms send "Réunion à 14 h"                # à toi-même (phone.number)
 ```
+
+- **Tout envoi passe par la file d'attente** (voir [File d'attente](#file-dattente)) :
+  le SMS est enregistré en base, puis une passe part aussitôt. Il apparaît donc
+  dans `bsms queue history`, `bsms events`, le tableau de bord et les journaux
+  de `bsms serve`. Sortie :
+
+  ```text
+  en file #12 (file default, priorité low) pour +687XXXXXX, échéance 2027-01-02 09:30
+  file default : 1 envoyé, 0 rejeté, 0 inconnu, 0 expiré, 0 en attente
+  ✓ #12 accepté par le téléphone pour +687XXXXXX (livraison non garantie)
+  ```
+
+  Codes : 0 envoyé, 4 encore en attente (téléphone injoignable : il partira à la
+  passe suivante), 1 rejeté, 3 inconnu. `--queue` reste accepté et ne change
+  rien ; `--no-poll`, `--priority` et `--ttl` s'utilisent directement.
+  Depuis la v0.27.0, l'ancien envoi direct (sans trace en base) et sa sortie
+  « accepté par le téléphone pour … » / JSON `{"result":"accepted",…}`
+  n'existent plus.
 
 - Forme courte : `bsms send "texte"` t'envoie le SMS, au numéro `phone.number`
   (réglé par `bsms setup` ou `bsms config set phone.number <numéro>`). Elle
@@ -227,15 +246,18 @@ bsms send "Réunion à 14 h"                # à toi-même (phone.number)
   numéro ni l'alias d'un contact ou d'un groupe ; sinon `send` garde son
   comportement habituel. Une ligne `→ à toi-même (<numéro>)` le rappelle sur
   stderr (masquée avec `--mask`, absente avec `--json`). Toutes les options
-  d'envoi (`--queue`, `--dry-run`…) s'y appliquent. Sans `phone.number`, le
+  d'envoi (`--priority`, `--dry-run`…) s'y appliquent. Sans `phone.number`, le
   message d'erreur indique comment le régler (code 2).
+- Sans aucun argument, `commande | bsms send` t'envoie de même le texte lu sur
+  le pipe (ex. `uptime | bsms send`) ; au terminal, `bsms send` seul explique
+  qu'il manque le destinataire (code 2).
 
 - Options à n'importe quelle position. Plusieurs téléphones : `--device MAC` ou
   variable `BSMS_DEVICE`. Délai maximal : `--timeout` (30s par défaut).
 - Un texte de 2 ou 3 SMS est envoyé avec un avertissement ; au-delà de 3 SMS,
   il est refusé (code 2).
 - `--json` : un objet JSON sur stdout, erreurs comprises (ex.
-  `{"result":"accepted","device":"…","number":"+687XXXXXX","encoding":"gsm7","segments":1}`).
+  `bsms send --json` donne `{"queued":true,"sms":{"id":12,…},"poll":{"sent":1,…}}`).
   Indenté dans un terminal, sur une ligne quand la sortie est redirigée ; les
   flux (`queue poll --watch`, `serve`) restent en JSON Lines (un objet par ligne).
 - `--verbose` : étapes et trace D-Bus sur stderr.
@@ -316,7 +338,7 @@ bsms send --ignore-opt-out jeanne "Coupure"   # dérogation pour cet envoi seule
 ```
 
 - Un envoi par alias **ou par numéro** à un contact en refus est refusé
-  (code 1) ; un envoi direct par numéro consulte la base sans jamais la créer.
+  (code 1), sans rien mettre en file.
 - Dans un groupe, les membres en refus sont **exclus** et listés
   (confirmation, `--dry-run`, rapport, `excluded` en JSON) ; tout le groupe
   exclu → code 1.
@@ -371,16 +393,16 @@ groupes après `send`, `contact` et `group`. Les journaux (`--verbose`,
 
 ## File d'attente
 
-Un SMS mis en file est d'abord enregistré, sans Bluetooth ; `bsms send --queue`
-lance ensuite aussitôt une passe (comme `bsms queue poll`). Si le téléphone est
+Un SMS mis en file est d'abord enregistré, sans Bluetooth ; `bsms send` (tout
+envoi, avec ou sans `--queue`) lance ensuite aussitôt une passe (comme `bsms queue poll`). Si le téléphone est
 hors de portée ou la connexion coupée, le SMS reste en file et part à la passe
 suivante (`bsms queue poll`, ou le service `bsms queue poll --watch`) : rien
 n'est perdu.
 
 ```bash
-bsms send --queue +687XXXXXX "Sauvegarde OK"                   # priorité low, valable 24h, envoi aussitôt
-bsms send --queue --no-poll +687XXXXXX "Plus tard"             # mise en file seule
-bsms send --queue --priority urgent --ttl 2h +687XXXXXX "Alerte porte"
+bsms send +687XXXXXX "Sauvegarde OK"                   # priorité low, valable 24h, envoi aussitôt
+bsms send --no-poll +687XXXXXX "Plus tard"             # mise en file seule
+bsms send --priority urgent --ttl 2h +687XXXXXX "Alerte porte"
 bsms queue list                    # en attente, dans l'ordre d'envoi
 bsms queue poll                    # envoie ce qui peut l'être, puis s'arrête
 bsms queue poll --watch            # en continu, jusqu'à Ctrl-C / SIGTERM
@@ -395,8 +417,9 @@ bsms contact console               # la même, sur l'onglet du carnet
 - **Priorités** `low` (défaut), `high`, `urgent`. `urgent` est absolu : l'ordre
   est relu avant chaque SMS, donc un `urgent` mis en file pendant une passe part
   juste après le SMS en cours. À priorité égale, le plus ancien part d'abord.
-- **Passe immédiate** : `send --queue` traite **toute la file** (par priorité),
-  pas seulement le nouveau SMS, avec le même affichage que `queue poll` ; son
+- **Passe immédiate** : `send` traite **toute la file** (par priorité),
+  pas seulement le nouveau SMS, avec le même affichage que `queue poll`, puis une
+  ligne de résultat par SMS mis en file ; son
   code de sortie est celui de la passe (0 envoyé, 4 encore en attente, 1 rejeté,
   3 inconnu). Si le service tient déjà le Bluetooth, la commande l'attend au plus
   `--timeout`, puis laisse le SMS au service (code 4). Avec `--no-poll`, rien ne
@@ -406,10 +429,10 @@ bsms contact console               # la même, sur l'onglet du carnet
   (`2026-12-31T18:00:00+11:00`) ; 24h par défaut. Un SMS échu passe « expiré »
   et n'est jamais envoyé.
 - **Un seul transfert Bluetooth à la fois** sur la machine, quelle que soit la
-  base : un `bsms send` immédiat lancé pendant une passe attend son tour, dans
-  la limite de son `--timeout`. Avec `queue poll`, `--timeout` borne chaque
-  étape (connexion, envoi d'un SMS), pas la passe ; de même pour l'envoi immédiat
-  à un groupe.
+  base : un `bsms send` lancé pendant une passe attend son tour, dans la limite
+  de son `--timeout`, puis laisse son SMS en file (code 4). Avec `queue poll`
+  comme avec `send`, `--timeout` borne chaque étape (connexion, envoi d'un SMS),
+  pas la passe.
 - Téléphone injoignable : seul le SMS en tête compte une tentative, la passe
   s'arrête (code 4). En continu, nouvel essai après 1 s, 2 s, 4 s… plafonné à
   30 s, et immédiatement si un SMS arrive.
@@ -808,7 +831,7 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
   téléphone, ou résultat inconnu avec `error` : ne pas renvoyer), `Failed`
   (rejeté, expiré), `Cancelled` ; l'extension `bsms.sms` donne l'état exact de
   chaque SMS.
-- **Un seul `serve` par base** ; `bsms send --queue` le détecte et suit ses SMS
+- **Un seul `serve` par base** ; `bsms send` le détecte et suit ses SMS
   envoyés par `serve` (`"via": "serve"` en JSON) au lieu de faire sa propre
   passe.
 - **Journal** : une ligne par requête et par événement du journal (ceux des
@@ -971,9 +994,10 @@ http -a demo:demo POST :8090/messages textMessage[text]=Bonjour phoneNumbers[]=c
   préfixées `démo · ` (`"simulation": true` en `--json`), bandeau et titre
   `[démo]` sur les pages, `"simulation": true` dans `/health`, bandeau dans la
   console.
-- **Garde-fou** : sur une base de démo (même via `BSMS_DB`), `bsms send` et
-  `bsms queue poll` refusent d'envoyer (code 1) ; `bsms send --queue --no-poll`
-  met en file, la démo l'enverra en simulation.
+- **Garde-fou** : sur une base de démo (même via `BSMS_DB`), `bsms send` met
+  en file mais sa passe refuse d'envoyer (code 1), comme `bsms queue poll` ;
+  `bsms send --no-poll` met en file sans erreur. La démo les enverra en
+  simulation.
 - Port 8090 par défaut, pour tourner à côté d'un vrai `bsms serve` (8080).
 
 ## Mode masqué (démos, captures)
@@ -1021,7 +1045,7 @@ paul,Paul,9 h 30
 
 ```gotemplate
 {{ range data.CSVByRow (file.Read "rdv.csv") -}}
-bsms send --queue {{ .alias | shellQuote }} {{ printf "Bonjour %s, rendez-vous demain à %s." .prenom .heure | shellQuote }}
+bsms send {{ .alias | shellQuote }} {{ printf "Bonjour %s, rendez-vous demain à %s." .prenom .heure | shellQuote }}
 {{ end -}}
 ```
 
@@ -1035,7 +1059,7 @@ Un texte calculé peut aussi passer par l'entrée standard :
 
 ```bash
 gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de 8 h à 12 h.' |
-  bsms send --queue famille --force -
+  bsms send famille --force -
 ```
 
 ## Codes de sortie
@@ -1046,7 +1070,7 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
 | 1 | Échec (aucun téléphone, refus, BlueZ, base inaccessible, SMS rejeté…) |
 | 2 | Erreur d'usage (option, numéro ou texte invalide, texte trop long) |
 | 3 | Résultat inconnu : vérifier sur le téléphone avant de relancer, pour éviter un doublon |
-| 4 | `queue poll`, `send --queue` : SMS encore en attente (téléphone injoignable, autre transfert en cours) |
+| 4 | `queue poll`, `send` : SMS encore en attente (téléphone injoignable, autre transfert en cours) |
 
 ## Développement
 

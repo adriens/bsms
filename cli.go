@@ -222,16 +222,20 @@ func newSendCmd(a *app) *cobra.Command {
 	)
 	opts, stdout, stderr := a.opts, a.stdout, a.stderr
 	cmd := &cobra.Command{
-		Use:   "send <destinataire> [texte|-] | send <texte>",
-		Short: "Envoie un SMS à un numéro, un contact ou un groupe, ou le met en file avec --queue",
-		Long: "Envoie un SMS, ou le met en file avec --queue (voir bsms queue).\n\n" +
-			"Avec --queue, le SMS est enregistré dans la file, puis une passe de traitement part\n" +
-			"aussitôt (toute la file, par priorité, comme bsms queue poll) : s'il ne peut pas partir\n" +
-			"(téléphone injoignable, autre transfert en cours), il reste en file pour la passe suivante.\n" +
-			"Si bsms serve envoie la file de cette base, send --queue suit seulement ses SMS, envoyés\n" +
+		Use:   "send [destinataire] [texte|-]",
+		Short: "Envoie un SMS à un numéro, un contact ou un groupe, via la file d'attente",
+		Long: "Envoie un SMS en passant par la file d'attente (voir bsms queue) : il est enregistré en\n" +
+			"base, puis une passe de traitement part aussitôt (toute la file, par priorité, comme\n" +
+			"bsms queue poll). Chaque SMS finit par une ligne de résultat : « accepté par le\n" +
+			"téléphone » (la livraison n'est jamais garantie), rejeté, inconnu ou en attente.\n" +
+			"S'il ne peut pas partir (téléphone injoignable, autre transfert en cours), il reste en\n" +
+			"file pour la passe suivante. Tout envoi apparaît ainsi dans bsms queue history, bsms\n" +
+			"events, le tableau de bord et les journaux de bsms serve.\n" +
+			"Si bsms serve envoie la file de cette base, send suit seulement ses SMS, envoyés\n" +
 			"par serve, jusqu'à --timeout.\n" +
 			"Codes : ceux de bsms queue poll (0 envoyé, 4 encore en attente, 1 rejeté, 3 inconnu).\n" +
-			"--no-poll met seulement en file, sans contacter le téléphone.\n\n" +
+			"--no-poll met seulement en file, sans contacter le téléphone. --queue est accepté et ne\n" +
+			"change rien (c'est le comportement par défaut).\n\n" +
 			"Priorités (--priority) : low (défaut), high, urgent. La file part par priorité, puis du\n" +
 			"plus ancien au plus récent, et l'ordre est relu avant chaque SMS : un SMS urgent passe\n" +
 			"devant tous ceux en attente, même mis en file avant lui, et, si une passe est en cours,\n" +
@@ -246,7 +250,8 @@ func newSendCmd(a *app) *cobra.Command {
 			"même au terminal (termine la saisie par Ctrl-D).\n\n" +
 			"Forme courte : bsms send \"texte\" (un seul argument, au terminal, qui n'est ni un\n" +
 			"numéro ni un alias) t'envoie le SMS, au numéro phone.number (voir bsms config) ;\n" +
-			"une ligne « → à toi-même » le rappelle, sauf avec --json.",
+			"une ligne « → à toi-même » le rappelle, sauf avec --json.\n" +
+			"Sans aucun argument (commande | bsms send), le texte lu sur le pipe t'est envoyé de même.",
 		Example: `  bsms send +687000001 "Bonjour"
   bsms send "Réunion à 14 h"                     # à toi-même (phone.number)
   bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
@@ -255,24 +260,25 @@ func newSendCmd(a *app) *cobra.Command {
   bsms send rastadidi "Bonjour"
   bsms send famille "Repas dimanche à midi"
   uptime | bsms send +687000001
+  uptime | bsms send                              # à toi-même (phone.number)
   bsms send --dry-run +687000001 "Test"           # affiche le bMessage sans l'envoyer
   bsms send +687000001 -- "-1 °C ce matin"        # « -- » : texte commençant par -
-  bsms send --queue --priority urgent --ttl 2h rastadidi "Alerte"
-  bsms send --queue --no-poll rastadidi "Plus tard"
-  echo ok | bsms send --queue --force famille`,
-		Args:              usageArgs(cobra.RangeArgs(1, 2)),
+  bsms send --priority urgent --ttl 2h rastadidi "Alerte"
+  bsms send --no-poll rastadidi "Plus tard"       # en file seulement
+  echo ok | bsms send --force famille`,
+		Args:              usageArgs(cobra.RangeArgs(0, 2)),
 		Annotations:       map[string]string{stepTimeout: "true"},
 		ValidArgsFunction: a.completeNames(true, true, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			switch {
-			case queued && dryRun:
-				return usagef("--queue et --dry-run sont incompatibles")
-			case !queued && cmd.Flags().Changed("ttl"):
-				return usagef("--ttl n'a de sens qu'avec --queue")
-			case !queued && cmd.Flags().Changed("priority"):
-				return usagef("--priority n'a de sens qu'avec --queue")
-			case !queued && noPoll:
-				return usagef("--no-poll n'a de sens qu'avec --queue")
+			if dryRun {
+				if queued {
+					return usagef("--queue et --dry-run sont incompatibles")
+				}
+				for _, o := range []string{"no-poll", "priority", "ttl"} {
+					if cmd.Flags().Changed(o) {
+						return usagef("--dry-run n'envoie rien : --%s est sans effet", o)
+					}
+				}
 			}
 			p, err := parsePriority(prio)
 			if err != nil {
@@ -283,7 +289,7 @@ func newSendCmd(a *app) *cobra.Command {
 				return err
 			}
 			if self != "" {
-				args = []string{self, args[0]}
+				args = append([]string{self}, args...)
 			}
 			text, err := readText(args, a.stdin)
 			if err != nil {
@@ -331,7 +337,7 @@ func newSendCmd(a *app) *cobra.Command {
 					fmt.Sprintf("avertissement : texte de %d SMS (%s), découpé par le téléphone", n, enc)))
 			}
 			switch {
-			case queued:
+			case !dryRun:
 				return a.withStore(func(st *store) error {
 					deadline, err := parseTTL(ttl, st.now())
 					if err != nil {
@@ -354,7 +360,7 @@ func newSendCmd(a *app) *cobra.Command {
 					if !opts.json {
 						a.printQueued(groupName, recipients, excluded, list)
 					}
-					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list, excluded), list)
+					return a.pollQueued(cmd.Context(), st, queuedDoc(groupName, list, excluded), list, recipients)
 				})
 			case dryRun && groupName != "":
 				if opts.json {
@@ -370,7 +376,7 @@ func newSendCmd(a *app) *cobra.Command {
 				writeRecipients(stdout, a.show(), recipients)
 				writeExcluded(stdout, a.show(), excluded)
 				return nil
-			case dryRun:
+			default:
 				r := recipients[0]
 				msg := bmessage(r.Number, text)
 				if opts.json {
@@ -390,49 +396,14 @@ func newSendCmd(a *app) *cobra.Command {
 				_, err := io.WriteString(stdout, a.show().scrub(msg))
 				return err
 			}
-
-			if groupName != "" {
-				return a.sendGroup(cmd.Context(), groupName, recipients, excluded, text, enc, n)
-			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
-			defer cancel()
-			r := recipients[0]
-			details := sendDetails{Alias: r.Alias, Name: r.Name, Number: r.Number, Encoding: enc, Segments: n}
-			if details.Device, err = a.pick(ctx); err != nil {
-				return err
-			}
-			s, release, err := a.openSession(ctx, details.Device)
-			if err != nil {
-				return err
-			}
-			defer release()
-			stepf(a.verbose, "envoi (%s, %d SMS)", enc, n)
-			switch err := s.Send(ctx, r.Number, text); {
-			case errors.Is(err, errUnknown):
-				return sendError{err, "unknown", details}
-			case errors.Is(err, errRefused):
-				return sendError{err, "refused", details}
-			case err != nil:
-				return err
-			}
-			stepf(a.verbose, "statut : accepté")
-			if opts.json {
-				return printJSON(stdout, struct {
-					Result string `json:"result"`
-					sendDetails
-				}{"accepted", details})
-			}
-			printHuman(stdout, humanStyles(stdout).success.Render(
-				fmt.Sprintf("accepté par le téléphone pour %s (livraison non garantie)", a.show().recipient(r))))
-			return nil
 		},
 	}
 	f := cmd.Flags()
 	f.BoolVar(&dryRun, "dry-run", false, "affiche le bMessage (ou les destinataires d'un groupe) sans rien envoyer")
-	f.BoolVar(&queued, "queue", false, "met le SMS en file d'attente puis traite la file (voir bsms queue)")
-	f.BoolVar(&noPoll, "no-poll", false, "avec --queue : met seulement en file, sans traiter la file")
-	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (passe devant toute la file) (avec --queue)")
-	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h (avec --queue)")
+	f.BoolVar(&queued, "queue", false, "sans effet : tout envoi passe par la file (gardé pour compatibilité)")
+	f.BoolVar(&noPoll, "no-poll", false, "met seulement en file, sans traiter la file")
+	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (passe devant toute la file)")
+	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h")
 	f.BoolVar(&force, "force", false, "envoie à un groupe sans demander confirmation")
 	f.BoolVar(&ignoreOptOut, "ignore-opt-out", false, "passe outre le refus des SMS des destinataires, pour cet envoi seulement")
 	return cmd
@@ -513,9 +484,10 @@ const servedHint = "le SMS reste en file : bsms serve l'enverra dès que possibl
 // pollQueued runs the pass that follows send --queue (research R1–R6). The
 // lock wait is bounded by --timeout: a running service may hold it. When a
 // bsms serve sends the queue of this database, it follows its SMS instead.
-func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS) error {
+func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS,
+	recipients []recipient) error {
 	if s, ok := readServeState(st.path); ok && s.Poll {
-		return a.followQueued(ctx, st, doc, list)
+		return a.followQueued(ctx, st, doc, list, recipients)
 	}
 	sum, perr := a.runPass(ctx, st, a.opts.timeout, false)
 	switch {
@@ -535,10 +507,47 @@ func (a *app) pollQueued(ctx context.Context, st *store, doc map[string]any, lis
 		}
 		return printJSON(a.stdout, doc)
 	}
+	a.printOutcomes(st, list, recipients)
 	if errors.Is(perr, errPending) {
 		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(stillQueuedHint))
 	}
 	return perr
+}
+
+// printOutcomes ends a send with the result of each SMS just enqueued: an
+// acceptance by the phone, never a delivery (constitution III).
+func (a *app) printOutcomes(st *store, list []queuedSMS, recipients []recipient) {
+	ids := make([]int64, len(list))
+	for i, m := range list {
+		ids[i] = m.ID
+	}
+	current, err := st.getAll(ids)
+	if err != nil {
+		return
+	}
+	styles := humanStyles(a.stdout)
+	for i, m := range current {
+		who := a.show().number(m.Number)
+		if i < len(recipients) {
+			who = a.show().recipient(recipients[i])
+		}
+		var line string
+		switch m.State {
+		case stateSent:
+			line = styles.success.Render(fmt.Sprintf("✓ #%d accepté par le téléphone pour %s (livraison non garantie)", m.ID, who))
+		case stateRejected:
+			line = styles.warning.Render(fmt.Sprintf("✗ #%d rejeté par le téléphone pour %s", m.ID, who))
+		case stateUnknown:
+			line = styles.warning.Render(fmt.Sprintf("? #%d résultat inconnu pour %s : vérifie sur le téléphone avant de relancer", m.ID, who))
+		case stateExpired:
+			line = fmt.Sprintf("- #%d expiré pour %s", m.ID, who)
+		case stateCancelled:
+			line = fmt.Sprintf("- #%d annulé pour %s (refus des SMS)", m.ID, who)
+		default:
+			line = fmt.Sprintf("… #%d en attente pour %s", m.ID, who)
+		}
+		printHuman(a.stdout, line)
+	}
 }
 
 // followPoll is how often send --queue re-reads its SMS sent by serve.
@@ -546,7 +555,8 @@ var followPoll = 250 * time.Millisecond
 
 // followQueued waits, at most --timeout, for bsms serve to send the SMS just
 // enqueued, and reports them like a pass (research R6).
-func (a *app) followQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS) error {
+func (a *app) followQueued(ctx context.Context, st *store, doc map[string]any, list []queuedSMS,
+	recipients []recipient) error {
 	if !a.opts.json {
 		printHuman(a.stdout, "pris en charge par bsms serve")
 	}
@@ -599,6 +609,7 @@ func (a *app) followQueued(ctx context.Context, st *store, doc map[string]any, l
 		return printJSON(a.stdout, doc)
 	}
 	printSummaryLine(a.stdout, sum)
+	a.printOutcomes(st, list, recipients)
 	if errors.Is(perr, errPending) {
 		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(servedHint))
 	}
@@ -615,117 +626,6 @@ type queuedPollError struct {
 func (e queuedPollError) Error() string { return e.err.Error() }
 func (e queuedPollError) Unwrap() error { return e.err }
 
-// groupResult is the outcome of a group send for one recipient.
-type groupResult struct {
-	Alias  string `json:"alias"`
-	Number string `json:"number"`
-	Result string `json:"result"` // accepted, rejected, unknown, not_sent
-}
-
-type groupReport struct {
-	Group    string        `json:"group"`
-	Device   string        `json:"device"`
-	Encoding string        `json:"encoding"`
-	Segments int           `json:"segments"`
-	Sent     int           `json:"sent"`
-	Rejected int           `json:"rejected"`
-	Unknown  int           `json:"unknown"`
-	NotSent  int           `json:"not_sent"`
-	Results  []groupResult `json:"results"`
-	// Excluded are the members left out because they refuse SMS.
-	Excluded []recipient `json:"excluded,omitempty"`
-}
-
-func (r groupReport) summary() string {
-	return strings.Join([]string{plural(r.Sent, "accepté"), plural(r.Rejected, "rejeté"),
-		plural(r.Unknown, "inconnu"), plural(r.NotSent, "non envoyé")}, ", ")
-}
-
-// groupSendError is an incomplete group send: exit code 3 if a result is
-// unknown, 1 otherwise.
-type groupSendError struct{ report groupReport }
-
-func (e groupSendError) Error() string {
-	return "envoi au groupe " + e.report.Group + " incomplet : " + e.report.summary()
-}
-
-func (e groupSendError) Unwrap() error {
-	if e.report.Unknown > 0 {
-		return errUnknown
-	}
-	return nil
-}
-
-// sendGroup sends the SMS to each recipient in one MAP session. A rejected
-// SMS does not stop the send; any other error stops it, the remaining
-// recipients are not sent.
-func (a *app) sendGroup(ctx context.Context, groupName string, recipients, excluded []recipient, text, enc string,
-	n int) error {
-	report := groupReport{Group: groupName, Encoding: enc, Segments: n, Results: []groupResult{}, Excluded: excluded}
-	// --timeout bounds each step (connection, one SMS), as in queue poll, so
-	// that a large group does not end in a spurious unknown result.
-	stepCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
-	defer cancel()
-	var err error
-	if report.Device, err = a.pick(stepCtx); err != nil {
-		return err
-	}
-	s, release, err := a.openSession(stepCtx, report.Device)
-	if err != nil {
-		return err
-	}
-	defer release()
-	st := humanStyles(a.stdout)
-	stopped := false
-	for i, r := range recipients {
-		res := groupResult{Alias: r.Alias, Number: r.Number, Result: "not_sent"}
-		if !stopped {
-			stepf(a.verbose, "destinataire %d/%d : envoi (%s, %d SMS)", i+1, len(recipients), enc, n)
-			sendCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
-			err := s.Send(sendCtx, r.Number, text)
-			cancel()
-			switch {
-			case err == nil:
-				res.Result = "accepted"
-			case errors.Is(err, errRefused):
-				res.Result = "rejected"
-			default:
-				res.Result, stopped = "unknown", true
-			}
-			stepf(a.verbose, "destinataire %d/%d : %s", i+1, len(recipients), res.Result)
-		}
-		var line string
-		who := r.Alias + " (" + a.show().number(r.Number) + ")"
-		switch res.Result {
-		case "accepted":
-			report.Sent++
-			line = st.success.Render("✓ " + who + " accepté")
-		case "rejected":
-			report.Rejected++
-			line = st.warning.Render("✗ " + who + " rejeté")
-		case "unknown":
-			report.Unknown++
-			line = st.warning.Render("? " + who + " résultat inconnu")
-		default:
-			report.NotSent++
-			line = st.disconnected.Render("- " + who + " non envoyé")
-		}
-		report.Results = append(report.Results, res)
-		if !a.opts.json {
-			printHuman(a.stdout, line)
-		}
-	}
-	if report.Sent < len(recipients) {
-		return groupSendError{report}
-	}
-	if a.opts.json {
-		return printJSON(a.stdout, report)
-	}
-	printHuman(a.stdout, report.summary())
-	writeExcluded(a.stdout, a.show(), excluded)
-	return nil
-}
-
 // readText returns the text argument, or reads standard input when the text
 // is "-" or omitted with a non-terminal standard input.
 const selfHint = "texte manquant : passe-le en argument ou via un pipe ; " +
@@ -737,6 +637,9 @@ const selfHint = "texte manquant : passe-le en argument ou via un pipe ; " +
 // phone.number, that form is an error with the hint to set it. It never
 // creates the database.
 func (a *app) selfTarget(args []string) (string, error) {
+	if len(args) == 0 {
+		return a.pipedSelfTarget()
+	}
 	if len(args) != 1 || !stdinTerminal(a.stdin) || isNumberLike(args[0]) {
 		return "", nil
 	}
@@ -769,6 +672,32 @@ func (a *app) selfTarget(args []string) (string, error) {
 		return "", nil
 	case number == "":
 		return "", usagef("%s", selfHint)
+	}
+	return number, nil
+}
+
+// pipedSelfTarget gives phone.number to bsms send without argument: the
+// text comes from a pipe (uptime | bsms send), the SMS goes to oneself.
+func (a *app) pipedSelfTarget() (string, error) {
+	if stdinTerminal(a.stdin) {
+		return "", usagef("destinataire manquant : bsms send <destinataire> \"texte\", " +
+			"ou bsms send \"texte\" pour t'envoyer un SMS")
+	}
+	var number string
+	err := a.withExistingStore(func(st *store) error {
+		if st == nil {
+			return nil
+		}
+		var err error
+		number, err = getSetting(st.db, phoneNumberS)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if number == "" {
+		return "", usagef("destinataire manquant : pour t'envoyer le texte reçu par le pipe, " +
+			"bsms config set " + phoneNumberS + " <numéro> ; sinon bsms send <destinataire>")
 	}
 	return number, nil
 }

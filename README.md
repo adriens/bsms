@@ -26,7 +26,9 @@ ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
     bsms → D-Bus → obexd (BlueZ) → Bluetooth MAP → téléphone → SMS
 
 **Linux uniquement** (toute distribution : binaire statique) : bsms s'appuie sur
-BlueZ et obexd, absents de macOS, Windows et WSL.
+BlueZ et obexd, absents de macOS, Windows et WSL. Sous Windows, une voie est
+prévue avec le futur transport AT et un modem USB : voir
+[Windows : WSL2 et modem USB](#windows--wsl2-et-modem-usb).
 
 **Terminaux** : la CLI et la console sont optimisées pour
 [kitty](https://sw.kovidgoyal.net/kitty/) et [Ghostty](https://ghostty.org/) ;
@@ -38,7 +40,7 @@ négatifs, sont les bienvenus.
 
 ## Installation
 
-Paquets `.deb` et `.rpm` et archives pour Linux amd64, arm64 et armv7 dans
+Paquets `.deb`, `.rpm` et Arch (`.pkg.tar.zst`) et archives pour Linux amd64, arm64 et armv7 dans
 les [releases GitHub](https://github.com/adriens/bsms/releases) (avec
 `checksums.txt`). Les releases sont **immuables** : une version publiée n'est
 jamais modifiée ; une correction donne une nouvelle version. Chaque fichier a
@@ -52,9 +54,11 @@ gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms
 ```bash
 sudo apt install ./bsms_X.Y.Z_linux_amd64.deb      # Debian, Ubuntu, Raspberry Pi OS
 sudo dnf install ./bsms_X.Y.Z_linux_amd64.rpm      # Fedora, RHEL
+sudo pacman -U ./bsms_X.Y.Z_linux_amd64.pkg.tar.zst # Arch, Manjaro, EndeavourOS
 ```
 
-Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`, et
+Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`
+(`bluez-obex` sous Arch), et
 fournissent l'unité utilisateur `bsms-serve.service`
 (voir [Service systemd](#service-systemd-utilisateur)).
 
@@ -76,6 +80,33 @@ Depuis les sources (Go et [go-task](https://taskfile.dev)) :
 ```bash
 task install        # ou : task build → bin/bsms
 ```
+
+### Windows : WSL2 et modem USB
+
+> **À venir** : cette voie suppose le transport AT par modem USB
+> ([#98](https://github.com/adriens/bsms/issues/98)), pas encore livré.
+
+Le Bluetooth de bsms ne marche pas sous WSL2 : le noyau WSL n'a pas de pile
+Bluetooth, et il faudrait le recompiler. Un modem USB 4G (SIM7600…) peut en
+revanche être confié à WSL2 avec [usbipd-win](https://github.com/dorssel/usbipd-win) ;
+bsms, la version Linux, l'utilise alors tel quel.
+
+```powershell
+# Windows, PowerShell en administrateur
+winget install usbipd
+usbipd list                          # repérer le BUSID du modem, ex. 2-3
+usbipd bind --busid 2-3              # une fois
+usbipd attach --wsl --busid 2-3      # à chaque branchement ou redémarrage
+```
+
+```bash
+# Dans WSL2
+ls /dev/ttyUSB* /dev/ttyACM*         # le port du modem
+sudo usermod -aG dialout "$USER"     # accès au port série, puis rouvrir WSL
+```
+
+À valider sur le banc quand le transport AT existera : le noyau WSL doit
+reconnaître le modem (pilotes `option` ou `cdc_acm`).
 
 ## Appairer le téléphone
 
@@ -294,8 +325,8 @@ bsms send "Réunion à 14 h"                # à toi-même (phone.number)
   question hors terminal), puis affiche un rapport sans donnée personnelle et un
   lien vers une issue pré-remplie. Rien ne part sur le réseau : le lien est
   seulement affiché. Code 0 même si une vérification échoue ; `--json` disponible.
-- `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm ; sinon
-  `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|powershell|nushell`.
+- `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm/Arch ; sinon
+  `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
 ## Carnet d'adresses
@@ -423,7 +454,7 @@ source <(bsms completion zsh)
 
 Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
 `bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
-`.deb`, `.rpm` et Homebrew installent déjà les scripts (avec Homebrew et zsh,
+`.deb`, `.rpm`, Arch et Homebrew installent déjà les scripts (avec Homebrew et zsh,
 ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
 `compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
 jamais d'alias ni de numéro.
@@ -1006,7 +1037,7 @@ dans `web/ui/`.
 
 ### Service systemd (utilisateur)
 
-Les paquets `.deb`/`.rpm` installent `bsms-serve.service` (remplace
+Les paquets `.deb`/`.rpm`/Arch installent `bsms-serve.service` (remplace
 `bsms-queue.service`, dont il reprend l'envoi continu) ; l'adresse du téléphone
 se met dans `~/.config/bsms/serve.env` :
 
@@ -1204,11 +1235,11 @@ suffit pour ces trois agents. Dans l'agent, demandez par exemple « envoie
 task                     # lint, tests, build
 task vuln                # vulnérabilités connues atteignables (govulncheck), aussi en CI
 task release:check       # valide .goreleaser.yaml
-task release:snapshot    # archives et paquets deb/rpm dans dist/, sans publier
+task release:snapshot    # archives et paquets deb/rpm/Arch dans dist/, sans publier
 ```
 
 Publier une version : `git tag v0.2.0 && git push origin v0.2.0` ; le workflow
-`release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`,
+`release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`/Arch,
 image multi-arch poussée sur Docker Hub, cask publié dans
 [`adriens/homebrew-tap`](https://github.com/adriens/homebrew-tap)). Secrets du
 dépôt requis : `DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès

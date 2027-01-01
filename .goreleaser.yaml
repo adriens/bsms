@@ -37,12 +37,20 @@ nfpms:
     description: |-
       Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API.
       Binaire statique en pur Go, API compatible SMS Gateway for Android.
-    formats: [deb, rpm]
+    formats: [deb, rpm, archlinux]
     license: AGPL-3.0-only
     section: utils
     dependencies:
       - bluez
       - bluez-obexd
+    overrides:
+      # Arch : obexd est dans bluez-obex.
+      archlinux:
+        dependencies:
+          - bluez
+          - bluez-obex
+    archlinux:
+      packager: adriens <adriens@users.noreply.github.com>
     contents:
       - src: packaging/bsms-serve.service
         dst: /usr/lib/systemd/user/bsms-serve.service
@@ -68,7 +76,7 @@ nfpms:
         dst: /usr/share/fish/vendor_completions.d/bsms.fish
         file_info:
           mode: 0644
-      # zsh : Debian lit vendor-completions, Fedora site-functions.
+      # zsh : Debian lit vendor-completions, Fedora et Arch site-functions.
       - src: completions/bsms.zsh
         dst: /usr/share/zsh/vendor-completions/_bsms
         packager: deb
@@ -77,6 +85,11 @@ nfpms:
       - src: completions/bsms.zsh
         dst: /usr/share/zsh/site-functions/_bsms
         packager: rpm
+        file_info:
+          mode: 0644
+      - src: completions/bsms.zsh
+        dst: /usr/share/zsh/site-functions/_bsms
+        packager: archlinux
         file_info:
           mode: 0644
 

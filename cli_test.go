@@ -696,17 +696,19 @@ func TestHelpExamples(t *testing.T) {
 
 func TestCompletionHelp(t *testing.T) {
 	for args, want := range map[string]string{
-		"completion":            "source <(bsms completion zsh)",
-		"completion zsh":        "~/.zshrc",
-		"completion bash":       "~/.local/share/bash-completion/completions/bsms",
-		"completion fish":       "~/.config/fish/completions/bsms.fish",
-		"completion nushell":    "vendor/autoload",
-		"completion powershell": "$PROFILE",
+		"completion":         "source <(bsms completion zsh)",
+		"completion zsh":     "~/.zshrc",
+		"completion bash":    "~/.local/share/bash-completion/completions/bsms",
+		"completion fish":    "~/.config/fish/completions/bsms.fish",
+		"completion nushell": "vendor/autoload",
 	} {
 		out, _, code := runCLI(t, &fakePhone{}, nil, append(strings.Fields(args), "--help")...)
 		if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "Generate the") {
 			t.Errorf("%s --help : code %d, %q absent ou aide non traduite :\n%s", args, code, want, out)
 		}
+	}
+	if _, _, code := runCLI(t, &fakePhone{}, nil, "completion", "powershell"); code == 0 {
+		t.Error("completion powershell : accepté, bsms ne vise que Linux")
 	}
 	out, _, code := runCLI(t, &fakePhone{}, nil, "completion", "nushell")
 	if code != 0 || !strings.Contains(out, `"bsms"`) || !strings.Contains(out, "__complete") {

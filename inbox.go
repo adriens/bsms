@@ -225,7 +225,7 @@ func (st *store) markInboxSeen(device, handle string, at time.Time) error {
 // isNew is false when the SMS was already known under another handle
 // (renumbering, other phone): only the handle is added (research R4).
 func (st *store) insertReceived(device, handle, sender string, at time.Time, text string) (id int64, isNew bool, err error) {
-	err = st.inTx(func(tx *sql.Tx) error {
+	_, err = st.change(func(tx *sql.Tx, rec func(event)) error {
 		country, err := getSetting(tx, "country")
 		if err != nil {
 			return err
@@ -244,6 +244,7 @@ func (st *store) insertReceived(device, handle, sender string, at time.Time, tex
 				isStopRequest(text)).Scan(&id); err != nil {
 				return err
 			}
+			rec(event{Event: "sms_received", ID: id})
 		case err != nil:
 			return err
 		}
@@ -471,7 +472,7 @@ type stopOutcome struct {
 // contact refuses SMS from the date of the SMS (data-model.md, Transitions).
 func (st *store) applyStop(id int64) (stopOutcome, error) {
 	var out stopOutcome
-	err := st.inTx(func(tx *sql.Tx) error {
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
 		r, err := scanReceived(tx.QueryRow(`SELECT `+inboxColumns+` FROM inbox WHERE id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return errReceivedNotFound
@@ -504,6 +505,7 @@ func (st *store) applyStop(id int64) (stopOutcome, error) {
 				return err
 			}
 			out.Contact.SMSOptOut, out.Contact.SMSOptOutAt = true, &at
+			rec(event{Event: "opt_out_applied", ID: id})
 		}
 		_, err = tx.Exec(`UPDATE inbox SET stop_applied_at = ? WHERE id = ? AND stop_applied_at IS NULL`, now, id)
 		return err
@@ -529,13 +531,16 @@ func (st *store) pruneInbox() (int, error) {
 	}
 	cutoff := ts(st.now().Add(-c.Retention))
 	var n int64
-	err = st.inTx(func(tx *sql.Tx) error {
+	_, err = st.change(func(tx *sql.Tx, rec func(event)) error {
 		res, err := tx.Exec(`DELETE FROM inbox WHERE received_at < ? AND NOT `+protectedStop, cutoff)
 		if err != nil {
 			return err
 		}
 		if n, err = res.RowsAffected(); err != nil {
 			return err
+		}
+		if n > 0 {
+			rec(event{Event: "inbox_pruned", Count: int(n)})
 		}
 		if _, err := tx.Exec(`DELETE FROM inbox_seen WHERE received_at < ?`, cutoff); err != nil {
 			return err
@@ -568,7 +573,7 @@ func (st *store) countReceivedBefore(t time.Time) (int, error) {
 // handles (research R5).
 func (st *store) purgeReceived(t time.Time) (int, error) {
 	var n int64
-	err := st.inTx(func(tx *sql.Tx) error {
+	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
 		var res sql.Result
 		var err error
 		if t.IsZero() {
@@ -581,6 +586,9 @@ func (st *store) purgeReceived(t time.Time) (int, error) {
 		}
 		if n, err = res.RowsAffected(); err != nil {
 			return err
+		}
+		if n > 0 {
+			rec(event{Event: "inbox_purged", Count: int(n)})
 		}
 		return detachSeen(tx)
 	})

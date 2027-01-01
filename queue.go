@@ -75,29 +75,23 @@ func parseID(s string) (int64, error) {
 	return id, nil
 }
 
-// event is one line of the continuous processing log. It never holds a
-// phone number or a text.
+// event is one entry of the event journal (data-model.md, Événement). It
+// never holds a phone number, a text, an alias or a group.
 type event struct {
+	Seq      int64   `json:"seq,omitempty"`
 	Time     instant `json:"time"`
 	Event    string  `json:"event"`
+	Source   string  `json:"source,omitempty"`
+	Level    string  `json:"level,omitempty"`
 	ID       int64   `json:"id,omitempty"`
+	Ref      int64   `json:"ref,omitempty"`
 	Queue    string  `json:"queue"`
 	Priority string  `json:"priority,omitempty"`
 	State    string  `json:"state,omitempty"`
 	Cause    string  `json:"cause,omitempty"`
 	RetryIn  string  `json:"retry_in,omitempty"`
 	Count    int     `json:"count,omitempty"`
-}
-
-func (st *store) event(name string, m *queuedSMS) event {
-	e := event{Time: instant{st.now()}, Event: name, Queue: st.queue}
-	if m != nil {
-		e.ID, e.Priority, e.State = m.ID, m.Priority.String(), m.State
-		if m.LastError != nil && name != "sent" {
-			e.Cause = *m.LastError
-		}
-	}
-	return e
+	Events   int     `json:"events,omitempty"`
 }
 
 // passSummary is the outcome of one processing pass.
@@ -182,6 +176,9 @@ type pass struct {
 	// inbox, if set, fetches the received SMS when the queue is empty
 	// (serve, research R6).
 	inbox func(context.Context)
+	// retryIn is the delay before the next try after a connection failure,
+	// recorded with it; set by watch, empty for a single pass.
+	retryIn time.Duration
 }
 
 func (ps pass) publish(s liveStatus) {
@@ -190,16 +187,18 @@ func (ps pass) publish(s liveStatus) {
 	}
 }
 
-func (ps pass) emit(e event) {
-	if ps.log != nil {
-		ps.log(e)
+// journal is the store whose committed events go to ps.log, if set.
+func (ps pass) journal() *store {
+	if ps.log == nil {
+		return ps.st
 	}
+	return ps.st.observing(ps.log)
 }
 
 // run performs one pass. Its error is a database, lock or context error;
 // the sending outcomes are in the summary.
 func (ps pass) run(ctx context.Context) (passSummary, error) {
-	st := ps.st
+	st := ps.journal()
 	sum := passSummary{Queue: st.queue}
 	if _, sim := ps.phone.(*simPhone); st.demo && !sim {
 		return sum, errDemoStore
@@ -209,7 +208,6 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		expired, err := st.expireDue()
 		for i := range expired {
 			stepf(ps.verbose, "#%d : expiré", expired[i].ID)
-			ps.emit(st.event("expired", &expired[i]))
 		}
 		sum.Expired += len(expired)
 		if err != nil {
@@ -218,7 +216,6 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		cancelled, err := st.cancelOptedOut()
 		for i := range cancelled {
 			stepf(ps.verbose, "#%d : annulé (%s)", cancelled[i].ID, causeOptOut)
-			ps.emit(st.event("cancelled", &cancelled[i]))
 		}
 		sum.Cancelled += len(cancelled)
 		return err
@@ -253,7 +250,6 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 	orphans, err := st.recoverOrphans()
 	for i := range orphans {
 		stepf(ps.verbose, "#%d : interrompu pendant le transfert, résultat inconnu", orphans[i].ID)
-		ps.emit(st.event("unknown", &orphans[i]))
 	}
 	sum.Unknown += len(orphans)
 	if err != nil {
@@ -281,7 +277,11 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		}
 		sum.connectErr = err
 		stepf(ps.verbose, "#%d : connexion impossible : %s", head.ID, causeOf(err))
-		if err := st.recordConnectFailure(head.ID, causeOf(err)); err != nil {
+		retryIn := ""
+		if ps.retryIn > 0 {
+			retryIn = ps.retryIn.String()
+		}
+		if err := st.recordConnectFailure(head.ID, causeOf(err), retryIn); err != nil {
 			return sum, err
 		}
 		if head, err = st.get(head.ID); err != nil {
@@ -332,22 +332,21 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 		err = s.Send(sendCtx, m.Number, m.Text)
 		cancel()
 		sendErr := err
-		state, name, cause := stateSent, "sent", ""
+		state, cause := stateSent, ""
 		switch {
 		case err == nil:
 			sum.Sent++
 		case errors.Is(err, errRefused):
-			state, name, cause = stateRejected, "rejected", causeOf(err)
+			state, cause = stateRejected, causeOf(err)
 			sum.Rejected++
 		default:
-			state, name, cause = stateUnknown, "unknown", causeOf(err)
+			state, cause = stateUnknown, causeOf(err)
 			sum.Unknown++
 		}
 		if m, err = st.finish(m.ID, state, cause); err != nil {
 			return sum, err
 		}
 		stepf(ps.verbose, "#%d : %s", m.ID, stateLabels[state])
-		ps.emit(st.event(name, &m))
 		if state == stateUnknown {
 			// The session is probably lost: the next SMS keep their rank
 			// and attempts instead of all ending up unknown.
@@ -385,13 +384,15 @@ const (
 // up to 30 s. A new SMS in the queue, or a wake-up, resets the delay and
 // starts a pass at once. It returns nil once stopped.
 func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Duration) error) error {
-	st := ps.st
-	ps.emit(st.event("started", nil))
+	st := ps.journal()
+	if _, err := st.record(event{Event: "started"}); err != nil {
+		return err
+	}
 	show := ps.publish // watch's own statuses do not mark a pass as busy
 	stopped := func() error {
 		show(liveStatus{Phase: phaseStopping})
-		ps.emit(st.event("stopped", nil))
-		return nil
+		_, err := st.record(event{Event: "stopped"})
+		return err
 	}
 	// busy tells whether a pass did something since the last wait, so that
 	// "waiting since" survives the empty passes.
@@ -405,7 +406,7 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 	backoff, down := minDuration, false
 	ps.opened = func() {
 		if down {
-			ps.emit(st.event("phone_back", nil))
+			st.record(event{Event: "phone_back"}) // best effort: the session is open
 		}
 		down = false
 	}
@@ -418,6 +419,8 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 		return err
 	}
 	for {
+		next := min(max(2*backoff, backoffMin), backoffMax)
+		ps.retryIn = next
 		sum, err := ps.run(ctx)
 		if ctx.Err() != nil {
 			return stopped()
@@ -428,12 +431,16 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 		wait := every
 		if sum.connectErr != nil {
 			down = true
-			backoff = min(max(2*backoff, backoffMin), backoffMax)
+			backoff = next
 			wait = backoff
-			e := st.event("connect_failed", sum.failed)
-			e.Cause, e.RetryIn = causeOf(sum.connectErr), wait.String()
 			show(liveStatus{Phase: phaseRetrying, RetryAt: time.Now().Add(wait)})
-			ps.emit(e)
+			if sum.failed == nil {
+				// Lost during a send: no pending SMS was charged with it.
+				if _, err := st.record(event{Event: "connect_failed", Cause: causeOf(sum.connectErr),
+					RetryIn: wait.String()}); err != nil {
+					return err
+				}
+			}
 			busy = true
 		} else {
 			if sum.Device != nil {

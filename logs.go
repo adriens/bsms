@@ -16,15 +16,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// eventLevels gives the level of the events that are not INFO.
-var eventLevels = map[string]slog.Level{
-	"rejected":       slog.LevelWarn,
-	"expired":        slog.LevelWarn,
-	"connect_failed": slog.LevelWarn,
-	"unknown":        slog.LevelError,
-	"inbox_failed":   slog.LevelWarn,
-}
-
 func requestLevel(status int) slog.Level {
 	switch {
 	case status >= 500:
@@ -57,6 +48,7 @@ type logSink struct {
 	text   slog.Handler
 	day    string
 	prefix string // starts every line: "démo · " in bsms demo
+	self   string // origin of the writer: the others are named on each line
 }
 
 func newLogSink(w io.Writer, pretty bool) *logSink {
@@ -125,13 +117,12 @@ func requestLevelStyle(status int) lipgloss.Style {
 
 // event logs an event of the queue processing: never a number nor a text.
 func (l *logSink) event(e event) {
-	level, ok := eventLevels[e.Event]
-	if !ok {
-		level = slog.LevelInfo
-	}
 	attrs := []slog.Attr{slog.String("event", e.Event), slog.String("queue", e.Queue)}
 	if e.ID != 0 {
 		attrs = append(attrs, slog.Int64("id", e.ID))
+	}
+	if e.Ref != 0 {
+		attrs = append(attrs, slog.Int64("ref", e.Ref))
 	}
 	if e.Priority != "" {
 		attrs = append(attrs, slog.String("priority", e.Priority))
@@ -139,19 +130,29 @@ func (l *logSink) event(e event) {
 	if e.Count != 0 {
 		attrs = append(attrs, slog.Int("count", e.Count))
 	}
+	if e.Events != 0 {
+		attrs = append(attrs, slog.Int("events", e.Events))
+	}
 	if e.Cause != "" {
 		attrs = append(attrs, slog.String("cause", e.Cause))
 	}
 	if e.RetryIn != "" {
 		attrs = append(attrs, slog.String("retry_in", e.RetryIn))
 	}
-	l.log(e.Time.Time, level, eventText(e, l.st), eventLabels[e.Event], attrs...)
+	if e.Source != "" && e.Source != l.self {
+		attrs = append(attrs, slog.String("source", e.Source))
+	}
+	if e.Seq != 0 {
+		attrs = append(attrs, slog.Int64("seq", e.Seq))
+	}
+	l.log(e.Time.Time, eventLevel(e.Event), eventText(e, l.st, l.self), eventLabel(e.Event), attrs...)
 }
 
 // eventText is an event without its time: symbol and label, padded so that
-// the details line up, then SMS, cause and next try.
-func eventText(e event, st styles) string {
-	label := eventSymbols[e.Event] + " " + eventLabels[e.Event]
+// the details line up, then SMS, cause and next try; then its origin, when
+// it is not self.
+func eventText(e event, st styles, self string) string {
+	label := eventSymbol(e.Event) + " " + eventLabel(e.Event)
 	label += strings.Repeat(" ", max(eventLabelWidth-ansi.StringWidth(label), 0))
 	switch e.Event {
 	case "sent", "phone_back":
@@ -160,14 +161,9 @@ func eventText(e event, st styles) string {
 		label = st.warning.Render(label)
 	}
 	parts := []string{label}
-	switch {
-	case e.ID != 0 && e.Priority != "":
-		parts = append(parts, fmt.Sprintf("#%d %s", e.ID, e.Priority))
-	case e.ID != 0:
-		parts = append(parts, fmt.Sprintf("#%d", e.ID))
-	case e.Count != 0:
-		parts = append(parts, fmt.Sprintf("%d SMS", e.Count))
-	case !isInboxEvent(e.Event):
+	if s := eventSubject(e); s != "" {
+		parts = append(parts, s)
+	} else if !isInboxEvent(e.Event) {
 		parts = append(parts, "file "+e.Queue)
 	}
 	if e.Cause != "" {
@@ -176,7 +172,30 @@ func eventText(e event, st styles) string {
 	if e.RetryIn != "" {
 		parts = append(parts, "nouvel essai dans "+e.RetryIn)
 	}
+	if e.Source != "" && e.Source != self {
+		parts = append(parts, "("+sourceLabel(e.Source)+")")
+	}
 	return strings.Join(parts, "  ")
+}
+
+// eventSubject is what an event is about: the SMS (« reçu #id » for a
+// received one, « #id → #ref » for a replay) or the counts.
+func eventSubject(e event) string {
+	switch {
+	case e.ID != 0 && holdsInboxID(e.Event):
+		return fmt.Sprintf("reçu #%d", e.ID)
+	case e.ID != 0 && e.Ref != 0:
+		return fmt.Sprintf("#%d → #%d", e.ID, e.Ref)
+	case e.ID != 0 && e.Priority != "":
+		return fmt.Sprintf("#%d %s", e.ID, e.Priority)
+	case e.ID != 0:
+		return fmt.Sprintf("#%d", e.ID)
+	case e.Events != 0:
+		return fmt.Sprintf("%d SMS, %d événements", e.Count, e.Events)
+	case e.Count != 0:
+		return fmt.Sprintf("%d SMS", e.Count)
+	}
+	return ""
 }
 
 // isInboxEvent tells the events of the reception, which have no queue.
@@ -186,8 +205,8 @@ func isInboxEvent(name string) bool {
 
 var eventLabelWidth = func() int {
 	w := 0
-	for k, label := range eventLabels {
-		w = max(w, ansi.StringWidth(eventSymbols[k]+" "+label))
+	for name, k := range eventKinds {
+		w = max(w, ansi.StringWidth(eventSymbol(name)+" "+k.Label))
 	}
 	return w
 }()

@@ -16,7 +16,7 @@ func noAuth(r *http.Request)     { r.Header.Del("Authorization") }
 
 func newWebTest(t *testing.T) *apiTest {
 	at := newAPITest(t)
-	at.api.tracker, at.api.events, at.api.loc = &statusTracker{}, &eventRing{}, time.UTC
+	at.api.tracker, at.api.loc = &statusTracker{}, time.UTC
 	return at
 }
 
@@ -129,7 +129,7 @@ func TestWebDashboard(t *testing.T) {
 	at.st.enqueue("+687000004", "texte-secret-c", "gsm7", 1, high, now.Add(time.Hour))
 	rej := finishedAt(t, at.st, stateRejected, high, now.Add(-time.Hour))
 	finishedAt(t, at.st, stateSent, low, now.Add(-2*time.Hour))
-	at.api.events.add(event{Time: instant{now}, Event: "rejected", ID: rej, Queue: "default", Priority: "high", Cause: "refusé"})
+	at.st.record(event{Event: "rejected", ID: rej, Priority: "high", Cause: "refusé"})
 	at.api.tracker.set(liveStatus{Phase: phaseWaiting})
 
 	code, _, w := at.do("GET", "/dashboard", nil, htmlAccept)
@@ -160,7 +160,7 @@ func TestWebDashboard(t *testing.T) {
 	if code, _, _ := at.do("GET", poll, nil, hxRequest, noAuth); code != 401 {
 		t.Errorf("fragment sans identifiants → %d", code)
 	}
-	at.api.events.add(event{Time: instant{now}, Event: "connect_failed", Queue: "default", RetryIn: "2s"})
+	at.st.record(event{Event: "connect_failed", RetryIn: "2s"})
 	code, _, w = at.do("GET", poll, nil, hxRequest)
 	if code != 200 || !strings.Contains(w.Body.String(), "connexion impossible") {
 		t.Errorf("fragment après événement → %d", code)

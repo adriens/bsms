@@ -29,7 +29,6 @@ type apiServer struct {
 	// logRequest receives one line per request; never a body nor an id.
 	logRequest func(method, route string, status int, d time.Duration)
 	tracker    *statusTracker // last status of the sending pass, may be nil
-	events     *eventRing     // last events for the dashboard, may be nil
 	loc        *time.Location // time zone of the dashboard, time.Local if nil
 	simulation bool           // bsms demo: nothing is really sent (011)
 	masked     bool           // masked pages (014); the API is never masked

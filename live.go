@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"log/slog"
 	"math"
 	"os"
 	"strings"
@@ -230,32 +229,12 @@ func (d *liveDisplay) Stop() {
 	fmt.Fprint(d.w, cursorShow)
 }
 
-var eventSymbols = map[string]string{
-	"started":        "▶",
-	"sent":           "✓",
-	"rejected":       "✗",
-	"unknown":        "?",
-	"expired":        "⌛",
-	"connect_failed": "⚠",
-	"phone_back":     "↻",
-	"stopped":        "■",
-
-	"sms_received":          "✉",
-	"inbox_fetched":         "⇣",
-	"inbox_failed":          "⚠",
-	"inbox_unread_restored": "●",
-	"inbox_pruned":          "⌫",
-}
-
 // liveEventLine formats an event as a definitive line: short time, level,
 // then the same content as the log.
 func liveEventLine(e event, st styles) string {
-	level, ok := eventLevels[e.Event]
-	if !ok {
-		level = slog.LevelInfo
-	}
+	level := eventLevel(e.Event)
 	return st.disconnected.Render(e.Time.Local().Format(time.TimeOnly)) + "  " +
-		levelColors[level].Render(levelNames[level]) + "  " + eventText(e, st)
+		levelColors[level].Render(levelNames[level]) + "  " + eventText(e, st, e.Source)
 }
 
 // elapsed formats a duration in French: "0,8 s", "1 min 12 s", "2 h 05 min".

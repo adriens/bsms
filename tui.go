@@ -209,6 +209,7 @@ type tuiModel struct {
 }
 
 func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string) (*tuiModel, error) {
+	st = st.with(sourceConsole)
 	m := &tuiModel{a: a, st: st, ctx: ctx, styles: s, show: a.show(), send: func(tea.Msg) {}, cur: start,
 		views: map[string]*tuiView{}}
 	for kind := range tuiViewTitles {

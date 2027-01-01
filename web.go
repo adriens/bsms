@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -221,8 +220,11 @@ type queueRow struct {
 }
 
 // feedItem is an event as the dashboard shows it.
+// feedSize is the number of events of the activity feed.
+const feedSize = 50
+
 type feedItem struct {
-	Time, Level, Symbol, Label, SMS, Cause string
+	Time, Level, Symbol, Label, SMS, Cause, Source string
 }
 
 // card is one of the figures of the dashboard; Text replaces Value.
@@ -319,28 +321,24 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 	}
 
 	d.Bars, d.Empty = bars(a, loc)
-	for _, e := range s.events.latest() {
-		level := "info"
-		switch eventLevels[e.Event] {
-		case slog.LevelWarn:
-			level = "warn"
-		case slog.LevelError:
-			level = "error"
-		}
-		f := feedItem{Level: level, Symbol: eventSymbols[e.Event], Label: eventLabels[e.Event], Cause: e.Cause}
+	feed, err := s.st.events(eventFilter{Limit: feedSize})
+	if err != nil {
+		return d, a, err
+	}
+	for _, e := range feed {
+		f := feedItem{Level: eventLevelName(e.Event), Symbol: eventSymbol(e.Event), Label: eventLabel(e.Event),
+			Cause: e.Cause}
 		if s.masked {
 			f.Cause = scrubNumbers(f.Cause)
 		}
-		if f.Label == "" {
-			f.Label = e.Event
+		if e.Source != sourceServe {
+			f.Source = sourceLabel(e.Source)
 		}
 		f.Time = e.Time.In(loc).Format("15:04:05")
 		if y, m, dd := e.Time.In(loc).Date(); time.Date(y, m, dd, 0, 0, 0, 0, loc) != startOfDay(now.In(loc)) {
 			f.Time = e.Time.In(loc).Format("02/01 15:04")
 		}
-		if e.ID != 0 {
-			f.SMS = fmt.Sprintf("#%d %s", e.ID, e.Priority)
-		}
+		f.SMS = eventSubject(e)
 		if e.RetryIn != "" {
 			f.Cause = strings.TrimSpace(f.Cause + " (nouvel essai dans " + e.RetryIn + ")")
 		}

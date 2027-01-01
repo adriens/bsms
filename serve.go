@@ -248,21 +248,52 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	}
 
 	wake := make(chan struct{}, 1)
-	tracker, events := &statusTracker{}, &eventRing{}
-	if err := seedEvents(st, events); err != nil {
-		return err
-	}
+	tracker := &statusTracker{}
+	logs.self = sourceServe
 	logEvent := logs.event
 	if a.opts.json {
 		logEvent = func(e event) { jsonLine(e) }
 	}
-	logLoop := func(e event) {
-		events.add(e)
-		logEvent(e)
+	// The log follows the journal from now on: the events of this process
+	// and of the others, written once committed (research R5).
+	from, err := st.lastSeq()
+	if err != nil {
+		return err
 	}
-	inbox := a.newInboxLoop(st, logLoop)
-	api := &apiServer{st: st, user: user, password: password, port: port, poll: poll,
-		tracker: tracker, events: events, simulation: demo != nil, masked: a.opts.mask, inbox: inbox,
+	follower := st.follow(ctx, from, eventFilter{})
+	defer follower.Close()
+	followCtx, stopFollow := context.WithCancel(ctx)
+	defer stopFollow()
+	followDone := make(chan struct{})
+	go func() {
+		defer close(followDone)
+		for {
+			evs, err := follower.next(followCtx)
+			for _, e := range evs {
+				logEvent(e)
+			}
+			if followCtx.Err() != nil {
+				return
+			}
+			if err != nil {
+				logs.warn("journal : " + scrubNumbers(err.Error()))
+				sleepCtx(followCtx, journalSafety)
+			}
+		}
+	}()
+	flushLog := func() {
+		stopFollow()
+		<-followDone
+		evs, _ := follower.drain()
+		for _, e := range evs {
+			logEvent(e)
+		}
+	}
+
+	served := st.with(sourceServe)
+	inbox := a.newInboxLoop(served, nil)
+	api := &apiServer{st: st.with(sourceAPI), user: user, password: password, port: port, poll: poll,
+		tracker: tracker, simulation: demo != nil, masked: a.opts.mask, inbox: inbox,
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -316,9 +347,8 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 			inbox.loop(loopCtx, servePoll)
 			return
 		}
-		ps := a.newPass(st, 0)
+		ps := a.newPass(served, 0)
 		ps.wake, ps.every = wake, servePoll
-		ps.log = logLoop
 		ps.status = tracker.set
 		ps.inbox = inbox.tick
 		loopErr = ps.watch(loopCtx, watchSleep)
@@ -357,6 +387,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
+	flushLog()
 	if serveErr != nil {
 		return serveErr
 	}

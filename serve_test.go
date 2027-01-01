@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,7 +204,9 @@ func TestServeNoPoll(t *testing.T) {
 		}
 		events = append(events, fmt.Sprint(m["event"], " ", m["route"]))
 	}
-	if strings.Join(events, ",") != "request /messages,request /health" {
+	// The API's enqueue comes from the journal, between or after the requests.
+	slices.Sort(events)
+	if strings.Join(events, ",") != "enqueued <nil>,request /health,request /messages" {
 		t.Errorf("JSON Lines %v", events)
 	}
 }
@@ -389,4 +392,43 @@ func TestServeNoPollFetches(t *testing.T) {
 	enableInbox(t, e, f, 1)
 	startServe(t, e, f, "--no-poll")
 	waitFor(t, "relève", func() bool { return e.receivedCount(t) == 1 })
+}
+
+// TestServeFollowsJournal checks US2: an event written by another store
+// appears once in the log of serve within 2 s; older ones are not rewritten.
+func TestServeFollowsJournal(t *testing.T) {
+	e := newTestEnv(t)
+	other := e.open()
+	other.bell = newJournalBell() // another process: no shared bell
+	before := enqueue(t, other, "+687000001", low)
+	m := enqueue(t, other, "+687000002", low)
+	countCancelled := func(out string) (n int, source string) {
+		for line := range strings.Lines(out) {
+			var doc map[string]any
+			if json.Unmarshal([]byte(line), &doc) == nil && doc["event"] == "cancelled" {
+				n++
+				source, _ = doc["source"].(string)
+			}
+		}
+		return n, source
+	}
+
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	if _, err := other.cancel(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	out, errOut, code := stop()
+	if n, src := countCancelled(out); code != 0 || n != 1 || src != sourceCLI {
+		t.Errorf("annulation %d fois (%s), code %d : %s%s", n, src, code, out, errOut)
+	}
+	if strings.Contains(out, fmt.Sprintf(`"id":%d`, before.ID)) {
+		t.Errorf("événement antérieur réécrit : %s", out)
+	}
+
+	_, stop = startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	time.Sleep(200 * time.Millisecond)
+	if out, _, _ := stop(); strings.Contains(out, `"cancelled"`) {
+		t.Errorf("réécrit après redémarrage : %s", out)
+	}
 }

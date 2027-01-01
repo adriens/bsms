@@ -163,7 +163,7 @@ func (g *demoTraffic) next() trafficEvent {
 	if g.rnd.Float64() < 0.10 {
 		ttl = demoShortTTL
 	}
-	if _, err := g.st.enqueueMessage(randomBase62(21), rows, text, enc, n, ev.Priority, g.st.now().Add(ttl)); err != nil {
+	if _, err := g.st.with(sourceDemo).enqueueMessage(randomBase62(21), rows, text, enc, n, ev.Priority, g.st.now().Add(ttl)); err != nil {
 		ev.Err = err
 		return ev
 	}

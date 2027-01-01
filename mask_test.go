@@ -231,11 +231,12 @@ func TestMaskedWeb(t *testing.T) {
 	at := newWebTest(t)
 	now := at.st.now()
 	at.st.enqueue("+687000002", "texte", "gsm7", 1, low, now.Add(time.Hour))
-	at.api.events.add(event{Time: instant{now}, Event: "rejected", ID: 1, Queue: "default", Priority: "low",
-		Cause: "numéro +687000002 refusé"})
+	at.st.record(event{Event: "rejected", ID: 1, Priority: "low", Cause: "numéro +687000002 refusé"})
+	// The journal never keeps a number (SC-004): masked or not, the feed shows none.
 	_, _, w := at.do("GET", "/dashboard", nil, htmlAccept)
-	if body := w.Body.String(); strings.Contains(body, "● masqué") || !strings.Contains(body, "687000002 refusé") {
-		t.Fatal("sans masque, le tableau de bord doit rester inchangé")
+	if body := w.Body.String(); strings.Contains(body, "● masqué") || strings.Contains(body, "687000002") ||
+		!strings.Contains(body, "687 •••• 02 refusé") {
+		t.Fatal("sans masque, le fil doit montrer la cause consignée, sans numéro")
 	}
 	if code, _, _ := at.do("POST", "/messages", map[string]any{"textMessage": map[string]any{"text": "api"}, "phoneNumbers": []string{"+687000002"}}); code != 202 {
 		t.Fatalf("POST : %d", code)

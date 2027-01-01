@@ -23,6 +23,7 @@
 - Q: Connexion permanente au nœud ou à la demande ? → A: À la demande (connexion, envoi, déconnexion). Quand la file n'est pas vide et le nœud injoignable, nouvelle vérification chaque minute. Un nœud TCP `meshtasticd` n'accepte qu'un client à la fois.
 - Q: Numéro partagé par plusieurs contacts du carnet ? → A: Jamais transféré, refus journalisé « expéditeur ambigu », quels que soient les droits. Les doublons de numéro seront interdits dans le carnet par une feature séparée.
 - Q: Gestion des droits dans `bsms console` ? → A: Hors de la 025 (CLI seulement) ; une vue console « Canaux » (grille canaux × contacts/groupes) fera l'objet d'une feature 026.
+- Q: Le mesh dans l'API de `serve` ? → A: Lecture seule dans la 025 : état, canaux connus, droits, file mesh. Aucune écriture (envoi, droits) par l'API avant un mot de passe fort (024).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -118,9 +119,10 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - **FR-011**: `bsms mesh on [--until <date|durée>]`, `bsms mesh off` et `bsms mesh status` MUST gérer et montrer l'état du transfert. L'état persiste aux redémarrages et l'échéance le désactive seule.
 - **FR-012**: `bsms mesh allow|deny <contact|groupe> <canal>…` MUST gérer les canaux permis, et `bsms mesh rights` MUST lister qui a droit à quels canaux, en indiquant si le droit est direct ou hérité d'un groupe. Les droits ne visent que des contacts ou des groupes existants, jamais un numéro brut. Un membre d'un groupe hérite des droits du groupe. Supprimer un contact, ou le retirer d'un groupe, retire les droits correspondants. Aucun droit par défaut, et le canal public n'est jamais permis implicitement. `bsms mesh send` en ligne de commande n'a pas besoin de droit : l'accès local à bsms vaut autorisation, comme pour `bsms send`, mais le canal public y reste explicite (`--channel pub`). `bsms mesh on` et `bsms mesh status` MUST avertir quand aucun droit n'est configuré, puisqu'aucun SMS ne serait transféré.
 - **FR-013**: Chaque envoi, transfert, refus, nouvelle tentative, expiration et changement d'état MUST être un événement du journal, visible dans `bsms events`, l'API et le tableau de bord, avec les niveaux et le masquage existants. Ces événements forment une famille reconnaissable (nom préfixé `mesh_`, libellé français commençant par « mesh », symbole propre), filtrable d'un seul critère. Ils portent le canal et l'origine (commande `send` ou SMS reçu #id). Catalogue minimal : activé ou désactivé (avec la cause « échéance »), mis en file, remis au nœud (`k/n`), tronqué (caractères coupés), débit horaire atteint (messages en attente et heure de reprise, une seule fois par blocage), reprise, non transféré (cause), nœud perdu ou retrouvé, expiré, droits changés. Dépassements et refus sont au niveau avertissement.
-- **FR-014**: Les commandes mesh MUST accepter `--json` et suivre les codes de sortie de bsms : 0 succès, 2 usage ou réglage, 4 nœud injoignable.
+- **FR-014**: Les commandes mesh MUST accepter `--json` et suivre les codes de sortie de bsms : 0 succès, 1 échec, 2 usage ou réglage, 3 résultat inconnu, 4 message encore en attente dans la file mesh (nœud injoignable, débit ou espacement).
 - **FR-015**: En démo, aucune commande ni transfert ne MUST émettre vers un nœud réel.
 - **FR-016**: bsms MUST ne jamais lire, stocker ni afficher les clés des canaux : elles restent dans le nœud.
+- **FR-017**: L'API de `bsms serve` MUST exposer en lecture seule, avec la même authentification que les autres routes, l'état du transfert, les canaux connus du nœud (sans clé), les droits (directs ou hérités) et la file mesh (sans le texte des messages). Ces routes lisent la base et ne se connectent jamais au nœud. Aucune route ne modifie le transfert, les droits ni n'envoie sur le mesh.
 
 ### Key Entities
 

@@ -21,6 +21,8 @@
 - Q: Combien de temps un message mesh peut-il attendre dans la file avant d'expirer ? → A: 6 h par défaut, réglable.
 - Q: Quel écart minimal entre deux messages mesh successifs, morceaux `k/n` compris ? → A: 10 s par défaut, réglable.
 - Q: Connexion permanente au nœud ou à la demande ? → A: À la demande (connexion, envoi, déconnexion). Quand la file n'est pas vide et le nœud injoignable, nouvelle vérification chaque minute. Un nœud TCP `meshtasticd` n'accepte qu'un client à la fois.
+- Q: Numéro partagé par plusieurs contacts du carnet ? → A: Jamais transféré, refus journalisé « expéditeur ambigu », quels que soient les droits. Les doublons de numéro seront interdits dans le carnet par une feature séparée.
+- Q: Gestion des droits dans `bsms console` ? → A: Hors de la 025 (CLI seulement) ; une vue console « Canaux » (grille canaux × contacts/groupes) fera l'objet d'une feature 026.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -91,6 +93,7 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - Accents et emoji : conservés, y compris les emoji composés (👨‍👩‍👧) qui ne sont jamais coupés en deux. La limite de taille d'un message mesh se compte en octets UTF-8, pas en caractères ni en segments SMS.
 - Nœud redémarré ou canaux renommés : les noms sont relus dans le nœud. Un nom qui a disparu devient « canal inconnu ».
 - Plusieurs SMS à la suite : envoyés dans l'ordre d'arrivée, espacés pour respecter le temps d'antenne.
+- Numéro partagé par plusieurs contacts : l'expéditeur est ambigu, le SMS n'est pas transféré (refus journalisé « expéditeur ambigu », sans SMS de réponse), même si l'un des contacts a le droit.
 - Base de démo : aucune émission vers un vrai nœud, comme aucun vrai SMS n'est envoyé.
 - Mode masqué : numéros masqués dans la sortie et les événements. Le message mesh lui-même porte le nom du contact, pas son numéro.
 - Canal public : jamais utilisé par défaut. Il faut `--channel pub` pour `mesh send`, ou un droit explicite pour le transfert.
@@ -108,7 +111,7 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - **FR-005**: Un texte dépassant la taille d'un message mesh MUST être découpé en messages numérotés `k/n`, envoyés dans l'ordre. La taille se compte en octets UTF-8, numérotation et nom de l'expéditeur compris ; le nom ne figure que sur le premier message. La coupe se fait de préférence entre deux mots, jamais au milieu d'un caractère ni d'un emoji composé. Au-delà d'un maximum de messages par texte (3 par défaut, réglable de 1 à 8), le texte MUST être tronqué : le dernier message se termine par une marque visible qui indique combien de caractères manquent.
 - **FR-005b**: `bsms mesh send --dry-run` MUST afficher, sans rien émettre, le canal, la taille en octets et le découpage prévu.
 - **FR-006**: Le résultat affiché MUST distinguer « remis au nœud » d'un échec, en rappelant que la réception radio n'est pas garantie.
-- **FR-007**: `serve` MUST transférer un SMS reçu si et seulement si le transfert est actif, le SMS commence par `mesh:<canal>`, l'expéditeur est un contact (ou membre d'un groupe) autorisé sur ce canal, et le canal existe dans le nœud.
+- **FR-007**: `serve` MUST transférer un SMS reçu si et seulement si le transfert est actif, le SMS commence par `mesh:<canal>`, l'expéditeur est un contact (ou membre d'un groupe) autorisé sur ce canal, et le canal existe dans le nœud. Un numéro porté par plusieurs contacts n'est jamais transféré.
 - **FR-008**: Le message transféré MUST être `<nom de l'expéditeur> : <texte sans le préfixe>`.
 - **FR-009**: Un SMS `mesh:` non transféré (expéditeur inconnu, canal inconnu ou non permis, texte vide, transfert inactif) MUST produire un événement d'avertissement avec la cause. Aucun SMS de réponse n'est envoyé.
 - **FR-010**: Les messages à transférer MUST passer par une file mesh durable : ordre d'arrivée, au moins 10 s entre deux messages mesh, morceaux `k/n` compris (réglable), au plus 20 messages mesh par heure par défaut (réglable ; au-delà, les messages attendent dans la file), nouvelles tentatives si le nœud est injoignable, expiration 6 h après la mise en file (réglable), et aucune perte au redémarrage.
@@ -154,5 +157,5 @@ L'utilisateur active le transfert avant de partir (`bsms mesh on --until <date>`
 - Taille maximale d'un message mesh : 233 octets (vérifié : 234 est refusé). Elle se compte en octets UTF-8, donc un caractère accentué en vaut 2, « € » 3 et un emoji 4. Le nombre de segments SMS ne la prédit pas : 160 « é » tiennent en 1 SMS (GSM-7) mais font 320 octets, soit 2 messages mesh. À l'inverse, une phrase française de 143 caractères coûte 3 SMS (UCS-2) et tient en 1 message mesh. Les SMS reçus arrivent recollés et peuvent dépasser 3 segments. Avec le préréglage par défaut (LongFast), un message plein occupe la radio environ 2,2 s, et plus encore avec les relais. D'où un plafond de 3 messages par texte (environ 650 octets, comme un SMS de 3 segments) et un garde-fou de 20 messages mesh par heure. Ces deux valeurs sont réglables, comme l'expiration (6 h par défaut) et l'espacement (10 s par défaut).
 - Seuls les SMS reçus après l'activation sont transférés. Pas de rattrapage des SMS reçus pendant que le transfert était inactif.
 - Un SMS `mesh:` non transféré reste un SMS reçu normal, visible dans la boîte de réception de bsms.
-- Hors périmètre : messages directs à un nœud, sens retour mesh → SMS, alertes bsms sur le mesh, configuration du nœud par bsms.
+- Hors périmètre : messages directs à un nœud, sens retour mesh → SMS, alertes bsms sur le mesh, configuration du nœud par bsms, gestion des droits dans `bsms console` (feature 026).
 - Une bibliothèque de décodage du protocole du nœud pourra être nécessaire ; son ajout sera justifié au plan (principe de dépendances minimales).

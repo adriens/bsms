@@ -25,6 +25,16 @@ corriger, mais n'est jamais publié sans validation (il peut contenir un prénom
 - Q: `bsms compat` propose-t-il un envoi de test au propre numéro de l'utilisateur ? → A: Non :
   il n'envoie jamais rien ; le champ « Envoi d'un SMS à votre propre numéro » reste à remplir,
   avec un rappel de `bsms send`.
+- Q: Où vont, dans l'issue, les informations relevées sans champ dédié (profils, dossiers,
+  constructeur, type, batterie, réception) ? → A: Dans un nouveau champ `rapport` (« Rapport
+  bsms compat », bloc texte) ajouté au formulaire ; « Détails ou erreurs » ne reçoit que les
+  raisons d'échec.
+- Q: En plus du lien vers une nouvelle issue pré-remplie, faut-il indiquer l'issue de famille
+  du téléphone (#29–#42) ou produire un rapport Markdown à y coller ? → A: Non ; seul le lien
+  vers une nouvelle issue pré-remplie est produit (ni renvoi vers l'issue de famille, ni
+  Markdown dédié).
+- Q: Faut-il une option `--open` pour ouvrir le lien dans le navigateur ? → A: Non ; le lien
+  est seulement affiché, la commande ne lance jamais de navigateur.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -107,7 +117,7 @@ nom n'a pas été validé) n'apparaît dans le rapport, le JSON ni le lien.
 1. **Given** un nom Bluetooth « Téléphone de Alice », **When** l'utilisateur remplace le modèle
    proposé par « Pixel 8a », **Then** « Alice » n'apparaît nulle part dans la sortie.
 2. **Given** `bsms compat` lancé, **When** il se termine, **Then** aucune connexion réseau n'a
-   été ouverte et aucun navigateur n'a été lancé sans demande explicite.
+   été ouverte et aucun navigateur n'a été lancé (le lien est seulement affiché).
 
 ---
 
@@ -144,8 +154,8 @@ sort un objet JSON valide sans rien demander.
 - Nom Bluetooth vide : aucune valeur proposée pour le modèle.
 - Réponse libre très longue ou avec caractères spéciaux : tronquée à une longueur raisonnable et
   correctement encodée dans le lien.
-- Lien trop long pour un navigateur : les détails d'erreur sont raccourcis en priorité, jamais
-  les champs obligatoires.
+- Lien trop long pour un navigateur : les détails d'erreur sont raccourcis en priorité, puis
+  le champ `rapport`, jamais les champs obligatoires.
 - Mode démo ou base de démo : la commande refuse de produire un retour de compatibilité
   pour le téléphone simulé.
 - `--mask` : sans effet sur le rapport, qui ne contient déjà aucune donnée personnelle.
@@ -174,18 +184,23 @@ sort un objet JSON valide sans rien demander.
   Bluetooth MUST n'y figurer que comme modèle validé par l'utilisateur.
 - **FR-007**: La commande MUST afficher un lien qui ouvre le formulaire « Retour de
   compatibilité » du dépôt avec les champs correspondants pré-remplis (marque, modèle, Android,
-  distribution, bureau, BlueZ, bsms, devices, check, détails) ; le résultat de l'envoi à
+  distribution, bureau, BlueZ, bsms, devices, check, détails, rapport) ; le champ `rapport`
+  reçoit en bloc texte les informations relevées sans champ dédié (profils, dossiers,
+  constructeur, type, batterie, réception) et « Détails ou erreurs » seulement les raisons
+  d'échec ; le résultat de l'envoi à
   soi-même et le nom du réglage MUST rester à remplir par l'utilisateur, sauf s'il les a
   fournis.
-- **FR-008**: La commande MUST NOT ouvrir de connexion réseau ni lancer de navigateur d'elle-même.
+- **FR-008**: La commande MUST NOT ouvrir de connexion réseau ni lancer de navigateur ; le lien
+  est seulement affiché (aucune option `--open`).
 - **FR-009**: `--json` MUST produire un unique objet contenant les vérifications, les
   informations relevées, les réponses et le lien.
 - **FR-010**: Le lien MUST rester utilisable (longueur bornée) : les détails d'erreur sont
-  raccourcis en premier.
+  raccourcis en premier, puis le champ `rapport`.
 - **FR-011**: La commande MUST sortir avec le code 0 quand le rapport est produit, y compris
   quand des vérifications échouent ; 2 pour une erreur d'usage (option inconnue, plusieurs
   téléphones sans `--device` hors terminal).
-- **FR-012**: La commande MUST refuser de produire un retour pour le téléphone simulé du mode démo.
+- **FR-012**: La commande MUST refuser de produire un retour pour le téléphone simulé du mode démo
+  (message d'erreur en français, code de sortie 1, comme les autres refus liés à la base de démo).
 - **FR-013**: L'aide de la commande, le README et COMPATIBILITE.md (section « Contribuer ») MUST
   présenter `bsms compat` comme la façon recommandée de donner un retour.
 - **FR-014**: `bsms compat` MUST NOT envoyer de SMS, même de test : le champ « Envoi d'un SMS
@@ -219,8 +234,8 @@ sort un objet JSON valide sans rien demander.
 ## Assumptions
 
 - Le formulaire `.github/ISSUE_TEMPLATE/compatibilite.yml` reste la cible ; ses identifiants de
-  champs servent au pré-remplissage, et il peut évoluer (ex. champ « profils annoncés ») dans
-  cette fonctionnalité.
+  champs servent au pré-remplissage ; cette fonctionnalité y ajoute le champ facultatif
+  `rapport` (« Rapport bsms compat », bloc texte), rempli par le lien ou collé à la main.
 - La table des constructeurs se limite aux marques de COMPATIBILITE.md (Samsung, Google,
   Fairphone, Motorola, Nokia/HMD, Sony, Nothing, Xiaomi, OnePlus/Oppo/Realme, Vivo, Honor,
   Huawei, Apple) ; les autres restent sous forme d'identifiant.

@@ -117,10 +117,36 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
 
 ---
 
+### User Story 4 - `bsms about` affiche la pile audio (Priority: P3)
+
+Comme pour obexd et D-Bus, `bsms about` montre une ligne « audio » : serveur audio et
+gestionnaire de session avec leur version (ex. « PipeWire 1.6.2 · WirePlumber 0.5.13 »), et si
+le profil mains-libres est libre pour bsms. C'est l'information à partager quand le réseau est
+indisponible.
+
+**Why this priority**: aide au diagnostic de US3 ; non bloquant pour le relevé.
+
+**Independent Test**: avec des processus audio simulés, `bsms about` affiche leur nom et leur
+version ; sans serveur audio, « aucun serveur audio ».
+
+**Acceptance Scenarios**:
+
+1. **Given** PipeWire et WirePlumber lancés, **When** `bsms about`, **Then** la ligne audio
+   donne leurs noms et versions ; `--json` les expose.
+2. **Given** PulseAudio à la place, **When** `bsms about`, **Then** la ligne audio donne
+   PulseAudio et sa version.
+3. **Given** aucun serveur audio (serveur sans son, session SSH), **When** `bsms about`,
+   **Then** la ligne audio dit « aucun serveur audio », sans erreur.
+4. **Given** un état de relevé connu, **When** `bsms about`, **Then** la ligne audio précise
+   « mains-libres libre » ou « mains-libres réservé », d'après le dernier relevé.
+
+---
+
 ### Edge Cases
 
 - Appel en cours ou entrant : bsms ne décroche, ne refuse ni ne prend jamais l'audio ; le son
-  reste sur le téléphone ; l'état d'appel n'est jamais lu ni consigné.
+  reste sur le téléphone. L'état d'appel, transmis par le téléphone avec les autres indicateurs,
+  sert seulement à abandonner le relevé ; il n'est jamais conservé, affiché ni consigné.
 - Téléphone sans carte SIM ou en mode avion : service absent, opérateur vide ; consigné comme
   « pas de réseau », sans erreur.
 - Opérateur inconnu ou nom vide : la ligne réseau l'omet, le reste s'affiche.
@@ -181,6 +207,11 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
   bureau.
 - **FR-013**: Le mode démo MUST fournir un état réseau fictif ; aucune donnée réelle n'y est
   lue.
+- **FR-015**: `bsms about` MUST afficher une ligne « audio » : serveur audio (PipeWire,
+  PulseAudio…) et gestionnaire de session (WirePlumber…) en cours, avec leur version, lus
+  localement dans son délai actuel ; « aucun serveur audio » sinon ; `--json` MUST exposer les
+  mêmes données. D'après le dernier relevé, elle MUST préciser si le profil mains-libres est
+  libre ou réservé.
 - **FR-014**: Le README MUST documenter la ligne réseau, les nouveaux événements, le cas du
   profil réservé (libération par `bsms setup` et retour arrière) et la garantie sur les appels.
 
@@ -200,7 +231,7 @@ consigne une seule fois la raison ; `bsms about` affiche « réseau indisponible
   après qu'elle s'est produite.
 - **SC-002**: Sur 24 h de fonctionnement avec un signal normal, le journal reçoit au plus
   quelques dizaines d'événements d'état, pas un par relevé.
-- **SC-003**: `bsms about` reste sous une seconde avec la ligne réseau.
+- **SC-003**: `bsms about` reste sous une seconde avec les lignes réseau et audio.
 - **SC-004**: Pendant un appel passé ou reçu avec `serve` lancé, l'audio reste sur le téléphone
   dans 100 % des essais.
 - **SC-004b**: Sur 24 h de relevés, le téléphone n'est jamais déconnecté par bsms, et une

@@ -141,7 +141,7 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 	}
 
 	b := s.buildInfo
-	rows := []aboutRow{{"bsms", dot(versionLabel(b.Version), b.Commit, b.Go, b.OS+"/"+b.Arch)}}
+	rows := []aboutRow{{"bsms", dot(versionLabel(b.Version), b.Commit, b.Go, b.OS+"/"+b.Arch)}, {"interfaces", interfacesNote}}
 
 	sys := "—"
 	if s.System.ok {

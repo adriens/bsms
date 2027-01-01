@@ -22,7 +22,12 @@ const (
 	licenseID  = "AGPL-3.0-only"
 	// licenseNote is the AGPL "appropriate legal notice" shown by about.
 	licenseNote = licenseID + " · © adriens · sans garantie"
+	// interfacesNote lists the ways to use bsms, with the subcommands of the TUI and the API.
+	interfacesNote = "cli · tui (console) · api + web (serve)"
 )
+
+// interfaces are the ways to use bsms, in the JSON of about.
+var interfaces = []string{"cli", "tui", "api", "web"}
 
 var logo = []string{
 	"█▄▄ █▀ █▀▄▀█ █▀",

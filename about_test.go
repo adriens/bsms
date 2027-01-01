@@ -30,7 +30,7 @@ func TestVersionAndAbout(t *testing.T) {
 
 	out, _, code = runCLI(t, &fakePhone{}, nil, "about")
 	for _, want := range []string{"v1.2.3", "github.com/adriens/bsms", "adriens/tap/bsms", "rastadidi/bsms",
-		"licence    " + licenseNote, "test@pc", "Test OS 1.0 · noyau 7.0.0-test", "obexd actif (bus de session)"} {
+		"licence    " + licenseNote, "interfaces " + interfacesNote, "test@pc", "Test OS 1.0 · noyau 7.0.0-test", "obexd actif (bus de session)"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("about : code %d, %q absent de %q", code, want, out)
 		}
@@ -84,7 +84,7 @@ func fullSnapshot() snapshot {
 func TestRenderAbout(t *testing.T) {
 	now := time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)
 	s := fullSnapshot()
-	keys := []string{"bsms", "système", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "base", "file", "reçus",
+	keys := []string{"bsms", "interfaces", "système", "bluetooth", "obex", "d-bus", "godbus", "téléphone", "base", "file", "reçus",
 		"service", "journal", "licence", "liens"}
 	for _, width := range []int{40, 59, 60, 80, 200} {
 		for _, colored := range []bool{false, true} {

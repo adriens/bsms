@@ -121,17 +121,18 @@ type journalInfo struct {
 // R10): the build fields stay at the root, one part per domain is added.
 type snapshot struct {
 	buildInfo
-	License   string            `json:"license"`
-	System    part[sysInfo]     `json:"system"`
-	Bluetooth part[btStack]     `json:"bluetooth"`
-	Obex      part[obexInfo]    `json:"obex"`
-	DBus      part[dbusInfo]    `json:"dbus"`
-	Phone     part[phoneInfo]   `json:"phone"`
-	Database  part[dbInfo]      `json:"database"`
-	Queue     part[queueInfo]   `json:"queue"`
-	Inbox     part[inboxInfo]   `json:"inbox"`
-	Serve     part[serveInfo]   `json:"serve"`
-	Journal   part[journalInfo] `json:"journal"`
+	License    string            `json:"license"`
+	Interfaces []string          `json:"interfaces"`
+	System     part[sysInfo]     `json:"system"`
+	Bluetooth  part[btStack]     `json:"bluetooth"`
+	Obex       part[obexInfo]    `json:"obex"`
+	DBus       part[dbusInfo]    `json:"dbus"`
+	Phone      part[phoneInfo]   `json:"phone"`
+	Database   part[dbInfo]      `json:"database"`
+	Queue      part[queueInfo]   `json:"queue"`
+	Inbox      part[inboxInfo]   `json:"inbox"`
+	Serve      part[serveInfo]   `json:"serve"`
+	Journal    part[journalInfo] `json:"journal"`
 }
 
 const (
@@ -221,7 +222,7 @@ var probes = aboutProbes{
 func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string) snapshot {
 	ctx, cancel := context.WithTimeout(ctx, probes.timeout)
 	defer cancel()
-	s := snapshot{buildInfo: currentBuild(), License: licenseID,
+	s := snapshot{buildInfo: currentBuild(), License: licenseID, Interfaces: interfaces,
 		System: noPart[sysInfo](reasonLate), Bluetooth: noPart[btStack](reasonLate),
 		Obex: noPart[obexInfo](reasonLate), DBus: noPart[dbusInfo](reasonLate),
 		Phone: noPart[phoneInfo](reasonLate), Database: noPart[dbInfo](reasonLate),

@@ -25,6 +25,7 @@ d'ensemble.
 - Q: Affiche-t-on le niveau de batterie du téléphone ? → A: Oui, seulement si la pile Bluetooth le connaît déjà localement ; sinon la ligne ne le mentionne pas.
 - Q: Affiche-t-on la batterie avec un dessin ? → A: Oui : une petite jauge de pile `▕████░▏╸` (5 cases de 20 %, verte, jaune sous 50 %, rouge sous 20 %) avant le pourcentage, sans emoji (largeur variable).
 - Q: Affiche-t-on la licence ? → A: Oui : une ligne `licence` avant les liens, « AGPL-3.0-only · © adriens · sans garantie » (mentions légales de l'AGPL) ; le texte complet reste le fichier LICENSE du dépôt, sans nouvelle option ; `--json` ajoute `license`.
+- Q: Présente-t-on les interfaces de bsms (CLI, TUI, API, web) ? → A: Oui : une ligne `interfaces` juste sous `bsms`, « cli · tui (console) · api + web (serve) », statique (l'état du service reste sur la ligne `service`) ; `--json` ajoute `interfaces` (`["cli","tui","api","web"]`).
 - Q: Affiche-t-on les composants qui permettent de dialoguer en Bluetooth avec le téléphone ? → A: Oui, en un bloc de quatre lignes : `bluetooth` (BlueZ et adaptateur), `obex` (obexd actif, démarrable à la demande ou absent), `d-bus` (bus système et de session, démon et version) et `godbus` (version de la bibliothèque compilée dans bsms).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -35,6 +36,7 @@ L'utilisateur tape `bsms about`. À gauche s'affiche le logo bsms, à droite une
 `clé  valeur` :
 - l'en-tête `utilisateur@machine` ;
 - bsms (version, build) ;
+- interfaces (CLI, TUI `bsms console`, API et web `bsms serve`) ;
 - système (distribution, noyau) ;
 - Bluetooth (pile, adaptateur, allumé ou non) ;
 - téléphone (nom, connecté ou non, batterie si connue) ;
@@ -182,6 +184,7 @@ texte n'apparaît.
   `clé  valeur` alignées, précédée d'un en-tête `utilisateur@machine` souligné.
 - **FR-002**: Les lignes MUST couvrir, dans cet ordre :
   - bsms (version, commit, Go, plateforme) ;
+  - interfaces (`cli · tui (console) · api + web (serve)`, toujours, même masqué) ;
   - système (distribution et version, noyau) ;
   - Bluetooth (pile et version, adaptateur, allumé ou éteint) ;
   - obex (obexd actif sur le bus de session, démarrable à la demande, ou absent : aucun envoi

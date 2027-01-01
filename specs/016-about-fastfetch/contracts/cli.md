@@ -24,6 +24,7 @@ Illustration, avec des données fictives, sur 80 colonnes et sans couleur :
        ██▄         adriens@pc
        ████▄       ──────────
     ▄  ██ ▀██▄     bsms       v0.20.0 · a1b2c3d · go1.27.5 · linux/amd64
+                   interfaces cli · tui (console) · api + web (serve)
     ▀██▄██ ▄██▀    système    Ubuntu 26.04.1 LTS · noyau 7.0.0-56-generic
       ▀████▀       bluetooth  BlueZ 5.85 · hci0 allumé
       ▄████▄       obex       obexd actif (bus de session)
@@ -53,6 +54,7 @@ Elles s'affichent dans cet ordre (FR-002). Les clés sont en français, en minus
 |---|---|---|
 | en-tête | `utilisateur@machine`, souligné | `—@—` |
 | `bsms` | version · commit · go · plateforme | (toujours disponible) |
+| `interfaces` | `cli · tui (console) · api + web (serve)` (toujours, même masqué) | — |
 | `système` | distribution · noyau `<release>` | `noyau <release>` seul, ou `—` |
 | `bluetooth` | `BlueZ <ver>` · `<adaptateur>` allumé/éteint | `indisponible : le service bluetooth tourne-t-il ?` |
 | `obex` | `obexd actif (bus de session)` ou `obexd démarrable à la demande` | `absent : installe bluez-obexd (envoi impossible)`, ou `pas de bus de session (SSH ?) : envoi impossible` |
@@ -96,6 +98,7 @@ des parties est dans [data-model.md](../data-model.md). Exemple fictif :
   "name": "bsms", "version": "0.20.0", "go": "go1.27.5", "compiler": "gc",
   "os": "linux", "arch": "amd64", "repository": "https://github.com/adriens/bsms",
   "homebrew": "adriens/tap/bsms", "docker": "rastadidi/bsms", "license": "AGPL-3.0-only",
+  "interfaces": ["cli", "tui", "api", "web"],
   "system": {"available": true, "user": "test", "host": "pc", "distro": "Ubuntu 26.04.1 LTS", "kernel": "7.0.0-56-generic"},
   "bluetooth": {"available": true, "stack": "BlueZ", "version": "5.85", "adapter": "hci0", "powered": true},
   "obex": {"available": true, "running": true, "activatable": true},

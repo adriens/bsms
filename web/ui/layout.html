@@ -17,7 +17,7 @@
 {{if .Masked}}<span class="masked" title="noms et numéros masqués (--mask) ; l'API reste complète">● masqué</span>{{end}}
 </header>
 {{if .Simulation}}<div class="banner simulation" role="note">SIMULATION — aucun SMS n'est envoyé ; données fictives</div>
-{{end}}<div id="offline" class="banner" role="alert" hidden>Service injoignable : <code>bsms serve</code> est-il lancé ? Nouvel essai automatique.</div>
+{{end}}<div id="offline" class="banner" role="alert" hidden>Service injoignable : <code>bsms serve</code> est-il lancé ? Nouvel essai toutes les 2 secondes.</div>
 <main>
 {{template "content" .}}
 </main>

@@ -10,6 +10,13 @@
 de bsms et intégrer l'appairage du téléphone pour ne plus passer par bluetoothctl, sans sudo
 (périmètre B)."
 
+## Clarifications
+
+### Session 2027-01-01
+
+- Q: Qui affiche et confirme le code d'appairage quand le bureau a déjà son gestionnaire Bluetooth ? → A: bsms devient temporairement le gestionnaire d'appairage principal pendant `bsms setup` (code dans le terminal) ; le gestionnaire du bureau reprend la main à la fin, même sur Ctrl+C.
+- Q: Que fait l'assistant après un setup réussi ? → A: il affiche le succès, suggère `bsms send` et `bsms inbox`, et, si l'unité utilisateur `bsms-serve.service` est installée, affiche la commande pour l'activer, sans l'activer ni proposer d'envoi de test.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Appairer un nouveau téléphone sans bluetoothctl (Priority: P1)
@@ -81,7 +88,8 @@ et termine en succès.
    expire, **Then** l'assistant explique d'accepter la demande affichée sur le téléphone (ou
    d'activer l'option dans ses réglages) et propose de réessayer après Entrée.
 5. **Given** toutes les conditions remplies, **When** le test d'accès réussit, **Then** l'assistant
-   affiche un succès (téléphone, dossiers de messages vus) et suggère `bsms send` et `bsms inbox`.
+   affiche un succès (téléphone, dossiers de messages vus), suggère `bsms send` et `bsms inbox`, et
+   affiche la commande d'activation de `bsms-serve` si ce service est installé.
 
 ---
 
@@ -152,6 +160,9 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   « (sans nom) » avec son adresse.
 - **Nombreux appareils à proximité** : seuls les téléphones sont listés ; si aucun appareil n'indique
   son type, les appareils sans type sont listés après les téléphones.
+- **Gestionnaire Bluetooth du bureau actif** (KDE, GNOME…) : le code d'appairage s'affiche dans le
+  terminal, pas dans une fenêtre du bureau ; après l'assistant, le bureau gère à nouveau les
+  appairages.
 - **Base en mode démo** : l'assistant refuse, comme `bsms compat` (code 1), car il contacterait un
   vrai téléphone.
 - **Autre transfert en cours** (file en cours d'envoi, `bsms serve`) : le test d'accès attend ou
@@ -180,6 +191,10 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   selon le mode masqué ; la liste MUST se mettre à jour pendant la recherche.
 - **FR-007**: Le système MUST appairer le téléphone choisi en affichant le code à vérifier et en
   demandant une confirmation explicite ; seule une réponse « o »/« oui » accepte.
+- **FR-007a**: Pendant `bsms setup`, le système MUST devenir le gestionnaire d'appairage principal du
+  PC, même si le bureau (KDE, GNOME…) en a déjà un, afin que toute demande de code s'affiche dans le
+  terminal ; il MUST rendre la main au gestionnaire précédent en quittant, y compris sur Ctrl+C ou
+  erreur.
 - **FR-008**: En cas d'échec, de refus ou d'abandon de l'appairage, le système MUST annuler
   l'appairage en cours et ne laisser aucun appareil partiellement appairé.
 - **FR-009**: Après appairage, ou pour un téléphone déjà appairé, le système MUST le marquer de
@@ -190,7 +205,10 @@ la sortie liste les conditions, aucune recherche ni appairage n'a lieu, le code 
   liste des dossiers) et MUST NOT envoyer de SMS ni modifier de message.
 - **FR-012**: En cas de succès, le système MUST afficher le téléphone retenu, les dossiers vus et les
   prochaines commandes (`bsms send`, `bsms inbox`) ; s'il y a plusieurs téléphones compatibles, il
-  MUST indiquer comment désigner le téléphone par défaut.
+  MUST indiquer comment désigner le téléphone par défaut. Si l'unité utilisateur
+  `bsms-serve.service` est installée, il MUST afficher la commande pour l'activer
+  (`systemctl --user enable --now bsms-serve`), sans l'exécuter ; il MUST NOT proposer d'envoi de
+  SMS de test.
 - **FR-013**: Si un téléphone est déjà appairé, le système MUST proposer de le garder (choix par
   défaut) plutôt que de relancer une recherche ; `--device` désigne directement le téléphone.
 - **FR-014**: Sans terminal (stdin ou sortie d'erreur non interactifs), le système MUST NOT poser de

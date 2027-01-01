@@ -865,3 +865,16 @@ dépôt requis : `DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès
 Docker Hub « Read & Write », pas le mot de passe), `HOMEBREW_TAP_GITHUB_TOKEN`
 (fine-grained PAT limité à `adriens/homebrew-tap`, permission
 *Contents: Read and write*).
+
+## Licence
+
+bsms est un logiciel libre sous licence
+[GNU AGPL v3 uniquement](LICENSE) (`AGPL-3.0-only`), © adriens.
+Tu peux l'utiliser, l'étudier, le modifier et le redistribuer. Si tu
+distribues une version modifiée, ou si tu la proposes à d'autres à travers
+un réseau (par exemple une API SMS hébergée), tu dois publier ses sources
+sous la même licence.
+
+Besoin d'une autre licence (intégration dans un produit fermé) ? Ouvre une
+[issue](https://github.com/adriens/bsms/issues). Les contributions passent
+par un [CLA](CLA.md) : voir [CONTRIBUTING.md](CONTRIBUTING.md).

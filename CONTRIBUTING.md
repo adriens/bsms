@@ -22,7 +22,7 @@ task lint test build
 ## Licence et CLA
 
 bsms est sous licence [AGPL-3.0-only](LICENSE). En contribuant, tu
-acceptes que ta contribution soit publiée sous cette licence et tu signes
-le [CLA](CLA.md), qui permet aussi au mainteneur de proposer bsms sous une
-autre licence. Un robot te le demande à ta première pull request ; une
-seule signature suffit.
+acceptes que ta contribution soit publiée sous cette licence. Le [CLA](CLA.md),
+qui permettra aussi au mainteneur de proposer bsms sous une autre licence,
+n'est pas encore demandé automatiquement : sa signature par un robot reviendra
+plus tard (#104).

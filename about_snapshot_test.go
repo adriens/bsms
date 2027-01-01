@@ -237,6 +237,58 @@ func TestAboutBuses(t *testing.T) {
 	}
 }
 
+// about reads the network from the journal, never from the phone (SC-003).
+func TestAboutNetwork(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	e.open().Close()
+	m := decode(t, e.mustRun(f, nil, "about", "--json"))
+	if n := part2map(t, m, "network"); n["available"] != true || n["enabled"] != true || n["service"] != nil {
+		t.Errorf("network sans relevé : %v", n)
+	}
+
+	e.clock.t = time.Now().Add(-time.Minute)
+	st := e.open()
+	battery := 80
+	s := networkState{Service: true, Signal: 4, Operator: "Démo Télécom", Battery: &battery, At: instant{e.clock.now()}}
+	if _, err := st.record(event{Event: "network_state", Network: &s}); err != nil {
+		t.Fatal(err)
+	}
+	m = decode(t, e.mustRun(f, nil, "about", "--json"))
+	n := part2map(t, m, "network")
+	if n["service"] != true || n["signal"] != float64(4) || n["operator"] != "Démo Télécom" || n["battery"] != float64(80) ||
+		n["stale"] != nil || n["reason"] != nil {
+		t.Errorf("network : %v", n)
+	}
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "Démo Télécom · ▂▄▆█ 4/5 · il y a") {
+		t.Errorf("ligne réseau : %q", out)
+	}
+
+	if _, err := st.record(event{Event: "network_unavailable", Cause: netReserved}); err != nil {
+		t.Fatal(err)
+	}
+	if n := part2map(t, decode(t, e.mustRun(f, nil, "about", "--json")), "network"); n["reason"] != netReserved || n["service"] != true {
+		t.Errorf("network indisponible : %v", n)
+	}
+
+	e.clock.t = time.Now().Add(-time.Hour)
+	s.At = instant{e.clock.now()}
+	if _, err := st.record(event{Event: "network_lost", Network: &s}); err != nil {
+		t.Fatal(err)
+	}
+	if n := part2map(t, decode(t, e.mustRun(f, nil, "about", "--json")), "network"); n["stale"] != true || n["reason"] != nil {
+		t.Errorf("network ancien : %v", n)
+	}
+	if f.opened != 0 {
+		t.Errorf("about a ouvert le téléphone %d fois", f.opened)
+	}
+
+	e.mustRun(f, nil, "config", "set", "network.enabled", "false")
+	if out := e.mustRun(f, nil, "about"); !strings.Contains(out, "relevé désactivé") {
+		t.Errorf("relevé désactivé absent : %q", out)
+	}
+}
+
 // A database from before the inbox and the journal (schema 4) is read as is:
 // no migration, the missing parts stay empty.
 func TestAboutOldSchema(t *testing.T) {

@@ -59,9 +59,9 @@ temporaire, sans aucun effet réel.
 
 **Independent Test** : base contenant un `network_state` → `about` affiche opérateur, barres, âge ; `--json` partie `network`.
 
-- [ ] T014 [US2] Tests dans `about_test.go` : chaque variante du tableau « réseau » de contracts/cli.md (normal, itinérance, pas de service, ancien > 3 périodes, aucun état, désactivé) ; `--mask` garde l'opérateur ; `--json` partie `network` avec `stale` ; `about` < 1 s sans lecture réseau (SC-003)
-- [ ] T015 [US2] Lecture du dernier événement portant `network` et du dernier `network_unavailable` postérieur dans `about_snapshot.go` (partie `network`, forme `part`) ; calcul `stale` à partir de `network.interval`
-- [ ] T016 [US2] Ligne « réseau » dans `about_render.go` : barres `▂▄▆█` selon `NetworkState.signal`, itinérance, « il y a … », « ancien : » (contracts/cli.md)
+- [X] T014 [US2] Tests dans `about_test.go` : chaque variante du tableau « réseau » de contracts/cli.md (normal, itinérance, pas de service, ancien > 3 périodes, aucun état, désactivé) ; `--mask` garde l'opérateur ; `--json` partie `network` avec `stale` ; `about` < 1 s sans lecture réseau (SC-003)
+- [X] T015 [US2] Lecture du dernier événement portant `network` et du dernier `network_unavailable` postérieur dans `about_snapshot.go` (partie `network`, forme `part`) ; calcul `stale` à partir de `network.interval`
+- [X] T016 [US2] Ligne « réseau » dans `about_render.go` : barres `▂▄▆█` selon `NetworkState.signal`, itinérance, « il y a … », « ancien : » (contracts/cli.md)
 
 **Checkpoint** : US1 + US2 = demande #62 satisfaite.
 

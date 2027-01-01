@@ -119,6 +119,18 @@ type journalInfo struct {
 	LastAt    *time.Time `json:"last_at,omitempty"`
 }
 
+// networkInfo is the last network state recorded by serve (research R9):
+// about never contacts the phone for it.
+type networkInfo struct {
+	Enabled bool `json:"enabled"`
+	*networkState
+	// Stale is set when the state is older than three periods.
+	Stale bool `json:"stale,omitempty"`
+	// Reason is the cause of the last failed reading, when it follows the
+	// last state: reserved, refused or unreachable.
+	Reason string `json:"reason,omitempty"`
+}
+
 // snapshot is the local state read by bsms about in one pass (research R1,
 // R10): the build fields stay at the root, one part per domain is added.
 type snapshot struct {
@@ -135,6 +147,7 @@ type snapshot struct {
 	Inbox      part[inboxInfo]   `json:"inbox"`
 	Serve      part[serveInfo]   `json:"serve"`
 	Journal    part[journalInfo] `json:"journal"`
+	Network    part[networkInfo] `json:"network"`
 }
 
 const (
@@ -230,7 +243,8 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 		Obex: noPart[obexInfo](reasonLate), DBus: noPart[dbusInfo](reasonLate),
 		Phone: noPart[phoneInfo](reasonLate), Database: noPart[dbInfo](reasonLate),
 		Queue: noPart[queueInfo](reasonLate), Inbox: noPart[inboxInfo](reasonLate),
-		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate)}
+		Serve: noPart[serveInfo](reasonLate), Journal: noPart[journalInfo](reasonLate),
+		Network: noPart[networkInfo](reasonLate)}
 	var bluez string
 	tasks := []func() func(*snapshot){
 		func() func(*snapshot) {
@@ -254,6 +268,7 @@ func collectSnapshot(ctx context.Context, ph phone, device string, dbPath string
 			readDatabase(ctx, dbPath, &d)
 			return func(s *snapshot) {
 				s.Database, s.Queue, s.Inbox, s.Serve, s.Journal = d.Database, d.Queue, d.Inbox, d.Serve, d.Journal
+				s.Network = d.Network
 			}
 		},
 	}
@@ -490,6 +505,7 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	fail := func(reason string) {
 		s.Database, s.Queue, s.Inbox = noPart[dbInfo](reason), noPart[queueInfo](reason), noPart[inboxInfo](reason)
 		s.Serve, s.Journal = noPart[serveInfo](reason), noPart[journalInfo](reason)
+		s.Network = noPart[networkInfo](reason)
 	}
 	if path == "" {
 		fail(reasonNoDB)
@@ -600,6 +616,36 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 	}
 	s.Database, s.Queue, s.Inbox = okPart(info), okPart(q), okPart(in)
 	s.Serve, s.Journal = okPart(sv), okPart(j)
+	s.Network = okPart(readNetworkInfo(ctx, tx, info.Schema, tables["event"]))
+}
+
+// readNetworkInfo reads the last network state of the journal and the failed
+// reading that follows it, if any; a database older than schema 7 has none.
+func readNetworkInfo(ctx context.Context, tx *sql.Tx, schema int, events bool) networkInfo {
+	c, err := readNetworkConfig(tx)
+	if err != nil {
+		c = networkConfig{Enabled: true, Interval: defaultNetworkInterval}
+	}
+	n := networkInfo{Enabled: c.Enabled}
+	if !events || schema < 7 {
+		return n
+	}
+	var seq int64
+	var raw string
+	if tx.QueryRowContext(ctx, `SELECT seq, network FROM event WHERE network IS NOT NULL
+		ORDER BY seq DESC LIMIT 1`).Scan(&seq, &raw) == nil {
+		var st networkState
+		if json.Unmarshal([]byte(raw), &st) == nil {
+			n.networkState = &st
+			n.Stale = time.Since(st.At.Time) > 3*c.Interval
+		}
+	}
+	var cause sql.NullString
+	if tx.QueryRowContext(ctx, `SELECT cause FROM event WHERE name = 'network_unavailable' AND seq > ?
+		ORDER BY seq DESC LIMIT 1`, seq).Scan(&cause) == nil {
+		n.Reason = cause.String
+	}
+	return n
 }
 
 func parseAt(s string) *time.Time {

@@ -123,15 +123,6 @@ func aboutHeader(s snapshot) string {
 }
 
 func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, string) string) []aboutRow {
-	dot := func(parts ...string) string {
-		var kept []string
-		for _, p := range parts {
-			if p != "" {
-				kept = append(kept, p)
-			}
-		}
-		return strings.Join(kept, " · ")
-	}
 	reason := func(ok bool, why string) string {
 		if !ok && why == "" {
 			return "—"
@@ -202,6 +193,13 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		phone = dot(name, map[bool]string{true: "connecté", false: "déconnecté"}[v.Connected], battery, others)
 	}
 	rows = append(rows, aboutRow{"téléphone", phone})
+	network := reason(false, s.Network.reason)
+	if s.Database.ok && s.Network.ok {
+		network = networkRow(s.Network.v, now)
+	} else if !s.Database.ok {
+		network = "—"
+	}
+	rows = append(rows, aboutRow{"réseau", network})
 
 	// Without a database, only the base line says why; the others show "—".
 	dbOK := s.Database.ok
@@ -279,6 +277,43 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		aboutRow{"", "docker pull " + b.Docker},
 	)
 	return rows
+}
+
+// dot joins the non-empty parts of a line with " · ".
+func dot(parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
+}
+
+// networkRow is the « réseau » line of about (contracts/cli.md); the operator
+// is not masked: it says nothing of the owner.
+func networkRow(n networkInfo, now time.Time) string {
+	switch {
+	case !n.Enabled:
+		return "relevé désactivé (bsms config set network.enabled true)"
+	case n.Reason != "":
+		return "indisponible : " + networkCauseText(n.Reason)
+	case n.networkState == nil:
+		return "lance bsms serve pour relever le réseau"
+	}
+	st := n.networkState
+	age := "il y a " + ageText(now.Sub(st.At.Time))
+	if n.Stale {
+		age = "ancien : " + age
+	}
+	if !st.Service {
+		return dot("pas de réseau", age)
+	}
+	roaming := ""
+	if st.Roaming {
+		roaming = "itinérance"
+	}
+	return dot(st.Operator, signalBars(st.Signal)+" "+strconv.Itoa(st.Signal)+"/5", roaming, age)
 }
 
 var (

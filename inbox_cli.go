@@ -11,20 +11,22 @@ import (
 func newInboxCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inbox",
-		Short: "Lit les SMS reçus par le téléphone (list, show, stop)",
+		Short: "Lit les SMS reçus par le téléphone (fetch, list, show, stop)",
 		Long: "Lit les SMS reçus, relevés depuis le téléphone par bsms serve et gardés dans la\n" +
 			"base locale. Rien n'est jamais modifié ni effacé sur le téléphone.\n\n" +
 			"La réception est désactivée par défaut : bsms config set inbox.enabled true. Seuls\n" +
 			"les SMS reçus après l'activation sont relevés. Réglages : inbox.interval (60s par\n" +
 			"défaut), inbox.retention (30d par défaut, 0 = illimitée).\n\n" +
+			"bsms inbox fetch relève sans serve, une fois ou en continu avec --watch.\n" +
 			"bsms inbox list ne marque rien comme lu ; bsms inbox show marque lu. Un SMS « STOP »\n" +
 			"est signalé (⚑) ; bsms inbox stop l'applique au contact.",
-		Example: "  bsms config set inbox.enabled true\n  bsms inbox list --unread\n" +
+		Example: "  bsms config set inbox.enabled true\n  bsms inbox fetch\n  bsms inbox fetch --watch\n" +
+			"  bsms inbox list --unread\n" +
 			"  bsms inbox show 7\n  bsms inbox stop 6",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
-	cmd.AddCommand(newInboxListCmd(a), newInboxShowCmd(a), newInboxStopCmd(a))
+	cmd.AddCommand(newInboxFetchCmd(a), newInboxListCmd(a), newInboxShowCmd(a), newInboxStopCmd(a))
 	return cmd
 }
 

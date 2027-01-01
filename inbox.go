@@ -271,7 +271,8 @@ type inboxFilter struct {
 	HasFrom          bool     // from given: an empty list selects nothing
 	Since, Until     time.Time
 	Unread, Stop     bool
-	Limit, Offset    int // Limit 0: no limit
+	Limit, Offset    int   // Limit 0: no limit
+	AfterID          int64 // only the SMS saved after this one (inbox fetch --watch)
 }
 
 func (f inboxFilter) where() (string, []any) {
@@ -301,6 +302,9 @@ func (f inboxFilter) where() (string, []any) {
 	}
 	if f.Stop {
 		conds = append(conds, `stop_request = 1`)
+	}
+	if f.AfterID > 0 {
+		conds, args = append(conds, `id > ?`), append(args, f.AfterID)
 	}
 	if len(conds) == 0 {
 		return "", nil
@@ -575,4 +579,11 @@ func (st *store) purgeReceived(t time.Time) (int, error) {
 		return detachSeen(tx)
 	})
 	return int(n), err
+}
+
+// lastReceivedID is the id of the last received SMS saved, 0 if none.
+func (st *store) lastReceivedID() (int64, error) {
+	var id int64
+	err := st.db.QueryRow(`SELECT coalesce(max(id), 0) FROM inbox`).Scan(&id)
+	return id, err
 }

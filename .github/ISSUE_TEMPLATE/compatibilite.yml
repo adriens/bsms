@@ -86,6 +86,12 @@ body:
       label: Nom du réglage « Accès aux messages » sur ce téléphone
       placeholder: Accès aux messages, Partage des SMS…
   - type: textarea
+    id: rapport
+    attributes:
+      label: Rapport bsms compat (facultatif)
+      description: Rempli par le lien de `bsms compat` (ou collez sa sortie)
+      render: text
+  - type: textarea
     id: details
     attributes:
       label: Détails ou erreurs

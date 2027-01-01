@@ -69,11 +69,16 @@ Estimation, à confirmer par vos retours (une issue par famille) :
 ## Contribuer
 
 1. Suivez [Appairer le téléphone](README.md#appairer-le-téléphone), puis lancez
-   `bsms devices` et `bsms check` (n'envoie rien).
-2. *(Facultatif)* Envoyez un SMS **à votre propre numéro** avec `bsms send`.
+   **`bsms compat`** (recommandé) : il vérifie le téléphone sans rien envoyer,
+   relève les versions, la marque et les profils Bluetooth, demande le modèle et
+   la version d'Android, puis affiche un lien vers une issue pré-remplie, sans
+   donnée personnelle.
+2. *(Facultatif)* Envoyez un SMS **à votre propre numéro** avec `bsms send`, et
+   indiquez le résultat dans le formulaire.
 3. Donnez votre retour, au choix :
-   - en ouvrant une issue
-     [« Retour de compatibilité »](https://github.com/adriens/bsms/issues/new?template=compatibilite.yml),
+   - en ouvrant le lien affiché par `bsms compat`, ou une issue
+     [« Retour de compatibilité »](https://github.com/adriens/bsms/issues/new?template=compatibilite.yml)
+     remplie à la main (`bsms devices`, `bsms check`),
    - en commentant l'issue de la famille de votre téléphone (tableau ci-dessus),
    - ou en proposant une pull request qui ajoute une ligne au tableau
      « Téléphones testés ».

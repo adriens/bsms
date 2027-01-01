@@ -155,6 +155,10 @@ type btInfo struct {
 type btDevice struct {
 	device
 	Battery *int // Battery1.Percentage, if BlueZ has it
+	// For bsms compat (017): device ID, class of device and profiles.
+	Modalias string
+	Class    uint32
+	UUIDs    []string
 }
 
 // bluetoothInformer is implemented by the phones able to describe the

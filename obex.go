@@ -117,6 +117,9 @@ func mapDevices(objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant) 
 				d.Address, _ = props["Address"].Value().(string)
 				d.Name, _ = props["Alias"].Value().(string)
 				d.Connected, _ = props["Connected"].Value().(bool)
+				d.Modalias, _ = props["Modalias"].Value().(string)
+				d.Class, _ = props["Class"].Value().(uint32)
+				d.UUIDs = uuids
 				if pct, ok := ifaces["org.bluez.Battery1"]["Percentage"].Value().(byte); ok {
 					b := int(pct)
 					d.Battery = &b

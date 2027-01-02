@@ -52,6 +52,8 @@
 
 ## R5. Lots, progression, reprise (FR-005)
 
+> Note d'implémentation : l'import réutilise `fetcher` (mode `imported`, sans plafond de nombre ni de durée) plutôt qu'un parcours dédié du plus récent au plus ancien. La reprise vient des tables `inbox_seen` et `phone_seen` ; la progression est affichée tous les 100 SMS rangés.
+
 - **Decision**: un lot est une page de listage (100 au plus), d'un dossier, rangée en une
   transaction. L'import parcourt les reçus puis les envoyés, du plus récent jusqu'à `--since`
   (`all` = sans borne). Une ligne de progression par lot s'affiche sur la sortie d'erreur, en mode

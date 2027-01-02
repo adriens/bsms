@@ -1,7 +1,9 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func TestMeshMigration(t *testing.T) {
 	migrations = all
 
 	st = e.open()
-	if st.schema != meshSchema {
+	if st.schema != len(migrations) {
 		t.Fatalf("schéma %d", st.schema)
 	}
 	if _, _, err := st.setMeshRight("paul", "famille", true); err != nil {
@@ -207,5 +209,139 @@ func TestMeshCleanup(t *testing.T) {
 	}
 	if s := meshStates(t, st); s["sent"] != 0 || s["pending"] != 1 || s["expired"] != 1 {
 		t.Fatalf("%v", s)
+	}
+}
+
+// 027: migration 10 keeps the 025 chunks, without a node.
+func TestMeshReplyMigration(t *testing.T) {
+	e := newTestEnv(t)
+	all := migrations
+	t.Cleanup(func() { migrations = all })
+	migrations = all[:meshReplySchema-1]
+	st, err := e.openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.schema != meshSchema {
+		t.Fatalf("schéma %d", st.schema)
+	}
+	now := e.clock.now()
+	// A 025 right on a node channel named "direct" must not become the
+	// right of the direct messages: migration 10 drops it.
+	seedBook(t, st)
+	for _, r := range [][2]string{{"jeanne", "direct"}, {"@famille", "direct"}, {"@famille", "famille"}} {
+		if _, _, err := st.setMeshRight(r[0], r[1], true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for part, channel := range []string{"pub", "pub", "direct"} {
+		if _, err := st.db.Exec(`INSERT INTO mesh_message (batch, part, parts, origin, channel, text, state,
+			created_at, deadline) VALUES (1, ?, 3, 'send', ?, 'x', 'pending', ?, ?)`,
+			part+1, channel, ts(now), ts(now.Add(time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	migrations = all
+
+	st = e.open()
+	if st.schema != meshReplySchema {
+		t.Fatalf("schéma %d", st.schema)
+	}
+	list, err := queryMeshMessages(st.db, `ORDER BY id`)
+	if err != nil || len(list) != 3 || list[0].Channel != "pub" || list[0].State != "pending" ||
+		list[0].Dest != nil || list[0].ReplyTo != nil || list[0].Emoji || list[1].Part != 2 ||
+		list[2].Channel != "#direct" || list[2].Dest != nil {
+		t.Fatalf("%v %+v", err, list)
+	}
+	if rights, err := st.meshRights(); err != nil || len(rights) != 3 ||
+		slices.ContainsFunc(rights, func(r meshRight) bool { return r.Channel != "famille" }) {
+		t.Fatalf("droits : %v %+v", err, rights)
+	}
+	var idx int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index'
+		AND name IN ('mesh_message_state', 'mesh_message_sent', 'mesh_message_reply', 'mesh_message_ack', 'sms_mesh')`).
+		Scan(&idx); err != nil || idx != 5 {
+		t.Fatalf("index : %d %v", idx, err)
+	}
+	// The new chunk of a direct message.
+	if _, err := st.change(func(tx *sql.Tx, _ func(event)) error {
+		_, err := enqueueMeshMsg(tx, meshQueued{Origin: "sms", Channel: meshDirect, Dest: 0x0b}, []string{"x"}, now,
+			time.Hour)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := queryMeshMessages(st.db, `WHERE channel = 'direct'`); len(list) != 1 || list[0].Dest == nil ||
+		*list[0].Dest != 0x0b {
+		t.Fatalf("%+v", list)
+	}
+}
+
+func TestMeshReplyConstraints(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	exec := func(q string, args ...any) error {
+		_, err := st.db.Exec(q, args...)
+		return err
+	}
+	now := ts(e.clock.now())
+	key := strings.Repeat("k", 32)
+	for name, q := range map[string]string{
+		"direct sans dest": `INSERT INTO mesh_message (batch, part, parts, origin, channel, text, state, created_at, deadline)
+			VALUES (1, 1, 1, 'sms', 'direct', 'x', 'pending', ?1, ?1)`,
+		"dest sur un canal": `INSERT INTO mesh_message (batch, part, parts, origin, channel, dest, text, state, created_at, deadline)
+			VALUES (1, 1, 1, 'sms', 'pub', 11, 'x', 'pending', ?1, ?1)`,
+		"accusé sans reply_to": `INSERT INTO mesh_message (batch, part, parts, origin, channel, dest, text, state, created_at, deadline)
+			VALUES (1, 1, 1, 'ack', 'direct', 11, 'x', 'pending', ?1, ?1)`,
+		"emoji hors 0/1": `INSERT INTO mesh_message (batch, part, parts, origin, channel, dest, reply_to, emoji, text, state, created_at, deadline)
+			VALUES (1, 1, 1, 'ack', 'direct', 11, 5, 2, 'x', 'pending', ?1, ?1)`,
+		"clé de 31 octets":   `INSERT INTO mesh_trust (num, name, public_key, created_at) VALUES (11, 'x', randomblob(31), ?1)`,
+		"confiance sans clé": `INSERT INTO mesh_trust (num, name, public_key, created_at) VALUES (11, 'x', NULL, ?1)`,
+		"nœud à clé de 31 octets": `INSERT INTO mesh_node (num, long_name, short_name, public_key, seen_at)
+			VALUES (11, 'x', 'x', randomblob(31), ?1)`,
+		"résultat inconnu": `INSERT INTO mesh_rx (node, packet_id, pki, received_at, result) VALUES (11, 1, 1, ?1, 'lost')`,
+		"accusé inconnu":   `INSERT INTO mesh_rx (node, packet_id, pki, received_at, result, ack) VALUES (11, 1, 1, ?1, 'queued', 'sent')`,
+	} {
+		if exec(q, now) == nil {
+			t.Errorf("%s accepté", name)
+		}
+	}
+	for name, q := range map[string]string{
+		"accusé": `INSERT INTO mesh_message (batch, part, parts, origin, channel, dest, reply_to, emoji, text, state, created_at, deadline)
+			VALUES (1, 1, 1, 'ack', 'direct', 11, 5, 1, '⏳', 'pending', ?1, ?1)`,
+		"nœud sans clé": `INSERT INTO mesh_node (num, long_name, short_name, public_key, seen_at) VALUES (11, '', '', NULL, ?1)`,
+		"confiance":     `INSERT INTO mesh_trust (num, name, public_key, created_at) VALUES (11, 'Poche', ?2, ?1)`,
+	} {
+		if err := exec(q, now, []byte(key)); err != nil {
+			t.Errorf("%s refusé : %v", name, err)
+		}
+	}
+
+	sms, err := st.enqueue("+687000001", "x", "gsm7", 1, low, e.clock.now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rx int64
+	if err := st.db.QueryRow(`INSERT INTO mesh_rx (node, packet_id, pki, received_at, result, sms_id)
+		VALUES (11, 1, 1, ?, 'queued', ?) RETURNING id`, now, sms.ID).Scan(&rx); err != nil {
+		t.Fatal(err)
+	}
+	if exec(`INSERT INTO mesh_rx (node, packet_id, pki, received_at, result) VALUES (11, 1, 1, ?, 'refused')`, now) == nil {
+		t.Error("doublon (node, packet_id) accepté")
+	}
+	if err := exec(`UPDATE sms SET mesh_rx_id = ? WHERE id = ?`, rx, sms.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(`DELETE FROM sms WHERE id = ?`, sms.ID); err != nil {
+		t.Fatal(err)
+	}
+	var smsID sql.NullInt64
+	if err := st.db.QueryRow(`SELECT sms_id FROM mesh_rx WHERE id = ?`, rx).Scan(&smsID); err != nil || smsID.Valid {
+		t.Fatalf("sms_id : %v %v", smsID, err)
+	}
+	if err := exec(`INSERT INTO event (at, source, name, level, queue, node) VALUES (?, 'cli', 'mesh_trusted', 'info', 'default', '!0000000b')`,
+		now); err != nil {
+		t.Fatal(err)
 	}
 }

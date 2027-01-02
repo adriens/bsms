@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -525,6 +526,158 @@ func TestServeMesh(t *testing.T) {
 		got := meshStates(t, st)
 		return got["sent"] == 2 && len(got) == 1
 	})
+}
+
+// 027: with a trusted node, serve keeps one session with the node
+// (research.md R4), and goes back to the short passes without it.
+func TestServeMeshLink(t *testing.T) {
+	_, st, n := meshPassEnv(t)
+	e := newTestEnv(t)
+	e.db = st.path
+	e.clock = &fakeClock{t: st.now()}
+	every, retry, beat := meshLoopEvery, meshRetry, meshHeartbeatEvery
+	meshLoopEvery, meshRetry, meshHeartbeatEvery = 20*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
+	onText := meshOnText
+	var mu sync.Mutex
+	var heard []meshPacket
+	meshOnText = func(_ *store, own uint32, p meshPacket) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if own == 0x0a {
+			heard = append(heard, p)
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		meshLoopEvery, meshRetry, meshHeartbeatEvery = every, retry, beat
+		meshOnText = onText
+	})
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0b)})
+	trustNode(t, st, 0x0b, "Poche")
+	putSetting(st.db, meshEnabledS, "true")
+	putSetting(st.db, meshSinceS, ts(st.now().Add(-time.Hour)))
+
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll")
+	defer stop()
+	waitUntil(t, "session ouverte", func() bool { s, _ := n.counts(); return s == 1 })
+	queueMesh(t, st, "pub", "a")
+	waitUntil(t, "file passée", func() bool { return len(n.packets()) == 1 })
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 7, Emoji: true}, "✅")
+	waitUntil(t, "accusé passé", func() bool { return len(n.packets()) == 2 })
+	if s, _ := n.counts(); s != 1 {
+		t.Fatalf("une seule session : %d", s)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if release, err := acquireMeshLock(ctx, st.path); !errors.Is(err, errMeshBusy) {
+		release()
+		t.Fatalf("verrou mesh tenu : %v", err)
+	}
+	waitUntil(t, "heartbeat", func() bool { return n.heartbeatCount() > 0 })
+
+	n.announce(meshNodeInfo{Num: 0x00de0001, LongName: "Vieux"})
+	waitUntil(t, "node_info copié", func() bool {
+		list, _ := st.meshNodes()
+		return len(list) == 2
+	})
+	n.inject(n.dm(0x0b, 5, "bonjour", 0))
+	waitUntil(t, "message direct entendu", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(heard) == 1 && heard[0].From == 0x0b && heard[0].ID == 5
+	})
+
+	n.set(func(n *simNode) { n.Unreachable = true; n.current.Close() })
+	waitUntil(t, "nœud perdu", func() bool { return countEvents(t, st, "mesh_node_lost") == 1 })
+	n.set(func(n *simNode) { n.Unreachable = false })
+	waitUntil(t, "nœud de retour", func() bool { return countEvents(t, st, "mesh_node_back") == 1 })
+	if s, _ := n.counts(); s != 2 {
+		t.Fatalf("nouvelle session : %d", s)
+	}
+
+	if _, err := st.meshUntrust(0x0b); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "déconnexion", func() bool { _, d := n.counts(); return d == 1 })
+	queueMesh(t, st, "pub", "b")
+	waitUntil(t, "retour aux passes courtes", func() bool { return len(n.packets()) == 3 })
+	waitUntil(t, "session fermée après la passe", func() bool { s, d := n.counts(); return s == 3 && d == 2 })
+}
+
+// 027 T019: SMS mesh: → direct message → reply → SMS sent, ⏳ then ✅
+// (SC-001), without any text in the journal (SC-006).
+func TestServeMeshReply(t *testing.T) {
+	start := time.Now()
+	_, st, n := meshPassEnv(t)
+	e := newTestEnv(t)
+	e.db = st.path
+	e.clock = &fakeClock{t: st.now()}
+	every, retry, beat := meshLoopEvery, meshRetry, meshHeartbeatEvery
+	meshLoopEvery, meshRetry, meshHeartbeatEvery = 20*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { meshLoopEvery, meshRetry, meshHeartbeatEvery = every, retry, beat })
+	seedBook(t, st)
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0b)})
+	trustNode(t, st, 0x0b, "Poche")
+	putSetting(st.db, meshEnabledS, "true")
+	putSetting(st.db, meshSinceS, ts(st.now().Add(-time.Hour)))
+	putSetting(st.db, meshRepliesS, "true")
+	if _, _, err := st.setMeshRight("jeanne", meshDirect, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.setInboxEnabled("true"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePhone{devices: onePhone}
+	f.receive("+687000001", e.clock.now(), "mesh: Tu es bien arrivé ?")
+	_, stop := startServe(t, e, f)
+	defer stop()
+
+	var dm meshPacket
+	waitFor(t, "message direct émis", func() bool {
+		for _, p := range n.packets() {
+			if p.To == 0x0b && string(p.Payload) == "Jeanne Fictive : Tu es bien arrivé ?" {
+				dm = p
+				return true
+			}
+		}
+		return false
+	})
+	if !n.inject(n.dm(0x0b, 900, "Oui, bien arrivé", dm.ID)) {
+		t.Fatal("réponse non injectée")
+	}
+	waitFor(t, "SMS envoyé", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Contains(f.sent, "+687000001|Oui, bien arrivé")
+	})
+	acks := func() []string {
+		var out []string
+		for _, p := range n.packets() {
+			if p.To == 0x0b && p.ReplyID == 900 {
+				out = append(out, fmt.Sprintf("%d %s", p.Emoji, p.Payload))
+			}
+		}
+		return out
+	}
+	waitFor(t, "⏳ puis ✅", func() bool { return len(acks()) == 2 })
+	if got := acks(); got[0] != "1 ⏳" || got[1] != "1 ✅" {
+		t.Fatalf("accusés %q", got)
+	}
+	var leaks int
+	for _, s := range []string{"arrivé", "Jeanne", "jeanne", "687"} {
+		if err := st.db.QueryRow(`SELECT count(*) FROM event WHERE instr(coalesce(cause, '') || coalesce(state, '') ||
+			coalesce(channel, '') || coalesce(node, '') || coalesce(network, ''), ?) > 0`, s).Scan(&leaks); err != nil || leaks != 0 {
+			t.Fatalf("%q dans %d événements : %v", s, leaks, err)
+		}
+	}
+	for _, name := range []string{"mesh_enqueued", "mesh_sent", "mesh_rx_queued", "enqueued", "sent"} {
+		if countEvents(t, st, name) == 0 {
+			t.Errorf("%s absent", name)
+		}
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Fatalf("aller et retour en %v", d)
+	}
 }
 
 // Under --console, serve writes nothing: the console owns the screen.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +106,57 @@ func TestEventsFollow(t *testing.T) {
 	}
 	if journalNames(got) != "enqueued/cli cancelled/api" || got[0].ID != 2 {
 		t.Errorf("--follow : %s", out)
+	}
+}
+
+// 027: the events of the replies name the node, never a contact, a number
+// or a text (SC-006).
+func TestMeshReplyEvents(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	st := e.open()
+	seedBook(t, st)
+	st.record(event{Event: "mesh_rx_queued", Node: "!0000000b", Ref: 31, ID: 40, SMSID: 412})
+	st.record(event{Event: "mesh_rx_refused", Node: "!0000000b", Ref: 32, Cause: "plafond horaire atteint"})
+	st.record(event{Event: "mesh_rx_refused", Node: "!0000000b", Ref: 33, Cause: "plafond horaire atteint",
+		Level: "info"})
+	st.record(event{Event: "mesh_rx_rejected", Node: "!00de0001", Cause: "nœud non autorisé"})
+	st.record(event{Event: "mesh_replies_off", Cause: "stop", ID: 41})
+	st.record(event{Event: "mesh_trusted", Node: "!0000000b"})
+
+	out := e.mustRun(f, nil, "events", "--name", "mesh_*")
+	for _, want := range []string{"nœud !0000000b", "nœud !00de0001", "réponse #31", "SMS #412", "reçu #40", "reçu #41"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q absent :\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"687000", "jeanne", "Jeanne", "mesh #31"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q affiché :\n%s", bad, out)
+		}
+	}
+	var doc struct{ Events []event }
+	out = e.mustRun(f, nil, "events", "--name", "mesh_*", "--json")
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Events) != 6 {
+		t.Fatalf("%v %s", err, out)
+	}
+	levels := map[string]string{}
+	for _, ev := range doc.Events {
+		levels[fmt.Sprintf("%s/%d", ev.Event, ev.Ref)] = ev.Level
+	}
+	if levels["mesh_rx_refused/32"] != "warn" || levels["mesh_rx_refused/33"] != "info" ||
+		levels["mesh_rx_rejected/0"] != "warn" || levels["mesh_replies_off/0"] != "error" ||
+		levels["mesh_trusted/0"] != "info" || levels["mesh_rx_queued/31"] != "info" {
+		t.Errorf("niveaux : %v", levels)
+	}
+	q := doc.Events[len(doc.Events)-1]
+	if q.Event != "mesh_rx_queued" || q.Node != "!0000000b" || q.ID != 40 || q.SMSID != 412 || q.Ref != 31 {
+		t.Errorf("%+v", q)
+	}
+	if strings.Contains(out, "687000") || strings.Contains(out, "jeanne") {
+		t.Errorf("donnée personnelle : %s", out)
+	}
+	if out := e.mustRun(f, nil, "events", "--sms", "412", "--json"); !strings.Contains(out, "mesh_rx_queued") {
+		t.Errorf("--sms : %s", out)
 	}
 }

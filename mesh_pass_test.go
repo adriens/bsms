@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -102,9 +103,7 @@ func TestMeshPassSends(t *testing.T) {
 	if got := e.clock.now().Sub(start); got != 30*time.Second {
 		t.Fatalf("espacement après une passe : %v", got)
 	}
-	if s, d := n.counts(); s != 2 || d != 2 {
-		t.Fatalf("%d sessions, %d disconnect", s, d)
-	}
+	waitUntil(t, "2 sessions, 2 disconnect", func() bool { s, d := n.counts(); return s == 2 && d == 2 })
 }
 
 func TestMeshPassSweep(t *testing.T) {
@@ -224,5 +223,156 @@ func TestMeshPassDemo(t *testing.T) {
 	}
 	if len(n.packets()) != 0 {
 		t.Fatal("la démo a parlé au nœud réglé")
+	}
+}
+
+// lastEvent returns the latest event of that name.
+func lastEvent(t *testing.T, st *store, name string) event {
+	t.Helper()
+	list, err := st.events(eventFilter{Names: []string{name}, Limit: 1})
+	if err != nil || len(list) == 0 {
+		t.Fatalf("%s absent : %v", name, err)
+	}
+	return list[0]
+}
+
+func queueDirect(t *testing.T, st *store, q meshQueued, chunks ...string) int64 {
+	t.Helper()
+	q.Channel = meshDirect
+	var batch int64
+	_, err := st.change(func(tx *sql.Tx, _ func(event)) error {
+		var err error
+		batch, err = enqueueMeshMsg(tx, q, chunks, st.now(), 6*time.Hour)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch
+}
+
+// directEnv is a mesh pass whose fake node knows the trusted node !0000000b.
+func directEnv(t *testing.T) (*testEnv, *store, *simNode) {
+	t.Helper()
+	e, st, n := meshPassEnv(t)
+	n.setNodes(meshNodeInfo{Num: 0x0b, LongName: "Poche", PublicKey: simKey(0x0b)})
+	trustNode(t, st, 0x0b, "Poche")
+	return e, st, n
+}
+
+func TestMeshPassAcks(t *testing.T) {
+	_, st, n := directEnv(t)
+	putSetting(st.db, meshRateS, "1")
+	queueMesh(t, st, "pub", "a")
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 77, Emoji: true}, "⏳")
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 78}, "bsms : refusé")
+	r, err := st.meshPass(context.Background())
+	if err != nil || r.Sent != 3 || r.Pending != 0 {
+		t.Fatalf("accusés hors débit : %+v %v", r, err)
+	}
+	p := n.packets()
+	if len(p) != 3 || p[0].To != 0x0b || p[0].ReplyID != 77 || p[0].Emoji == 0 || !p[0].PKIEncrypted ||
+		!p[0].WantAck || p[1].ReplyID != 78 || p[1].Emoji != 0 || string(p[2].Payload) != "a" {
+		t.Fatalf("accusés d'abord : %+v", p)
+	}
+	list, _ := queryMeshMessages(st.db, `WHERE state = 'sent' ORDER BY sent_at, id`)
+	for i := 1; i < len(list); i++ {
+		if d := list[i].SentAt.Sub(list[0].SentAt.Time); d < time.Duration(i)*defaultMeshSpacing {
+			t.Fatalf("espacement des accusés : %v", d)
+		}
+	}
+	if e := lastEvent(t, st, "mesh_sent"); e.Node != "" {
+		t.Fatalf("morceau de canal : %+v", e)
+	}
+
+	queueMesh(t, st, "pub", "b")
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 79, Emoji: true}, "✅")
+	r, err = st.meshPass(context.Background())
+	if err != nil || r.Sent != 1 || r.Pending != 1 || r.ResumeAt.IsZero() {
+		t.Fatalf("débit atteint, l'accusé part quand même : %+v %v", r, err)
+	}
+	if c, _ := st.meshCounts(); c.SentHour != 1 {
+		t.Fatalf("les accusés ne comptent pas : %+v", c)
+	}
+}
+
+func TestMeshPassDirect(t *testing.T) {
+	_, st, n := directEnv(t)
+	queueDirect(t, st, meshQueued{Origin: "sms", InboxID: 0, Dest: 0x0b}, "1/2 a", "2/2 b")
+	r, err := st.meshPass(context.Background())
+	if err != nil || r.Sent != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	p := n.packets()
+	if len(p) != 2 || p[0].To != 0x0b || p[0].Channel != 0 || !bytes.Equal(p[0].PublicKey, simKey(0x0b)) {
+		t.Fatalf("%+v", p)
+	}
+	if e := lastEvent(t, st, "mesh_sent"); e.Node != "!0000000b" || e.Channel != meshDirect {
+		t.Fatalf("%+v", e)
+	}
+
+	n.set(func(n *simNode) { n.PKIError = meshPKIFailed })
+	queueDirect(t, st, meshQueued{Origin: "sms", Dest: 0x0b}, "c")
+	r, err = st.meshPass(context.Background())
+	if err != nil || r.Refused != 1 || r.Pending != 0 {
+		t.Fatalf("clé refusée : %+v %v", r, err)
+	}
+	list, _ := queryMeshMessages(st.db, `WHERE state = 'refused'`)
+	if len(list) != 1 || list[0].Cause == nil || *list[0].Cause != meshKeyCause || countEvents(t, st, "mesh_refused") != 1 {
+		t.Fatalf("%+v", list)
+	}
+	n.set(func(n *simNode) { n.PKIError = 0 })
+	if r, _ = st.meshPass(context.Background()); r.Sent != 0 || len(n.packets()) != 2 {
+		t.Fatalf("jamais renvoyé : %+v", r)
+	}
+
+	queueDirect(t, st, meshQueued{Origin: "sms", Dest: 0x00de0001}, "d")
+	r, err = st.meshPass(context.Background())
+	if err != nil || r.Sent != 0 || r.Pending != 0 || meshStates(t, st)["cancelled"] != 1 || len(n.packets()) != 2 {
+		t.Fatalf("nœud sans confiance : %+v %v %v", r, err, meshStates(t, st))
+	}
+	if e := lastEvent(t, st, "mesh_cancelled"); e.Node != "!00de0001" || e.Cause != "nœud retiré de la confiance" {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestMeshPurgeDirect(t *testing.T) {
+	e, st, _ := directEnv(t)
+	putSetting(st.db, meshReplyWindowS, "72h")
+	queueMesh(t, st, "pub", "a")
+	queueDirect(t, st, meshQueued{Origin: "sms", Dest: 0x0b}, "b")
+	queueDirect(t, st, meshQueued{Origin: "ack", Dest: 0x0b, ReplyTo: 7}, "c")
+	if r, err := st.meshPass(context.Background()); err != nil || r.Sent != 3 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	var rx int64
+	if err := st.db.QueryRow(`INSERT INTO mesh_rx (node, packet_id, pki, received_at, result)
+		VALUES (11, 5, 1, ?, 'queued') RETURNING id`, ts(st.now())).Scan(&rx); err != nil {
+		t.Fatal(err)
+	}
+	id := enqueue(t, st, "+687000001", low).ID
+	if _, err := st.db.Exec(`UPDATE sms SET mesh_rx_id = ? WHERE id = ?`, rx, id); err != nil {
+		t.Fatal(err)
+	}
+	st.retention = time.Hour
+	e.clock.add(2 * time.Hour)
+	if err := st.cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := queryMeshMessages(st.db, `ORDER BY id`)
+	if len(list) != 1 || list[0].Text != "b" {
+		t.Fatalf("morceau direct gardé la fenêtre de réponse : %+v", list)
+	}
+	var n int
+	var link sql.NullInt64
+	st.db.QueryRow(`SELECT count(*) FROM mesh_rx`).Scan(&n)
+	st.db.QueryRow(`SELECT mesh_rx_id FROM sms WHERE id = ?`, id).Scan(&link)
+	if n != 0 || link.Valid {
+		t.Fatalf("mesh_rx purgé : %d %v", n, link)
+	}
+	e.clock.add(72 * time.Hour)
+	st.cleanup()
+	if got := meshStates(t, st); len(got) != 0 {
+		t.Fatal(got)
 	}
 }

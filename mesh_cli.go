@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,12 @@ func newMeshCmd(a *app) *cobra.Command {
 			"recommandée) : bsms n'écoute jamais pour le mesh, la connexion est sortante.\n\n" +
 			"Transfert : quand il est actif (on), un SMS « mesh:<canal> texte » reçu d'un contact\n" +
 			"permis sur ce canal (allow) est mis en file mesh, envoyé par bsms serve ou inbox fetch.\n\n" +
+			"Réponses : un SMS « mesh: texte » part en message direct vers le nœud de confiance\n" +
+			"(trust). Une réponse faite dans l'appli (Répondre), chiffrée par clé publique, part par\n" +
+			"SMS au contact d'origine, pendant bsms serve, avec on --replies ; accusés ⏳ puis ✅ ou ❌.\n" +
+			"Plafonds : mesh.reply_rate (10 par heure), mesh.reply_daily (20 sur 24 h, au-delà les\n" +
+			"réponses sont coupées), fenêtre mesh.reply_window (24h). Un SMS mesh:stop d'un contact\n" +
+			"autorisé au direct les coupe. direct et stop sont des noms réservés.\n\n" +
 			"Réglages : mesh.node (/dev/ttyACM0 ou hôte:port, 4403 par défaut), mesh.channel\n" +
 			"(canal par défaut de send ; pub, le public, n'est jamais implicite), mesh.max_parts (3),\n" +
 			"mesh.rate (20 par heure), mesh.spacing (10s), mesh.ttl (6h).\n\n" +
@@ -32,13 +39,15 @@ func newMeshCmd(a *app) *cobra.Command {
 		Example: "  bsms config set mesh.node 127.0.0.1:4403\n" +
 			"  bsms mesh send --channel pub \"Hello world from github.com/adriens/bsms\"\n" +
 			"  bsms mesh allow famille famille\n" +
-			"  bsms mesh on --until 3d\n" +
+			"  bsms mesh trust !0000000b\n" +
+			"  bsms mesh allow jeanne direct\n" +
+			"  bsms mesh on --replies --until 3d\n" +
 			"  bsms mesh status",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
 	}
 	cmd.AddCommand(newMeshSendCmd(a), newMeshOnCmd(a), newMeshOffCmd(a), newMeshRightCmd(a, true),
-		newMeshRightCmd(a, false), newMeshRightsCmd(a), newMeshStatusCmd(a))
+		newMeshRightCmd(a, false), newMeshRightsCmd(a), newMeshStatusCmd(a), newMeshTrustCmd(a), newMeshUntrustCmd(a))
 	return cmd
 }
 
@@ -403,26 +412,32 @@ func meshUntilText(t time.Time) string {
 }
 
 func newMeshOnCmd(a *app) *cobra.Command {
-	var until string
+	var (
+		until   string
+		replies bool
+	)
 	cmd := &cobra.Command{
-		Use:   "on [--until <date|durée>]",
-		Short: "Active le transfert des SMS mesh:<canal> vers le nœud",
+		Use:   "on [--replies] [--until <date|durée>]",
+		Short: "Active le transfert des SMS mesh:<canal> vers le nœud, et les réponses",
 		Long: "Transfère les SMS « mesh:<canal> texte » reçus à partir de maintenant, venus d'un\n" +
-			"contact qui a le droit sur ce canal (bsms mesh allow). --until arrête le transfert\n" +
-			"seul à l'échéance. Sans effet si déjà actif (--until remplace alors l'échéance).",
-		Example: "  bsms mesh on\n  bsms mesh on --until 3d\n  bsms mesh on --until 2027-01-04",
+			"contact qui a le droit sur ce canal (bsms mesh allow). --replies active aussi les\n" +
+			"réponses des nœuds de confiance (bsms mesh trust), envoyées par SMS ; sans --replies,\n" +
+			"elles sont désactivées. --until arrête le transfert et les réponses à l'échéance.\n" +
+			"Sans effet si déjà actif (--until remplace alors l'échéance).",
+		Example: "  bsms mesh on\n  bsms mesh on --replies --until 3d\n  bsms mesh on --until 2027-01-04",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.withStore(func(st *store) error {
-				return a.meshOn(st.with("cli"), until, cmd.Flags().Changed("until"))
+				return a.meshOn(st.with("cli"), until, cmd.Flags().Changed("until"), replies)
 			})
 		},
 	}
 	cmd.Flags().StringVar(&until, "until", "", "échéance : une durée (12h, 3d) ou une date (2027-01-04)")
+	cmd.Flags().BoolVar(&replies, "replies", false, "active aussi les réponses par SMS des nœuds de confiance")
 	return cmd
 }
 
-func (a *app) meshOn(st *store, until string, withUntil bool) error {
+func (a *app) meshOn(st *store, until string, withUntil, replies bool) error {
 	now := st.now()
 	var end time.Time
 	if withUntil {
@@ -432,11 +447,24 @@ func (a *app) meshOn(st *store, until string, withUntil bool) error {
 		}
 	}
 	var cfg meshConfig
-	changed := false
+	changed, repliesChanged := false, false
 	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
 		var err error
 		if cfg, err = loadMeshConfig(tx); err != nil {
 			return err
+		}
+		if replies != cfg.Replies {
+			repliesChanged = true
+			if replies {
+				err = setMeshReplies(tx, true, "", 0, now)
+				rec(event{Event: "mesh_replies_on"})
+			} else {
+				err = setMeshReplies(tx, false, "manual", 0, now)
+			}
+			if err != nil {
+				return err
+			}
+			cfg.Replies = replies
 		}
 		active := cfg.active(now)
 		if active && (!withUntil || end.Equal(cfg.Until)) {
@@ -475,24 +503,64 @@ func (a *app) meshOn(st *store, until string, withUntil bool) error {
 	if cfg.Node == "" && !st.demo {
 		warnings = append(warnings, "mesh.node n'est pas réglé : les SMS resteront en file (bsms config set mesh.node /dev/ttyACM0 ou hôte:port)")
 	}
+	if replies {
+		w, err := st.meshRepliesWarnings()
+		if err != nil {
+			return err
+		}
+		warnings = append(warnings, w...)
+	}
 	if a.opts.json {
 		doc := map[string]any{"enabled": true, "changed": changed, "since": instant{cfg.Since}, "until": nil,
-			"warnings": append([]string{}, warnings...)}
+			"replies": cfg.Replies, "replies_changed": repliesChanged, "warnings": append([]string{}, warnings...)}
 		if !cfg.Until.IsZero() {
 			doc["until"] = instant{cfg.Until}
 		}
 		return printJSON(a.stdout, doc)
 	}
+	ok := humanStyles(a.stdout).success
 	msg := "✓ transfert mesh actif " + meshUntilText(cfg.Until)
 	if !changed {
 		msg = "transfert mesh déjà actif " + meshUntilText(cfg.Until)
 	}
-	printHuman(a.stdout, humanStyles(a.stdout).success.Render(msg))
+	printHuman(a.stdout, ok.Render(msg))
+	limits := fmt.Sprintf("(%d/h, %d/24 h, fenêtre %s)", cfg.ReplyRate, cfg.ReplyDaily, meshWindowText(cfg.ReplyWindow))
+	switch {
+	case replies && repliesChanged:
+		printHuman(a.stdout, ok.Render("✓ réponses par SMS actives "+limits))
+	case replies:
+		printHuman(a.stdout, "réponses par SMS déjà actives "+limits)
+	case repliesChanged:
+		printHuman(a.stdout, ok.Render("✓ réponses par SMS désactivées (bsms mesh on --replies pour les garder)"))
+	}
 	warn := humanStyles(a.stderr).warning
 	for _, w := range warnings {
 		printHuman(a.stderr, warn.Render("⚠ "+w))
 	}
 	return nil
+}
+
+// meshRepliesWarnings is why replies turned on would not work.
+func (st *store) meshRepliesWarnings() ([]string, error) {
+	var out []string
+	trusted, err := st.meshTrusted()
+	if err != nil {
+		return nil, err
+	}
+	if len(trusted) == 0 {
+		out = append(out, "aucun nœud de confiance : bsms mesh trust <!id>")
+	}
+	var direct bool
+	if err := st.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM mesh_right WHERE channel = ?)`, meshDirect).Scan(&direct); err != nil {
+		return nil, err
+	}
+	if !direct {
+		out = append(out, "aucun contact autorisé au direct : bsms mesh allow <contact|groupe> direct")
+	}
+	if _, ok := readServeState(st.path); !ok && !st.demo {
+		out = append(out, "bsms serve ne tourne pas : les réponses ne sont reçues que pendant serve")
+	}
+	return out, nil
 }
 
 func newMeshOffCmd(a *app) *cobra.Command {
@@ -516,7 +584,7 @@ func (a *app) meshOff(st *store) error {
 			return err
 		}
 		changed = true
-		cancelled, err = meshDisable(tx, rec, "manuel")
+		cancelled, err = meshDisable(tx, rec, "manuel", st.now())
 		return err
 	})
 	if err != nil {
@@ -546,9 +614,12 @@ func newMeshRightCmd(a *app, allow bool) *cobra.Command {
 		Use:   use + " <contact|groupe> <canal>…",
 		Short: short,
 		Long: "La cible est l'alias d'un contact ou le nom d'un groupe (jamais un numéro) ; les\n" +
-			"membres d'un groupe héritent de ses droits. Le public (pub) n'est permis qu'explicitement.",
-		Example: "  bsms mesh " + use + " famille famille\n  bsms mesh " + use + " jeanne bsms-prive pub",
-		Args:    usageArgs(cobra.MinimumNArgs(2)),
+			"membres d'un groupe héritent de ses droits. Le public (pub) n'est permis qu'explicitement.\n" +
+			"Le canal direct donne les messages directs vers le nœud de confiance (SMS « mesh: texte »),\n" +
+			"les réponses par SMS et le droit d'envoyer mesh:stop ; stop est réservé.",
+		Example: "  bsms mesh " + use + " famille famille\n  bsms mesh " + use + " jeanne bsms-prive pub\n" +
+			"  bsms mesh " + use + " jeanne direct",
+		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withStore(func(st *store) error { return a.meshRight(st.with("cli"), args[0], args[1:], allow) })
 		},
@@ -562,6 +633,9 @@ func (a *app) meshRight(st *store, target string, channels []string, allow bool)
 	for _, c := range channels {
 		if err := validMeshChannel(meshKey(c)); err != nil {
 			return usageError{err}
+		}
+		if meshKey(c) == meshStop {
+			return usagef("canal %s : nom réservé (un SMS mesh:stop coupe les réponses)", meshStop)
 		}
 	}
 	known, err := st.meshChannels()
@@ -584,7 +658,8 @@ func (a *app) meshRight(st *store, target string, channels []string, allow bool)
 			return err
 		}
 		label = l
-		absent := len(known) > 0 && !slices.ContainsFunc(known, func(k meshChannel) bool { return k.Key == key })
+		absent := key != meshDirect && len(known) > 0 &&
+			!slices.ContainsFunc(known, func(k meshChannel) bool { return k.Key == key })
 		results = append(results, result{key, changed, absent})
 	}
 	if a.opts.json {
@@ -593,6 +668,10 @@ func (a *app) meshRight(st *store, target string, channels []string, allow bool)
 	ok, warn := humanStyles(a.stdout).success, humanStyles(a.stderr).warning
 	for _, r := range results {
 		switch {
+		case r.Changed && allow && r.Channel == meshDirect:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s peut transférer en direct (mesh:) et recevoir les réponses", label)))
+		case r.Changed && r.Channel == meshDirect:
+			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s ne peut plus transférer en direct ni recevoir de réponse", label)))
 		case r.Changed && allow:
 			printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ %s peut transférer vers %s", label, r.Channel)))
 		case r.Changed:
@@ -682,9 +761,11 @@ func newMeshStatusCmd(a *app) *cobra.Command {
 	var offline bool
 	cmd := &cobra.Command{
 		Use:   "status [--offline]",
-		Short: "Montre le transfert, le nœud, ses canaux, les droits et la file mesh",
+		Short: "Montre le transfert, les réponses, le nœud, ses canaux, les droits et la file mesh",
 		Long: "Ouvre une courte session avec le nœud pour relire ses canaux, sauf --offline\n" +
-			"(copie en base seulement). Code 0 même si le nœud est injoignable.",
+			"(copie en base seulement) ou si bsms serve tient le lien. Montre aussi les réponses\n" +
+			"(actives, ou coupées et pourquoi), les nœuds de confiance, les SMS nés du mesh et le\n" +
+			"lien (permanent pendant serve, à la demande sinon). Code 0 même si le nœud est injoignable.",
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.withStore(func(st *store) error { return a.meshStatus(cmd.Context(), st.with("cli"), offline) })
@@ -724,7 +805,8 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 		}
 		node = &nodeJSON{Address: a.show().scrub(m.String()), Link: m.kind(), Local: meshLocal(m)}
 	}
-	if node != nil && !offline {
+	link := st.meshLinkMode()
+	if node != nil && !offline && link != "permanent" {
 		check, cancel := context.WithTimeout(ctx, a.opts.timeout)
 		s, err := func() (*meshSession, error) {
 			unlock, err := acquireMeshLock(check, st.path)
@@ -763,10 +845,23 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 	if err != nil {
 		return err
 	}
+	replies, err := st.meshRepliesInfo(cfg)
+	if err != nil {
+		return err
+	}
+	trusted, err := st.meshTrusted()
+	if err != nil {
+		return err
+	}
+	latest, err := st.meshLatestSMS(5)
+	if err != nil {
+		return err
+	}
 	var resume time.Time
 	if counts.SentHour >= cfg.Rate {
 		var oldest sql.NullString
-		if err := st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?`,
+		if err := st.db.QueryRow(`SELECT min(sent_at) FROM mesh_message WHERE state = 'sent' AND sent_at > ?
+			AND origin IN ('send', 'sms')`,
 			ts(st.now().Add(-time.Hour))).Scan(&oldest); err != nil {
 			return err
 		}
@@ -787,6 +882,23 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 		if !resume.IsZero() {
 			doc["resume_at"] = instant{resume}
 		}
+		r := replies.json()
+		r["by"] = nil
+		if replies.By != nil {
+			r["by"] = a.show().label(replies.By.label(), replies.By.Alias)
+		}
+		doc["replies"] = r
+		type trustedJSON struct {
+			Node       string `json:"node"`
+			Name       string `json:"name"`
+			KeyPrefix  string `json:"key_prefix"`
+			KeyChanged bool   `json:"key_changed"`
+		}
+		list := []trustedJSON{}
+		for _, n := range trusted {
+			list = append(list, trustedJSON{meshNodeID(n.Num), n.Name, meshKeyPrefix(n.PublicKey), n.KeyChanged})
+		}
+		doc["trusted"], doc["link"] = list, link
 		return printJSON(a.stdout, doc)
 	}
 	warn := humanStyles(a.stdout).warning
@@ -795,6 +907,59 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 		row("transfert", "actif "+meshUntilText(cfg.Until))
 	} else {
 		row("transfert", "inactif (bsms mesh on)")
+	}
+	day := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
+	switch {
+	case replies.Enabled:
+		row("réponses", "actives")
+	case replies.Cause == "daily":
+		row("réponses", warn.Render("coupées le "+day(replies.At)+" par plafond du jour"))
+	case replies.Cause == "stop":
+		who := "un contact supprimé"
+		if c := replies.By; c != nil {
+			who = a.show().label(c.label(), c.Alias) + " (" + a.showNumber(c.Number) + ")"
+		}
+		row("réponses", warn.Render("coupées le "+day(replies.At)+" par SMS mesh:stop de "+who))
+	case replies.Cause == "deadline":
+		row("réponses", "arrêtées à l'échéance le "+day(replies.At))
+	default:
+		row("réponses", "désactivées")
+	}
+	if !replies.Enabled {
+		row("", "pour rallumer : bsms mesh on --replies")
+	}
+	if len(trusted) == 0 {
+		row("confiance", "aucun nœud (bsms mesh trust <!id>)")
+	} else {
+		parts := make([]string, len(trusted))
+		for i, n := range trusted {
+			parts[i] = fmt.Sprintf("%s %s (%s…", meshNodeID(n.Num), n.Name, meshKeyPrefix(n.PublicKey))
+			if n.KeyChanged {
+				parts[i] += ", " + warn.Render("clé changée : refaire bsms mesh trust")
+			}
+			parts[i] += ")"
+		}
+		row("confiance", strings.Join(parts, " · "))
+	}
+	row("sms mesh", fmt.Sprintf("%d sur l'heure (%d max) · %d sur 24 h (%d max) · fenêtre %s",
+		replies.LastHour, cfg.ReplyRate, replies.LastDay, cfg.ReplyDaily, meshWindowText(cfg.ReplyWindow)))
+	if len(latest) == 0 {
+		row("derniers", "aucun SMS né du mesh")
+	} else {
+		parts := make([]string, len(latest))
+		for i, m := range latest {
+			who := a.showNumber(m.Number)
+			if m.Contact != nil {
+				who = a.show().label(m.Contact.label(), m.Contact.Alias) + " (" + who + ")"
+			}
+			parts[i] = fmt.Sprintf("#%d → %s %s", m.ID, who, meshSMSStates[m.State])
+		}
+		row("derniers", strings.Join(parts, " · "))
+	}
+	if link == "permanent" {
+		row("lien", "permanent (serve)")
+	} else {
+		row("lien", "à la demande")
 	}
 	switch {
 	case node == nil:
@@ -819,6 +984,9 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 		parts := make([]string, len(channels))
 		for i, c := range channels {
 			parts[i] = fmt.Sprintf("#%d %s", c.Index, c.display())
+			if c.reserved() {
+				parts[i] = "⚠ " + parts[i] + " (nom réservé)"
+			}
 		}
 		row("canaux", strings.Join(parts, " · "))
 	}
@@ -840,4 +1008,138 @@ func (a *app) meshStatus(ctx context.Context, st *store, offline bool) error {
 	}
 	row("file", file)
 	return nil
+}
+
+// parseMeshNum reads a node given to trust or untrust: !abcd1234,
+// abcd1234, or its decimal number; never a name, two nodes may share one.
+func parseMeshNum(s string) (uint32, error) {
+	bad := usagef("nœud invalide : %q (!abcd1234, abcd1234 ou le numéro décimal, jamais un nom)", s)
+	hex, prefixed := strings.CutPrefix(strings.ToLower(strings.TrimSpace(s)), "!")
+	var (
+		n   uint64
+		err error
+	)
+	switch {
+	case prefixed || len(hex) == 8:
+		if len(hex) != 8 {
+			return 0, bad
+		}
+		n, err = strconv.ParseUint(hex, 16, 32)
+	default:
+		n, err = strconv.ParseUint(hex, 10, 32)
+	}
+	if err != nil || n == 0 || n == meshBroadcast {
+		return 0, bad
+	}
+	return uint32(n), nil
+}
+
+// meshTrustLockWait bounds the wait for the mesh lock of bsms mesh trust:
+// held by bsms serve, the copy of the NodeDB is up to date.
+var meshTrustLockWait = 300 * time.Millisecond
+
+func newMeshTrustCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "trust <!id>",
+		Short: "Déclare un nœud de confiance, seul autorisé à répondre par SMS",
+		Long: "Retient le nœud et sa clé publique, lue dans la liste des nœuds du nœud de bsms\n" +
+			"(une session si le verrou est libre, sinon la copie tenue à jour par bsms serve).\n" +
+			"Compare l'empreinte affichée avec celle de l'appli. Le nœud se désigne par !abcd1234,\n" +
+			"abcd1234 ou son numéro décimal, jamais par son nom.",
+		Example: "  bsms mesh trust !0000000b",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.withStore(func(st *store) error { return a.meshTrust(cmd.Context(), st.with("cli"), args[0]) })
+		},
+	}
+}
+
+func (a *app) meshTrust(ctx context.Context, st *store, arg string) error {
+	num, err := parseMeshNum(arg)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadMeshConfig(st.db)
+	if err != nil {
+		return err
+	}
+	warn := humanStyles(a.stderr).warning
+	var own uint32
+	if cfg.Node != "" || st.demo {
+		wait, cancel := context.WithTimeout(ctx, meshTrustLockWait)
+		release, err := acquireMeshLock(wait, st.path)
+		cancel()
+		if err == nil {
+			check, cancel := context.WithTimeout(ctx, a.opts.timeout)
+			s, err := st.meshRefresh(check, cfg)
+			cancel()
+			release()
+			if err != nil {
+				if !a.opts.json {
+					printHuman(a.stderr, warn.Render("⚠ nœud injoignable ("+meshReason(err)+") : copie de sa liste de nœuds"))
+				}
+			} else {
+				own = s.NodeNum
+			}
+		}
+	}
+	r, err := st.meshTrust(num, own)
+	if err != nil {
+		return err
+	}
+	if a.opts.json {
+		return printJSON(a.stdout, map[string]any{"node": meshNodeID(num), "name": r.Node.Name,
+			"public_key": meshFingerprint(r.Node.PublicKey), "added": r.Added, "changed": r.Replaced})
+	}
+	ok := humanStyles(a.stdout).success
+	id, fp := meshNodeID(num), meshFingerprint(r.Node.PublicKey)
+	switch {
+	case r.Replaced:
+		printHuman(a.stderr, warn.Render("⚠ la clé de "+id+" a changé"))
+		printHuman(a.stdout, "  ancienne  "+meshFingerprint(r.OldKey))
+		printHuman(a.stdout, "  nouvelle  "+fp)
+		printHuman(a.stdout, ok.Render("✓ nouvelle clé retenue"))
+	case r.Added:
+		printHuman(a.stdout, ok.Render(fmt.Sprintf("✓ nœud de confiance %s « %s »", id, r.Node.Name)))
+		printHuman(a.stdout, "  clé  "+fp)
+		printHuman(a.stdout, fmt.Sprintf("  compare avec l'appli : Nœuds › %s › Clé publique", r.Node.Name))
+	default:
+		printHuman(a.stdout, fmt.Sprintf("%s « %s » déjà de confiance", id, r.Node.Name))
+		printHuman(a.stdout, "  clé  "+fp)
+	}
+	if c, err := loadMeshConfig(st.db); err == nil && !c.Replies {
+		printHuman(a.stderr, warn.Render("⚠ les réponses sont désactivées : bsms mesh on --replies"))
+	}
+	return nil
+}
+
+func newMeshUntrustCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "untrust <!id>",
+		Short:   "Retire un nœud de confiance ; les messages en attente vers lui sont annulés",
+		Example: "  bsms mesh untrust !0000000b",
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.withStore(func(st *store) error {
+				num, err := parseMeshNum(args[0])
+				if err != nil {
+					return err
+				}
+				removed, err := st.with("cli").meshUntrust(num)
+				if err != nil {
+					return err
+				}
+				id := meshNodeID(num)
+				switch {
+				case a.opts.json:
+					return printJSON(a.stdout, map[string]any{"node": id, "removed": removed})
+				case removed:
+					printHuman(a.stdout, humanStyles(a.stdout).success.Render("✓ "+id+" retiré de la confiance"))
+				default:
+					printHuman(a.stdout, id+" n'était pas de confiance")
+				}
+				return nil
+			})
+		},
+	}
 }

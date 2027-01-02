@@ -31,6 +31,8 @@ var eventNames = []string{
 	"mesh_enabled", "mesh_disabled", "mesh_enqueued", "mesh_sent", "mesh_unknown", "mesh_truncated",
 	"mesh_rate_limited", "mesh_resumed", "mesh_refused", "mesh_node_lost", "mesh_node_back", "mesh_expired",
 	"mesh_cancelled", "mesh_rights_changed",
+	"mesh_rx_queued", "mesh_rx_refused", "mesh_rx_rejected", "mesh_rx_duplicate", "mesh_ack_sent",
+	"mesh_replies_on", "mesh_replies_off", "mesh_stop_refused", "mesh_trusted", "mesh_untrusted",
 }
 
 var eventKinds = map[string]eventKind{
@@ -77,6 +79,16 @@ var eventKinds = map[string]eventKind{
 	"mesh_expired":          {"mesh expiré", "warn", "⌁"},
 	"mesh_cancelled":        {"mesh annulé", "info", "⌁"},
 	"mesh_rights_changed":   {"mesh droits changés", "info", "⌁"},
+	"mesh_rx_queued":        {"mesh réponse en file", "info", "⌁"},
+	"mesh_rx_refused":       {"mesh réponse refusée", "warn", "⌁"},
+	"mesh_rx_rejected":      {"mesh message rejeté", "warn", "⌁"},
+	"mesh_rx_duplicate":     {"mesh réponse doublon", "info", "⌁"},
+	"mesh_ack_sent":         {"mesh accusé", "info", "⌁"},
+	"mesh_replies_on":       {"mesh réponses : oui", "info", "⌁"},
+	"mesh_replies_off":      {"mesh réponses : non", "error", "⌁"},
+	"mesh_stop_refused":     {"mesh:stop refusé", "warn", "⌁"},
+	"mesh_trusted":          {"mesh nœud approuvé", "info", "⌁"},
+	"mesh_untrusted":        {"mesh nœud retiré", "info", "⌁"},
 }
 
 // eventLabel is the French label of an event, its name if unknown.
@@ -317,7 +329,12 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 	if e.Queue == "" {
 		e.Queue = st.queue
 	}
-	e.Level = eventLevelName(e.Event)
+	// A level may be lowered by the caller, as for a repeated refusal.
+	if level := eventLevelName(e.Event); e.Level == "" || levelRanks[e.Level] >= levelRanks[level] {
+		e.Level = level
+	} else if _, ok := levelRanks[e.Level]; !ok {
+		e.Level = level
+	}
 	e.Cause = cleanCause(e.Cause)
 	if st.schema < 6 {
 		return e, nil
@@ -330,6 +347,9 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 			smsID = e.ID
 		}
 	}
+	if e.SMSID != 0 && holdsInboxID(e.Event) {
+		smsID = e.SMSID
+	}
 	args := []any{ts(e.Time.Time), e.Source, e.Event, e.Level, e.Queue, smsID, inboxID, nullInt(e.Ref),
 		nullable(e.Priority), nullable(e.State), nullInt(int64(e.Count)), nullInt(int64(e.Events)), nullable(e.Cause),
 		nullable(e.RetryIn)}
@@ -338,6 +358,9 @@ func (st *store) insertEvent(tx *sql.Tx, e event) (event, error) {
 	}
 	if st.schema >= meshSchema {
 		args = append(args, nullable(e.Channel))
+	}
+	if st.schema >= meshReplySchema {
+		args = append(args, nullable(e.Node))
 	}
 	err := tx.Stmt(st.addEvent).QueryRow(args...).Scan(&e.Seq)
 	return e, err
@@ -354,9 +377,14 @@ func insertEventSQL(schema int) string {
 		return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
 	state, count, events, cause, retry_in, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
 	}
-	return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	if schema < meshReplySchema {
+		return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
 	state, count, events, cause, retry_in, network, channel)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
+	}
+	return `INSERT INTO event (at, source, name, level, queue, sms_id, inbox_id, ref, priority,
+	state, count, events, cause, retry_in, network, channel, node)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`
 }
 
 // networkJSON is the stored network state, NULL without one.
@@ -389,7 +417,7 @@ func nullInt(n int64) any {
 }
 
 const eventColumns = `seq, at, source, name, level, queue, sms_id, inbox_id, ref, priority, state, count, events,
-	cause, retry_in, network, channel`
+	cause, retry_in, network, channel, node`
 
 func scanEvent(row scanner) (event, error) {
 	var (
@@ -400,9 +428,10 @@ func scanEvent(row scanner) (event, error) {
 		count, evs          sql.NullInt64
 		cause, retryIn      sql.NullString
 		network, channel    sql.NullString
+		node                sql.NullString
 	)
 	err := row.Scan(&e.Seq, &at, &e.Source, &e.Event, &e.Level, &e.Queue, &smsID, &inboxID, &ref, &prio, &state,
-		&count, &evs, &cause, &retryIn, &network, &channel)
+		&count, &evs, &cause, &retryIn, &network, &channel, &node)
 	if err != nil {
 		return e, err
 	}
@@ -411,8 +440,12 @@ func scanEvent(row scanner) (event, error) {
 	}
 	e.ID = smsID.Int64
 	if inboxID.Valid {
-		e.ID = inboxID.Int64
+		e.ID, e.SMSID = inboxID.Int64, smsID.Int64
 	}
+	if !inboxID.Valid && holdsInboxID(e.Event) {
+		e.ID, e.SMSID = 0, smsID.Int64
+	}
+	e.Node = node.String
 	e.Ref, e.Priority, e.State = ref.Int64, prio.String, state.String
 	e.Count, e.Events = int(count.Int64), int(evs.Int64)
 	e.Cause, e.RetryIn, e.Channel = cause.String, retryIn.String, channel.String

@@ -531,3 +531,43 @@ func TestMeshSettings(t *testing.T) {
 		}
 	}
 }
+
+// 027: the settings of the replies, and their states kept for bsms mesh.
+func TestMeshReplySettings(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	c, err := loadMeshConfig(e.open().db)
+	if err != nil || c.ReplyWindow != 24*time.Hour || c.ReplyRate != 10 || c.ReplyDaily != 20 || c.Replies {
+		t.Fatalf("défauts : %v %+v", err, c)
+	}
+	for _, kv := range [][2]string{{"mesh.reply_window", "72h"}, {"mesh.reply_rate", "60"}, {"mesh.reply_daily", "200"}} {
+		e.mustRun(f, nil, "config", "set", kv[0], kv[1])
+	}
+	c, err = loadMeshConfig(e.open().db)
+	if err != nil || c.ReplyWindow != 72*time.Hour || c.ReplyRate != 60 || c.ReplyDaily != 200 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	e.mustRun(f, nil, "config", "set", "mesh.reply_window", "1h")
+	for _, args := range [][]string{
+		{"set", "mesh.reply_window", "59m"}, {"set", "mesh.reply_window", "73h"}, {"set", "mesh.reply_window", "x"},
+		{"set", "mesh.reply_rate", "0"}, {"set", "mesh.reply_rate", "61"}, {"set", "mesh.reply_daily", "0"},
+		{"set", "mesh.reply_daily", "201"},
+		{"set", "mesh.replies", "true"}, {"set", "mesh.replies_cause", "manual"}, {"set", "mesh.replies_by", "1"},
+		{"set", "mesh.replies_at", "2027-01-01"}, {"unset", "mesh.replies"},
+	} {
+		_, errOut, code := e.run(f, nil, append([]string{"config"}, args...)...)
+		if code != 2 {
+			t.Errorf("%v : code %d, %q", args, code, errOut)
+		}
+		if strings.HasPrefix(args[1], "mesh.replies") && !strings.Contains(errOut, "utilise bsms mesh on --replies") {
+			t.Errorf("%v : %q", args, errOut)
+		}
+	}
+	st := e.open()
+	if err := putSetting(st.db, meshRepliesS, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := loadMeshConfig(st.db); !c.Replies || c.ReplyWindow != time.Hour {
+		t.Fatalf("%+v", c)
+	}
+}

@@ -96,6 +96,12 @@ type event struct {
 	Network *networkState `json:"network,omitempty"`
 	// Channel is the key of the mesh channel, for the mesh events (025).
 	Channel string `json:"channel,omitempty"`
+	// Node is the Meshtastic node (!%08x) of a direct message (027): a
+	// device, not a contact.
+	Node string `json:"node,omitempty"`
+	// SMSID is the SMS queued from a mesh reply (027), when ID is the
+	// received SMS.
+	SMSID int64 `json:"sms_id,omitempty"`
 }
 
 // passSummary is the outcome of one processing pass.

@@ -253,9 +253,25 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseMeshTTL(s)
 		return err
 	},
-	meshEnabledS: meshState,
-	meshSinceS:   meshState,
-	meshUntilS:   meshState,
+	meshReplyWindowS: func(s string) error {
+		_, err := parseMeshReplyWindow(s)
+		return err
+	},
+	meshReplyRateS: func(s string) error {
+		_, err := parseMeshReplyRate(s)
+		return err
+	},
+	meshReplyDailyS: func(s string) error {
+		_, err := parseMeshReplyDaily(s)
+		return err
+	},
+	meshEnabledS:      meshState,
+	meshSinceS:        meshState,
+	meshUntilS:        meshState,
+	meshRepliesS:      meshRepliesState,
+	meshRepliesCauseS: meshRepliesState,
+	meshRepliesByS:    meshRepliesState,
+	meshRepliesAtS:    meshRepliesState,
 }
 
 // phoneNumberS is the number of the sending phone, typed in bsms config or
@@ -398,7 +414,7 @@ func (st *store) unsetSetting(name string) error {
 		return err
 	}
 	if isMeshState(name) {
-		return meshState(name)
+		return knownSettings[name]("")
 	}
 	_, err := st.db.Exec(`DELETE FROM setting WHERE name = ?`, name)
 	return err

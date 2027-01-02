@@ -241,19 +241,32 @@ func seedDemoBook(st *store) error {
 }
 
 // seedDemoMesh turns the mesh forwarding on, towards the simulated node:
-// the team may forward to famille, demo-02 to the public channel.
+// the team may forward to famille and to the trusted node, which may
+// answer by SMS; demo-02 may forward to the public channel.
 func seedDemoMesh(st *store) error {
 	for name, value := range map[string]string{meshEnabledS: "true", meshSinceS: ts(st.now()), meshChannelS: "famille"} {
 		if err := putSetting(st.db, name, value); err != nil {
 			return err
 		}
 	}
-	for _, r := range [][2]string{{"@equipe", "famille"}, {demoAlias(2), meshPublic}} {
+	for _, r := range [][2]string{{"@equipe", "famille"}, {"@equipe", meshDirect}, {demoAlias(2), meshPublic}} {
 		if _, _, err := st.setMeshRight(r[0], r[1], true); err != nil {
 			return fmt.Errorf("droit mesh %s : %w", r[0], err)
 		}
 	}
-	return nil
+	// The trusted node « Poche (démo) » of the simulated node answers the
+	// direct messages (research.md R14).
+	node := meshNodeInfo{Num: demoMeshNode, LongName: "Poche (démo)", ShortName: "POCH", PublicKey: simKey(demoMeshNode)}
+	if _, err := st.change(func(tx *sql.Tx, _ func(event)) error {
+		if err := upsertMeshNode(tx, 0x0000000a, node, st.now()); err != nil {
+			return err
+		}
+		return setMeshReplies(tx, true, "", 0, st.now())
+	}); err != nil {
+		return err
+	}
+	_, err := st.meshTrust(demoMeshNode, 0x0000000a)
+	return err
 }
 
 // demoHourWeights shape a working day: almost nothing at night, peaks

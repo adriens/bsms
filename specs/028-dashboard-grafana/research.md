@@ -15,7 +15,8 @@
 - **Decision**: `app.js` ouvre `EventSource("/events/stream")` (même origine, identifiants
   Basic réutilisés par le navigateur). À chaque message, il émet après 300 ms de calme
   l'événement htmx `bsms:refresh` sur `body` ; la zone `#live` a
-  `hx-trigger="bsms:refresh from:body, every 30s"`. Le serveur ne pousse jamais de HTML.
+  `hx-trigger="bsms:refresh from:body, every 1s"` (métriques à la seconde ; l'empreinte
+  renvoie 204 tant que rien ne change). Le serveur ne pousse jamais de HTML.
 - **Rationale**: le flux existe (#141), la zone et son empreinte (204 si rien ne change)
   existent ; le fil d'événements est relu depuis la base, donc ni perte ni doublon après une
   reconnexion (FR-018). 300 ms regroupent une rafale d'envois en une requête.
@@ -25,7 +26,7 @@
 ## R3 — Sélecteur de rafraîchissement
 
 - **Decision**: paramètre d'URL `refresh` = `live` (défaut), `30s`, `1m`, `off`, comme
-  `period`. Le serveur écrit `hx-trigger` selon la valeur : `live` → SSE + `every 30s` (repli),
+  `period`. Le serveur écrit `hx-trigger` selon la valeur : `live` → SSE + `every 1s`,
   `30s`/`1m` → `every 30s`/`every 60s` sans SSE, `off` → aucun déclencheur. `app.js` lit
   `data-refresh` sur la zone pour ouvrir ou non le flux. Valeur inconnue → `live`.
 - **Rationale**: pas d'état caché côté client ; l'URL est partageable ; fonctionne au
@@ -109,7 +110,8 @@
 
 - **Decision**: pastille dans l'en-tête : « direct » (vert, `EventSource` ouvert),
   « reconnexion » (ambre, `onerror`, le navigateur relance selon `retry: 3000`), « arrêté »
-  (gris, `refresh` ≠ `live`), « rafraîchi toutes les 30 s » sans JS ou sans flux. Le bandeau
+  (gris, `refresh` ≠ `live`), sans JS, le texte du mode (« rafraîchi chaque seconde », « toutes les 30 s », « chaque
+  minute », « arrêté »). Le bandeau
   « Service injoignable » de la 010 reste pour les échecs htmx.
 
 ## R11 — Historique lu dans les vues de reporting

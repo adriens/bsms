@@ -1332,6 +1332,9 @@ personnelle : Prometheus, VictoriaMetrics ou Grafana les lisent directement.
 | `bsms_sms_queued` | jauge | SMS en attente ou en cours d'envoi |
 | `bsms_sms_dlq` | jauge | SMS en DLQ, par état |
 | `bsms_sender_retry_in_seconds` | jauge | délai avant le prochain essai de connexion au téléphone (0 : connecté) |
+| `bsms_sender_state` | jauge | 1 pour la phase courante de l'envoi (`bsms_sender_phase` : `active`, `paused`, `waiting`, `unreachable`, `off`), 0 pour les autres |
+| `bsms_phone_signal` | jauge | barres de signal du téléphone (0–5), absente tant qu'aucun relevé n'a été lu |
+| `bsms_phone_battery_percent` | jauge | batterie du téléphone en %, absente sans relevé ; l'opérateur n'est jamais publié |
 | `bsms_backup_last_timestamp_seconds` | jauge | date Unix de la dernière sauvegarde du dossier des sauvegardes (0 : aucune) |
 | `bsms_backup_files` | jauge | sauvegardes dans ce dossier |
 | `bsms_backup_keep` | jauge | sauvegardes gardées par la rotation (`backup.keep`, 0 = toutes) |
@@ -1373,16 +1376,36 @@ Ouvrez `http://127.0.0.1:8080/` dans un navigateur :
   SMS en attente, liens vers la documentation de l'API, `/openapi.json`,
   `/health`, le tableau de bord et le dépôt. Rien de plus que `/health`.
 - **Tableau de bord** (`/dashboard`, identifiants de l'API : utilisateur
-  `bsms config get api.user`, mot de passe `bsms config get api.password`) :
-  état de l'envoi ; SMS envoyés, rejetés, au résultat inconnu et expirés sur
-  24 heures ou 7 jours, avec l'écart sur la période précédente ; SMS en file
-  et en DLQ ; histogramme par heure ou par jour ; file d'envoi dans l'ordre
-  d'envoi (100 premières lignes) ; 50 derniers événements. Jamais de numéro,
-  de nom, d'alias ni de texte.
-- Les deux pages se mettent à jour toutes les 2 s sans recharger, signalent
-  un `serve` arrêté et restent lisibles sans JavaScript (à jour au
-  chargement). Thème clair ou sombre selon le système. Tout est embarqué dans
-  le binaire, sans CDN : la page marche hors ligne.
+  `bsms config get api.user`, mot de passe `bsms config get api.password`),
+  en rangées de panneaux façon Grafana :
+  - **Envoi** : état de l'envoi, SMS envoyés, rejetés, au résultat inconnu et
+    expirés sur la période, avec l'écart sur la période précédente et une
+    courbe miniature ; puis la série temporelle envoyés / échecs / expirés
+    (valeurs au survol, au clavier et en tableau pour les lecteurs d'écran) ;
+  - **File** : SMS en file (jauge sur le pic de la période) et en DLQ, file
+    d'envoi dans l'ordre d'envoi (100 premières lignes), 50 derniers
+    événements à la seconde ;
+  - **Réception** : SMS reçus (jamais l'expéditeur ni le texte) ;
+  - **Téléphone** : phase de l'envoi, signal, batterie (alerte sous le seuil),
+    itinérance ; jamais l'opérateur ;
+  - **Stockage** : taille de la base, sauvegardes, âge de la dernière (alerte
+    au-delà de 48 h).
+
+  Jamais de numéro, de nom, d'alias, d'identifiant client ni de texte. Chaque
+  panneau explique sa mesure au survol (`?`).
+- **Période** : 5 min (à la seconde), 15 min, 1 h, 6 h, 24 h (défaut) ou 7 j,
+  dans l'URL (`?period=1h`), donc partageable.
+- **Rafraîchissement** (`?refresh=`) : `live` (défaut : suit
+  `/events/stream` et recalcule chaque seconde), `30s`, `1m` ou `off`. Un
+  voyant indique « direct », « reconnexion » ou « arrêté ». En direct, le bouton
+  « notifications » demande l'autorisation d'afficher des notifications du navigateur
+  quand l'onglet est caché : téléphone injoignable puis revenu, SMS en DLQ,
+  nouveau SMS reçu (sans expéditeur ni texte).
+- **Thème** sombre par défaut, bascule clair/sombre retenue par le
+  navigateur. Le lien **Supervision** mène à la section `/metrics` ci-dessus.
+- Les pages signalent un `serve` arrêté et restent lisibles sans JavaScript
+  (à jour au chargement). Tout est embarqué dans le binaire, sans CDN : la
+  page marche hors ligne.
 - **Résumé JSON** pour les scripts, mêmes chiffres :
 
 ```bash
@@ -1394,7 +1417,10 @@ curl -s -u "bsms:$P" -H 'Accept: application/json' 'http://127.0.0.1:8080/dashbo
 #  "delta":{"sent":4,"rejected":1,"unknown":0,"expired":-1},…}
 ```
 
-`delta` vaut `null` quand la période précédente dépasse la conservation
+`period` accepte les six valeurs ci-dessus ; `from` est le début du premier
+intervalle du graphique : en `7d`, le début de la tranche de 6 h d'il y a
+7 jours (avant la v0.42 : le début du jour J-6). `delta` vaut `null` quand
+la période précédente dépasse la conservation
 (réglage `retention`) ; `retained_since` donne alors la date de la plus
 ancienne donnée gardée, et vaut `null` sans limite de conservation.
 
@@ -1407,10 +1433,13 @@ OpenTelemetry, prêtes pour un futur export :
 | `bsms.sms.queued` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state`, `bsms.sms.priority` | SMS en attente ou en cours d'envoi |
 | `bsms.sms.dlq` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state` | SMS en DLQ |
 | `bsms.sender.retry_in` | jauge | `s` | `bsms.queue` | délai avant le prochain essai de connexion |
+| `bsms.sender.state` | jauge | `{state}` | `bsms.queue`, `bsms.sender.phase` | 1 pour la phase courante de l'envoi |
+| `bsms.phone.signal` | jauge | `{bar}` | — | barres de signal du téléphone |
+| `bsms.phone.battery` | jauge | `%` | — | batterie du téléphone |
 | `bsms.inbox.received` | compteur | `{sms}` | — | SMS reçus enregistrés |
 
 `/metrics` publie ces mesures sous leur nom Prometheus (points remplacés par
-`_`, `_seconds`, `_total` pour un compteur).
+`_`, `_seconds`, `_percent`, `_total` pour un compteur).
 
 Les pages utilisent [htmx](https://htmx.org) 2.0.11 (licence 0BSD), embarqué
 dans `web/ui/`.

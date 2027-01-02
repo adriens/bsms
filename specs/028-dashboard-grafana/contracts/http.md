@@ -7,7 +7,7 @@ Authentification Basic de l'API (FR-001) ; `/ui/*` public (ressources statiques)
 
 | Paramètre | Valeurs | Défaut | Invalide |
 |---|---|---|---|
-| `period` | `15m`, `1h`, `6h`, `24h`, `7d` | `24h` | → `24h` (pas d'erreur, comme la 010) |
+| `period` | `5m`, `15m`, `1h`, `6h`, `24h`, `7d` | `24h` | → `24h` (pas d'erreur, comme la 010) |
 | `refresh` | `live`, `30s`, `1m`, `off` | `live` | → `live` |
 
 Les liens des sélecteurs conservent l'autre paramètre (`?period=1h&refresh=off`).
@@ -25,14 +25,16 @@ Les liens des sélecteurs conservent l'autre paramètre (`?period=1h&refresh=off
 
   | refresh | hx-trigger | SSE ouvert par app.js |
   |---|---|---|
-  | `live` | `bsms:refresh from:body, every 30s` | oui |
+  | `live` | `bsms:refresh from:body, every 1s` | oui |
   | `30s` | `every 30s` | non |
   | `1m` | `every 60s` | non |
   | `off` | aucun (attribut absent) | non |
 
 - Contenu : en-tête (titre, sélecteur période, sélecteur rafraîchissement, voyant
-  `#live-status`, bascule thème `#theme-toggle`, lien « Supervision » vers le README),
-  puis `#live` (rangées, cf. [panels.md](panels.md)).
+  `#live-status`), puis `#live` ; la barre commune à toutes les pages porte le lien
+  « Supervision » (README `#supervision-metrics`), `#notify-toggle` (caché sans l'API
+  Notification) et la bascule thème `#theme-toggle`
+  (rangées de `#live` : cf. [panels.md](panels.md)).
 - Bandeau SIMULATION (démo) et badge masqué (014) conservés.
 
 ## GET /dashboard/live (fragment)

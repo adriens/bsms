@@ -74,7 +74,7 @@ période. Le survol d'un point affiche l'heure et les valeurs exactes.
 **Why this priority**: comprendre un pic ou un creux demande l'historique. Les deux seules
 périodes d'aujourd'hui sont trop grossières pour le suivi en direct.
 
-**Independent Test**: en démo, basculer entre les cinq périodes. Le graphique, les chiffres et les
+**Independent Test**: en démo, basculer entre les six périodes. Le graphique, les chiffres et les
 écarts changent, et l'adresse de la page garde la période choisie (un rechargement la conserve).
 
 **Acceptance Scenarios**:
@@ -248,8 +248,8 @@ données du site : retour au sombre.
   échec, téléphone déconnecté puis de retour, regroupées, nouveaux essais d'une même coupure
   silencieux), seulement quand l'onglet est caché, jamais avec le texte d'un SMS ni un numéro
   en clair. Refusée ou non prise en charge, le bouton le dit et rien d'autre ne change.
-- **FR-019**: Sans direct possible, la page MUST se replier sur un rafraîchissement toutes les
-  30 s.
+- **FR-019**: Sans direct possible (flux coupé ou JS absent), la page MUST continuer de se
+  rafraîchir au rythme du mode choisi (chaque seconde en « direct »).
 
 **File et événements (repris de la 010)**
 

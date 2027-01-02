@@ -1,6 +1,6 @@
 # Contrat des panneaux
 
-`P` = libellé de la période (« 15 min », « 1 h », « 6 h », « 24 h », « 7 j »).
+`P` = libellé de la période (« 5 min », « 15 min », « 1 h », « 6 h », « 24 h », « 7 j »).
 Écart : valeur − période précédente de même durée ; « — » si la période précédente commence
 avant l'historique (`RetainedSince` ou première donnée). Niveaux : `ok`, `alert`, `off`.
 

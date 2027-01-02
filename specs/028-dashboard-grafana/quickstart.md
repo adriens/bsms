@@ -27,11 +27,11 @@ du JSON (FR-022), `refresh` → `hx-trigger` ([contracts/http.md](contracts/http
 | 2 | Cliquer 15 min, 1 h, 6 h, 7 j ; recharger | Courbes, chiffres et graduations changent ; l'URL garde `period` |
 | 3 | Survoler / tabuler sur un intervalle | Heure de début et valeurs exactes |
 | 4 | Laisser ouvert en « direct » 1 min | Événements et file bougent en ≤ 3 s (SC-003) |
-| 5 | Arrêter puis relancer `bsms demo` | Voyant « reconnexion » puis « direct », page à jour en ≤ 30 s |
+| 5 | Arrêter puis relancer `bsms demo` | Voyant « reconnexion » puis « direct », page à jour en ≤ 3 s |
 | 6 | Choisir « arrêt » | Page figée |
 | 7 | Basculer en clair, recharger ; vider les données du site | Clair conservé, puis retour au sombre |
 | 8 | Fenêtre 360 px | Une colonne, pas de défilement horizontal (SC-008) |
-| 9 | JS désactivé | Page lisible, valeurs en `<title>` et tableau, « rafraîchi toutes les 30 s » |
+| 9 | JS désactivé | Page lisible, valeurs en `<title>` et tableau, « rafraîchi chaque seconde » |
 | 10 | Réseau coupé (hors ligne) | Tout s'affiche ; onglet Réseau : aucune autre origine (SC-007) |
 | 11 | `/` et une URL inconnue | Accueil et 404 au nouveau thème, contenu inchangé |
 

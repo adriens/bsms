@@ -99,7 +99,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [x] T030 [US3] Direct dans `web/ui/app.js` : `EventSource` si `data-refresh=live`, debounce 300 ms → `htmx.trigger(document.body, "bsms:refresh")`, `onopen` → « direct » + rafraîchissement immédiat, `onerror` → « reconnexion », autres modes → « arrêté » (data-model.md « Transitions du direct », research R10)
 - [x] T044 [US3] Direct à la seconde dans `web/ui/app.js` et `web.go` : en `refresh=live`, fragment redemandé chaque seconde en plus du SSE (204 si empreinte inchangée) ; test dans `web_test.go` : `hx-trigger` « every 1s » en direct, SMS fini placé dans sa seconde de la série `5m` (FR-017, SC-003, research R13)
 - [x] T045 [US3] Notifications du navigateur dans `web/ui/app.js` et `web/ui/layout.html` : bouton `#notify-toggle` → `Notification.requestPermission()`, choix dans `localStorage["bsms-notify"]` ; sur les messages SSE `sms_received`, `rejected`, `unknown`, `expired`, `connect_failed` (une fois par coupure), `phone_back`, `new Notification` si `document.hidden`, titres de la console (`bsms — Téléphone de retour`…), jamais de texte ni de numéro ; test dans `web_test.go` : bouton servi, script sans `eval` ni origine externe (FR-026, SC-006, SC-007)
-- [x] T031 [US3] Voyant sans JS dans `web/ui/layout.html` : « rafraîchi toutes les 30 s » par défaut, remplacé par `app.js` (FR-019)
+- [x] T031 [US3] Voyant sans JS dans `web/ui/layout.html` : « rafraîchi chaque seconde » en direct, remplacé par `app.js` (FR-019)
 
 **Checkpoint** : direct vérifié en démo (quickstart scénarios 4 à 6).
 
@@ -131,7 +131,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 - [x] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 6 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
 - [x] T037 [P] Test CSP dans `web_test.go` : en-tête inchangé, aucun `style=`, `<script>` en ligne ni URL `http(s)://` externe dans les pages (SC-007)
-- [ ] T038 [P] README.md « Accueil et tableau de bord » : rangées et périmètre des panneaux, périodes, direct et rafraîchissement, thème, changement de `from` en 7 j, lien Supervision (FR-023)
+- [x] T038 [P] README.md « Accueil et tableau de bord » : rangées et périmètre des panneaux, périodes, direct et rafraîchissement, thème, changement de `from` en 7 j, lien Supervision (FR-023)
 - [ ] T039 Captures sombre et claire en démo masquée pour le README (données fictives), puis dérouler quickstart.md (scénarios 1 à 11)
 - [ ] T040 gofmt, `go vet ./...`, `go test ./...` ; commit `feat(dashboard): …` avec le trailer, PR, CI verte, squash-merge
 

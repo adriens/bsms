@@ -6,7 +6,7 @@
 
 Refondre `/dashboard` en grille de panneaux sombre « façon Grafana », sans Grafana ni
 bibliothèque de graphiques : rangées titrées, panneaux avec période, infobulle de périmètre,
-écart et courbe miniature, série temporelle en courbes superposées sur cinq périodes
+écart et courbe miniature, série temporelle en courbes superposées sur six périodes
 (15 min à 7 jours), courbe de la file reconstituée depuis l'historique, rangées Téléphone et
 Stockage, thème sombre par défaut avec bascule retenue, et direct par `/events/stream`.
 Tout l'historique affiché (envois finis, reçus, période précédente, courbe de la file) est lu
@@ -16,8 +16,8 @@ seule définition des indicateurs (research R11, R12).
 
 Approche : on garde l'architecture de la 010 (gabarits Go, SVG calculé côté serveur, zone
 rafraîchie par htmx avec empreinte et 204). Le direct ne pousse pas de HTML : `app.js` écoute
-le flux SSE existant et demande à htmx de recharger la zone (debounce 300 ms). Sans flux, la
-zone se recharge seule toutes les 30 s. Aucune nouvelle dépendance ; la migration 13 étend
+le flux SSE existant et demande à htmx de recharger la zone (debounce 300 ms). En direct, la
+zone se recharge aussi chaque seconde, flux ou pas. Aucune nouvelle dépendance ; la migration 13 étend
 `fact_message` (`enqueued_utc`, `finished_utc`), ajoute les deux vues d'agrégats et leurs index
 sur expression.
 

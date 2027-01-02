@@ -33,7 +33,7 @@ var eventNames = []string{
 	"mesh_cancelled", "mesh_rights_changed",
 	"mesh_rx_queued", "mesh_rx_refused", "mesh_rx_rejected", "mesh_rx_duplicate", "mesh_ack_sent",
 	"mesh_replies_on", "mesh_replies_off", "mesh_stop_refused", "mesh_trusted", "mesh_untrusted",
-	"backup_done", "restore_done",
+	"backup_done", "restore_done", "backup_failed",
 }
 
 var eventKinds = map[string]eventKind{
@@ -92,6 +92,7 @@ var eventKinds = map[string]eventKind{
 	"mesh_untrusted":        {"mesh nœud retiré", "info", "⌁"},
 	"backup_done":           {"base sauvegardée", "info", "⎘"},
 	"restore_done":          {"base restaurée", "warn", "⟲"},
+	"backup_failed":         {"sauvegarde en échec", "error", "⎘"},
 }
 
 // eventLabel is the French label of an event, its name if unknown.

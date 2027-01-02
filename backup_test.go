@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Setenv("XDG_DATA_HOME", dir)
+	scheduledBackups = false
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -292,5 +294,257 @@ func TestBackupBeforeMigration(t *testing.T) {
 	}
 	if n := sqlCount(t, names[0], `SELECT version FROM schema_version`); n != 5 {
 		t.Errorf("copie : schéma %d", n)
+	}
+}
+
+func TestBackupTags(t *testing.T) {
+	for _, c := range [][3]string{
+		{"0.42.0", "0.43.0", "version-0-42-0-vers-0-43-0"},
+		{"", "0.43.0", "version-inconnue-vers-0-43-0"},
+		{"1.0.0-RC1", "1.0.0", "version-1-0-0-rc1-vers-1-0-0"},
+	} {
+		if got := versionTag(c[0], c[1]); got != c[2] {
+			t.Errorf("versionTag(%q, %q) = %q", c[0], c[1], got)
+		}
+	}
+	for name, want := range map[string]bool{
+		"bsms-20270102-200000.db":                            false,
+		"bsms-20270102-200000-2.db":                          false,
+		"bsms-20270102-200000-auto.db":                       false,
+		"bsms-20270102-200000-avant-restauration.db":         false,
+		"bsms-20270102-200000-avant-migration.db":            true,
+		"bsms-20270102-200000-version-0-42-0-vers-0-43-0.db": true,
+		"bsms-version-20270102-200000.db":                    false,
+	} {
+		if protectedBackup("bsms", name) != want {
+			t.Errorf("protectedBackup(%s) != %v", name, want)
+		}
+	}
+}
+
+// The rotation keeps backup.keep ordinary copies (56 by default) and, apart,
+// the 5 latest copies of version or before migration.
+func TestBackupRotationKeepsVersionCopies(t *testing.T) {
+	e, dir := backupEnv(t)
+	st := e.open()
+	os.MkdirAll(dir, 0o700)
+	for i := range 8 {
+		for _, tag := range []string{"", "-" + versionTag("0.4"+fmt.Sprint(i), "0.5.0"), "-avant-migration"} {
+			name := fmt.Sprintf("bsms-20260101-0000%02d%s.db", i, tag)
+			os.WriteFile(filepath.Join(dir, name), nil, 0o600)
+		}
+	}
+	for i := range 60 {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("bsms-20260102-0%03d00-auto.db", i)), nil, 0o600)
+	}
+	removed, err := st.rotateBackups(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, _ := listBackups(dir, st.path)
+	var ordinary, protected int
+	for _, n := range names {
+		if protectedBackup("bsms", n) {
+			protected++
+		} else {
+			ordinary++
+		}
+	}
+	if ordinary != defaultBackupKeep || protected != protectedBackupKeep || len(removed) != 68-56+16-5 {
+		t.Errorf("gardées %d + %d, supprimées %d", ordinary, protected, len(removed))
+	}
+	if !slices.Contains(names, "bsms-20260101-000007-avant-migration.db") ||
+		slices.Contains(names, "bsms-20260101-000000-auto.db") {
+		t.Errorf("copies gardées : %v", names)
+	}
+}
+
+// setVersion runs the test as a release of bsms.
+func setVersion(t *testing.T, v string) {
+	old := version
+	version = v
+	t.Cleanup(func() { version = old })
+}
+
+func versionCopies(t *testing.T, dir string) []string {
+	t.Helper()
+	names, _ := filepath.Glob(filepath.Join(dir, "*-version-*.db"))
+	for i, n := range names {
+		names[i] = filepath.Base(n)
+	}
+	return names
+}
+
+func TestBackupBeforeNewVersion(t *testing.T) {
+	e, dir := backupEnv(t)
+	setVersion(t, "0.42.0")
+	e.open().Close() // new database: no copy, version recorded
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("copie d'une base neuve : %v", err)
+	}
+	e.open().Close() // same version: no copy
+	setVersion(t, "v0.43.0")
+	e.clock.add(time.Minute)
+	st := e.open()
+	if n := versionCopies(t, dir); len(n) != 1 || n[0] != "bsms-20261230-223100-version-0-42-0-vers-0-43-0.db" {
+		t.Fatalf("copies : %v", n)
+	}
+	if v, _ := getSetting(st.db, versionSetting); v != "0.43.0" {
+		t.Errorf("version enregistrée : %q", v)
+	}
+	if n := sqlCount(t, e.db, `SELECT count(*) FROM event WHERE name = 'backup_done'`); n != 1 {
+		t.Errorf("événements backup_done : %d", n)
+	}
+	st.Close()
+	e.open().Close()
+	setVersion(t, "") // development build: never compares nor records
+	e.open().Close()
+	if n := versionCopies(t, dir); len(n) != 1 {
+		t.Errorf("copies : %v", n)
+	}
+	if v, _ := getSetting(e.open().db, versionSetting); v != "0.43.0" {
+		t.Errorf("version après dev : %q", v)
+	}
+}
+
+// A database of a version before 029 records none: unknown; with a schema
+// migration, a single copy, the version one.
+func TestBackupBeforeNewVersionUnknownAndMigration(t *testing.T) {
+	e, dir := backupEnv(t)
+	all := migrations
+	migrations = all[:len(all)-1]
+	e.open().Close() // dev: nothing recorded
+	migrations = all
+	setVersion(t, "0.43.0")
+	e.open().Close()
+	names, _ := filepath.Glob(filepath.Join(dir, "*.db"))
+	if len(names) != 1 || filepath.Base(names[0]) != "bsms-20261230-223000-version-inconnue-vers-0-43-0.db" {
+		t.Errorf("copies : %v", names)
+	}
+}
+
+func TestBackupBeforeNewVersionSkipsDemo(t *testing.T) {
+	e, dir := backupEnv(t)
+	st := e.open()
+	if _, err := st.db.Exec(`INSERT INTO setting (name, value) VALUES (?, '1')`, demoSetting); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	setVersion(t, "0.43.0")
+	st = e.open()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("copie d'une base de démo : %v", err)
+	}
+	if v, _ := getSetting(st.db, versionSetting); v != "" {
+		t.Errorf("version enregistrée pour la démo : %q", v)
+	}
+}
+
+// A failed copy stops the command with exit 1 and leaves the database as it
+// was: the next opening tries again.
+func TestBackupBeforeNewVersionFails(t *testing.T) {
+	e, dir := backupEnv(t)
+	setVersion(t, "0.42.0")
+	e.open().Close()
+	os.MkdirAll(filepath.Dir(dir), 0o700)
+	os.WriteFile(dir, nil, 0o600) // a file where the folder should be
+	setVersion(t, "0.43.0")
+	_, stderr, code := e.run(&fakePhone{}, nil, "queue", "list")
+	if code != 1 || !strings.Contains(stderr, "avant de passer à bsms 0.43.0 impossible") ||
+		!strings.Contains(stderr, "la base n'a pas été modifiée") || strings.Contains(stderr, "illisible") {
+		t.Errorf("code %d, %s", code, stderr)
+	}
+	if n := sqlCount(t, e.db, `SELECT count(*) FROM setting WHERE name = 'bsms.version' AND value = '0.42.0'`); n != 1 {
+		t.Error("version enregistrée malgré l'échec")
+	}
+	os.Remove(dir)
+	e.open().Close()
+	if n := versionCopies(t, dir); len(n) != 1 {
+		t.Errorf("copies après correction : %v", n)
+	}
+}
+
+// Processes opening the database together after an update: one copy.
+func TestBackupBeforeNewVersionConcurrent(t *testing.T) {
+	e, dir := backupEnv(t)
+	setVersion(t, "0.42.0")
+	e.open().Close()
+	setVersion(t, "0.43.0")
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := e.openStore()
+			if err == nil {
+				st.Close()
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if n := versionCopies(t, dir); len(n) != 1 {
+		t.Errorf("copies : %v", n)
+	}
+}
+
+// A scheduled copy uses its own read-only connection: the queue keeps
+// writing meanwhile (SC-004).
+func TestScheduledBackupDoesNotBlockSending(t *testing.T) {
+	e, dir := backupEnv(t)
+	st := e.open()
+	if _, err := st.db.Exec(`CREATE TABLE filler (b BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		st.db.Exec(`INSERT INTO filler VALUES (randomblob(1 << 20))`)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := st.scheduledBackup()
+		done <- err
+	}()
+	var slowest time.Duration
+	for copying := true; copying; {
+		start := time.Now()
+		enqueue(t, st, "+687000001", low)
+		slowest = max(slowest, time.Since(start))
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			copying = false
+		default:
+		}
+	}
+	if slowest > 2*time.Second {
+		t.Errorf("envoi retardé de %v", slowest)
+	}
+	if n := autoCopies(dir); n != 1 {
+		t.Errorf("copies : %d", n)
+	}
+}
+
+func TestConfigBackupSchedule(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{}
+	for _, v := range []string{"0 2 * * *", "@daily", "off"} {
+		e.mustRun(f, nil, "config", "set", "backup.schedule", v)
+	}
+	_, stderr, code := e.run(f, nil, "config", "set", "backup.schedule", "toutes les 3h")
+	if code != 2 || !strings.Contains(stderr, `calendrier de sauvegarde invalide : "toutes les 3h"`) ||
+		!strings.Contains(stderr, `"0 */3 * * *"`) {
+		t.Errorf("code %d, %s", code, stderr)
+	}
+	if out := e.mustRun(f, nil, "config", "get", "backup.schedule"); !strings.Contains(out, "off") {
+		t.Errorf("réglage gardé : %s", out)
 	}
 }

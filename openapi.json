@@ -1543,7 +1543,8 @@
           "mesh_trusted",
           "mesh_untrusted",
           "backup_done",
-          "restore_done"
+          "restore_done",
+          "backup_failed"
         ]
       },
       "EventLevel": {

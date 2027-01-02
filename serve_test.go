@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -709,5 +710,104 @@ func TestServeQuiet(t *testing.T) {
 	}
 	if out.Len()+errOut.Len() != 0 {
 		t.Errorf("serve --console a écrit : %q %q", out.String(), errOut.String())
+	}
+}
+
+// scheduleEnv runs serve with the copies of backup.schedule, checked every
+// 20 ms.
+func scheduleEnv(t *testing.T) (*testEnv, string) {
+	oldOn, oldEvery := scheduledBackups, backupCheckEvery
+	scheduledBackups, backupCheckEvery = true, 20*time.Millisecond
+	t.Cleanup(func() { scheduledBackups, backupCheckEvery = oldOn, oldEvery })
+	return backupEnv(t)
+}
+
+func backupEvents(t *testing.T, e *testEnv) int {
+	return sqlCount(t, e.db, `SELECT count(*) FROM event WHERE name = 'backup_done'`)
+}
+
+func autoCopies(dir string) int {
+	names, _ := filepath.Glob(filepath.Join(dir, "*-auto.db"))
+	return len(names)
+}
+
+// serve copies the database at each slot of backup.schedule, follows a
+// change of the setting without restarting, and stops with off (US2).
+func TestServeScheduledBackups(t *testing.T) {
+	e, dir := scheduleEnv(t)
+	st := e.open()
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	defer stop()
+	waitFor(t, "copie au démarrage", func() bool { return backupEvents(t, e) == 1 })
+	if _, err := os.Stat(filepath.Join(dir, "bsms-20261230-223000-auto.db")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // 22:30, after the slot of 21:00
+	if n := autoCopies(dir); n != 1 {
+		t.Fatalf("copies avant le créneau : %d", n)
+	}
+	e.clock.add(90 * time.Minute) // 00:00 passed
+	waitFor(t, "copie de minuit", func() bool { return backupEvents(t, e) == 2 })
+	if err := st.setSetting(backupScheduleS, "off"); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.add(6 * time.Hour)
+	time.Sleep(100 * time.Millisecond)
+	if n := autoCopies(dir); n != 2 {
+		t.Fatalf("copies avec off : %d", n)
+	}
+	if err := st.setSetting(backupScheduleS, "*/5 * * * *"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "copie du nouveau calendrier", func() bool { return backupEvents(t, e) == 3 })
+	if out, _, _ := stop(); autoCopies(dir) != 3 || !strings.Contains(out, `"backup_done"`) {
+		t.Errorf("copies %d, %s", autoCopies(dir), out)
+	}
+}
+
+// A copy that fails leaves serve running, with one event per slot.
+func TestServeScheduledBackupFails(t *testing.T) {
+	e, dir := scheduleEnv(t)
+	os.MkdirAll(filepath.Dir(dir), 0o700)
+	os.WriteFile(dir, nil, 0o600)
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	waitFor(t, "échec journalisé", func() bool {
+		return sqlCount(t, e.db, `SELECT count(*) FROM event WHERE name = 'backup_failed'`) == 1
+	})
+	time.Sleep(100 * time.Millisecond)
+	if n := sqlCount(t, e.db, `SELECT count(*) FROM event WHERE name = 'backup_failed'`); n != 1 {
+		t.Errorf("backup_failed : %d", n)
+	}
+	home, _ := os.UserHomeDir()
+	if n := sqlCount(t, e.db, fmt.Sprintf(`SELECT count(*) FROM event WHERE cause LIKE '%%%s%%'`, home)); n != 0 {
+		t.Error("dossier personnel dans le journal")
+	}
+	os.Remove(dir)
+	waitFor(t, "copie après correction", func() bool { return backupEvents(t, e) == 1 })
+	if _, _, code := stop(); code != 0 {
+		t.Errorf("serve : code %d", code)
+	}
+}
+
+// After a stop, serve catches up a missed slot at once; a recent copy, of
+// any kind, is enough (US3).
+func TestServeScheduledBackupCatchUp(t *testing.T) {
+	e, dir := scheduleEnv(t)
+	e.open().Close()
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "bsms-20261230-210500.db"), nil, 0o600) // manual, after 21:00
+	_, stop := startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	time.Sleep(100 * time.Millisecond)
+	if n := autoCopies(dir); n != 0 {
+		t.Fatalf("copie malgré une copie récente : %d", n)
+	}
+	stop()
+	e.clock.add(5 * time.Hour) // stopped for 5 h, or asleep
+	_, stop = startServe(t, e, &fakePhone{}, "--no-poll", "--json")
+	defer stop()
+	waitFor(t, "rattrapage", func() bool { return backupEvents(t, e) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if n := autoCopies(dir); n != 1 {
+		t.Errorf("copies de rattrapage : %d", n)
 	}
 }

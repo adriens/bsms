@@ -24,7 +24,8 @@ func TestInboxFetch(t *testing.T) {
 	if out := e.mustRun(f, nil, "inbox", "fetch"); strings.TrimSpace(out) != "aucun nouveau SMS" {
 		t.Fatalf("seconde relève %q", out)
 	}
-	if out := e.mustRun(f, nil, "inbox", "fetch", "--since", "7d"); strings.TrimSpace(out) != "1 nouveau SMS (3 vus sur le téléphone)" {
+	if out := e.mustRun(f, nil, "inbox", "fetch", "--since", "7d"); strings.TrimSpace(out) !=
+		"1 nouveau SMS (3 vus sur le téléphone), dont 1 anciens rangés sans rien déclencher" {
 		t.Fatalf("--since %q", out)
 	}
 	out := e.mustRun(f, nil, "inbox", "fetch", "--since", "7d", "--json")

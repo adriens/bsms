@@ -1511,6 +1511,7 @@
           "inbox_pruned",
           "inbox_purged",
           "inbox_file_failed",
+          "inbox_late",
           "opt_out_applied",
           "network_state",
           "network_lost",

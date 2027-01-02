@@ -49,6 +49,10 @@ type fetchResult struct {
 	Skipped      int  `json:"skipped"`
 	Restored     int  `json:"restored_unread"`
 	StoppedEarly bool `json:"stopped_early"`
+	// Late counts the new SMS older than inbox.live_window, stored silently
+	// (031); oldest is the age of the oldest of them.
+	Late   int `json:"-"`
+	oldest time.Duration
 	// FileError is the first failure to write inbox.file, if any (research R5).
 	FileError string `json:"-"`
 }
@@ -177,6 +181,10 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		if res.New > 0 {
 			f.record(event{Event: "inbox_fetched", Count: res.New})
 		}
+		if res.Late > 0 {
+			f.record(event{Event: "inbox_late", Count: res.Late, Cause: "reçus plus de " +
+				ageText(c.LiveWindow) + " avant la relève ; le plus ancien il y a " + ageText(res.oldest)})
+		}
 		if res.Restored > 0 {
 			f.record(event{Event: "inbox_unread_restored", Count: res.Restored})
 		}
@@ -226,13 +234,20 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 			}
 			continue
 		}
-		id, isNew, err := st.insertReceived(addr, e.Handle, e.Sender, e.Received, text)
+		age := st.now().Sub(e.Received)
+		late := c.LiveWindow > 0 && age > c.LiveWindow
+		id, isNew, err := st.saveReceived(addr, e.Handle, e.Sender, e.Received, text, late)
 		if err != nil {
 			return res, err
 		}
 		if isNew {
 			res.New++
 			stepf(f.verbose, "SMS reçu #%d enregistré", id)
+			if late {
+				res.Late++
+				res.oldest = max(res.oldest, age)
+				continue
+			}
 			if file != "" {
 				if err := st.appendInboxFile(file, id); err != nil && res.FileError == "" {
 					res.FileError = homeless(err.Error())

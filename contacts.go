@@ -219,6 +219,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseInboxRetention(s)
 		return err
 	},
+	inboxLiveWindow: func(s string) error {
+		_, err := parseInboxLiveWindow(s)
+		return err
+	},
 	inboxFileS: func(s string) error {
 		_, err := expandInboxFile(s)
 		return err

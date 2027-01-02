@@ -26,8 +26,9 @@ func parseMeshPrefix(text string) (channel, body string, ok bool) {
 
 // meshRoute decides, in the transaction that saves a new received SMS,
 // whether it goes to the mesh queue (research.md R8): mesh_enqueued, or
-// mesh_refused with a cause that never holds a name, number or text.
-func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now time.Time, text string) error {
+// mesh_refused with a cause that never holds a name, number or text. A late
+// SMS (031) only goes through the STOP protection.
+func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now time.Time, text string, late bool) error {
 	channel, body, ok := parseMeshPrefix(text)
 	if !ok {
 		return nil
@@ -38,6 +39,9 @@ func meshRoute(tx *sql.Tx, rec func(event), inboxID int64, number any, at, now t
 	}
 	if meshStopText.MatchString(text) {
 		return meshRouteStop(tx, rec, inboxID, number, now)
+	}
+	if late {
+		return nil
 	}
 	if channel == meshStop {
 		return refuse("nom réservé")

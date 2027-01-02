@@ -963,6 +963,14 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   suite, même avec des envois en attente, et reprend tout ce qui est arrivé
   pendant la coupure, sans doublon. Pendant qu'un `serve` tourne, `bsms inbox fetch` est refusé
   (code 1) : `bsms inbox list` lit ce qu'il a relevé.
+- **Fenêtre de déclenchement** : un nouveau SMS reçu plus de 24 h avant sa
+  relève (longue coupure, import d'historique) est rangé en base, non lu et
+  marqué `⚑` s'il le faut, **sans rien déclencher** : ni `sms_received` (donc
+  ni `events --follow`, ni notification, ni `inbox list --follow`), ni
+  transfert mesh, ni ligne `inbox.file`. Un seul événement `inbox_late` par
+  relève les résume (nombre et âge du plus ancien). La protection STOP du mesh
+  s'applique toujours. `bsms config set inbox.live_window 3d` (de 1h à 365d)
+  élargit la fenêtre ; `0` déclenche toujours, comme avant.
 - **Historique** : `bsms inbox fetch --since 365d` importe toute l'année, lus
   compris et sans doublon. Android ne liste que les 100 messages les plus
   récents à la fois : bsms remonte le temps page par page, par date. Une relève
@@ -981,7 +989,8 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   l'autre, il le signale sur stderr. `--until` est refusé avec `--follow`. Le
   délai d'arrivée reste celui de `inbox.interval`.
 - **Fichier JSON Lines** (désactivé par défaut) : chaque relève (`serve`,
-  `inbox fetch`, `--watch`) ajoute une ligne par **nouveau** SMS, l'objet de
+  `inbox fetch`, `--watch`) ajoute une ligne par **nouveau** SMS (reçu dans
+  `inbox.live_window`, voir plus haut), l'objet de
   `bsms inbox list --json`, jamais de doublon ni de ligne coupée :
 
   ```bash

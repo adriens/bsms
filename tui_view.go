@@ -95,6 +95,7 @@ func (m *tuiModel) View() tea.View {
 	v := tea.NewView(m.screen())
 	v.AltScreen = true
 	v.WindowTitle = "bsms console"
+	v.ReportFocus = true // notifications only when the console is not in front
 	return v
 }
 
@@ -543,6 +544,7 @@ func (m *tuiModel) helpLines() []string {
 		"  ↑/k ↓/j  PgUp/PgDn  g/G       se déplacer",
 		"  p                              lancer une passe d'envoi",
 		"  m                              masquer ou démasquer noms et numéros (démos)",
+		"  n                              couper ou rétablir les notifications de bureau",
 		"  q, Ctrl-C, :q                  quitter",
 		"",
 		m.styles.disconnected.Render("une touche pour fermer l'aide"))

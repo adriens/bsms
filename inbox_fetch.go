@@ -251,8 +251,12 @@ const inboxLockWait = 2 * time.Second
 // keeps the outcome of the last one for /health.
 type inboxLoop struct {
 	fetcher
-	mu        sync.Mutex
-	next      time.Time // zero: at once
+	mu   sync.Mutex
+	next time.Time // zero: at once
+	// ran is the end of the last fetch; zero at start and when the phone
+	// comes back. Once inbox.interval elapsed since, the fetch is overdue:
+	// it goes before the queue instead of waiting for it to be empty (#168).
+	ran       time.Time
 	lastFetch *instant
 	lastError *string
 }
@@ -277,11 +281,18 @@ func (l *inboxLoop) tick(ctx context.Context) {
 	now := l.st.now()
 	l.mu.Lock()
 	due := !now.Before(l.next)
+	overdue := now.Sub(l.ran) >= c.Interval
 	l.mu.Unlock()
-	if !due {
+	if !due && !overdue {
 		return
 	}
-	res, err := l.run(ctx)
+	f := l.fetcher
+	if overdue {
+		// Its turn came: it no longer gives way to the queue, within the
+		// bounds of a fetch (inboxMaxNew, inboxMaxTime).
+		f.yield = nil
+	}
+	res, err := f.run(ctx)
 	if ctx.Err() != nil || errors.Is(err, errTransferBusy) {
 		return
 	}
@@ -291,6 +302,7 @@ func (l *inboxLoop) tick(ctx context.Context) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.ran = l.st.now()
 	l.next = now.Add(c.Interval)
 	if res.StoppedEarly {
 		l.next = time.Time{}
@@ -302,11 +314,23 @@ func (l *inboxLoop) tick(ctx context.Context) {
 	}
 }
 
-// now makes the next tick fetch, whatever the interval.
+// now makes the next tick fetch, whatever the interval and the queue.
 func (l *inboxLoop) now() {
 	l.mu.Lock()
-	l.next = time.Time{}
+	l.next, l.ran = time.Time{}, time.Time{}
 	l.mu.Unlock()
+}
+
+// overdue tells whether the reception is enabled and waited inbox.interval
+// since the last fetch: the sending gives way to it between two SMS.
+func (l *inboxLoop) overdue() bool {
+	c, err := l.st.inboxConfig()
+	if err != nil || !c.Enabled {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.st.now().Sub(l.ran) >= c.Interval
 }
 
 // loop fetches until ctx is done, for serve --no-poll which has no

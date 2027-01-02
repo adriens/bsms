@@ -176,7 +176,8 @@ func newServeCmd(a *app) *cobra.Command {
 			"SMS mis en file (par l'API ou par bsms send) part dès que possible. --no-poll\n" +
 			"désactive l'envoi : les messages restent en file pour un autre processus.\n" +
 			"Si la réception est activée (bsms config set inbox.enabled true), serve relève\n" +
-			"aussi les SMS reçus, quand la file est vide, même avec --no-poll.\n" +
+			"aussi les SMS reçus : dès le démarrage, puis toutes les inbox.interval, entre\n" +
+			"deux SMS envoyés même si la file ne se vide pas, et même avec --no-poll.\n" +
 			"Toutes les 5 min (network.interval), serve lit le réseau du téléphone par une brève\n" +
 			"connexion mains-libres, sans déconnecter le téléphone, et consigne les changements\n" +
 			"(réseau perdu ou retrouvé, opérateur, itinérance, batterie faible) ; voir /health.\n" +
@@ -419,6 +420,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		ps.wake, ps.every = wake, servePoll
 		ps.status = tracker.set
 		ps.inbox = inbox.tick
+		ps.inboxDue = inbox.overdue
 		loopErr = ps.watch(loopCtx, watchSleep)
 	}()
 

@@ -1,40 +1,52 @@
+{{define "panel"}}<div class="panel {{.Level}}" data-panel="{{.ID}}">
+<div class="panel-head"><span class="title">{{.Title}}</span><span class="help" tabindex="0" aria-describedby="help-{{.ID}}" title="{{.Help}}">ⓘ<span class="bubble" role="tooltip" id="help-{{.ID}}">{{.Help}}</span></span></div>
+<strong class="value">{{.Value}}</strong>
+{{if ge .Bars 0}}<svg class="signal" viewBox="0 0 28 16" width="28" height="16" aria-hidden="true">{{$lit := .Bars}}{{range $i, $_ := seq 4}}<rect x="{{mul $i 7}}" y="{{sub 12 (mul $i 4)}}" width="5" height="{{add 4 (mul $i 4)}}"{{if lt $i $lit}} class="lit"{{end}}/>{{end}}</svg>{{end}}
+{{if ge .Gauge 0}}<svg class="gauge" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="6"/><rect class="fill" width="{{.Gauge}}" height="6"/></svg>{{end}}
+{{if not .Current}}{{if .HasDelta}}{{$d := .Change}}<span class="delta{{if gt $d 0}} up{{else if lt $d 0}} down{{end}}">{{if gt $d 0}}▲{{else if lt $d 0}}▼{{else}}={{end}} {{signed $d}}</span>{{else}}<span class="delta" title="période précédente hors de l'historique">—</span>{{end}}{{end}}
+{{with .Spark}}<svg class="spark" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{spark .}}"/></svg>{{end}}
+{{with .Note}}<span class="note">{{.}}</span>{{end}}
+</div>{{end}}
+{{define "row"}}<section class="row" id="row-{{.ID}}"><h2>{{.Title}}</h2><div class="panels">{{range .Panels}}{{template "panel" .}}{{end}}</div></section>{{end}}
 {{define "live"}}
 <p class="state {{.State.Class}}"><span class="dot"></span>{{.Label}}</p>
-{{if .Retention}}<p class="note">Pas d'écart : la période précédente dépasse la conservation (données depuis le {{.Retention}}).</p>{{end}}
-<section class="cards">
-{{range .Cards}}<div class="card {{.Class}}"><span class="label">{{.Label}}</span>{{if .Text}}<strong class="off">{{.Text}}</strong>{{else}}<strong>{{.Value}}</strong>{{end}}{{if .HasDelta}}<span class="delta{{if gt .Delta 0}} up{{else if lt .Delta 0}} down{{end}}">{{if gt .Delta 0}}▲{{else if lt .Delta 0}}▼{{else}}={{end}} {{signed .Delta}}</span>{{end}}</div>
-{{end}}</section>
-<section>
+{{if .Retention}}<p class="note">Pas d'écart (« — ») : la période précédente dépasse la conservation (données depuis le {{.Retention}}).</p>{{end}}
+{{template "row" .Row "envoi"}}
+<section class="row" id="row-activite">
 <h2>Activité</h2>
-{{if .Empty}}<p class="empty">Aucune activité sur la période.</p>{{end}}
-<svg class="chart" viewBox="0 0 720 160" role="img" aria-label="SMS terminés par {{if eq .Period "7d"}}jour{{else}}heure{{end}}">
-<line class="axis" x1="0" y1="140" x2="720" y2="140"/>
-{{range .Bars}}<g><title>{{.Title}}</title>
-<rect class="bar-sent" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .SentY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .SentH}}"/>
-<rect class="bar-failed" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .FailY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .FailH}}"/>
-<rect class="bar-expired" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .ExpY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .ExpH}}"/>
-{{if .TickShown}}<text class="tick" x="{{printf "%.1f" .X}}" y="155">{{.Tick}}</text>{{end}}</g>
+<div class="panel wide">
+{{if .Chart.Empty}}<p class="empty">Aucune activité sur la période.</p>{{end}}
+<svg class="chart" viewBox="0 0 720 180" role="img" aria-label="SMS terminés par intervalle">
+<line class="axis" x1="0" y1="161" x2="720" y2="161"/>
+{{range .Chart.Series}}<path class="area {{.Class}}" d="{{.Area}}"/><polyline class="line {{.Class}}" points="{{.Line}}"/>
+{{end}}{{range .Chart.Ticks}}<text class="tick" x="{{.X}}" y="176">{{.Label}}</text>
+{{end}}{{range .Chart.Hits}}<rect class="hit" x="{{.X}}" y="0" width="{{.W}}" height="161" tabindex="0"><title>{{.Title}}</title></rect>
 {{end}}</svg>
-<p class="legend"><span class="key sent"></span>envoyés <span class="key failed"></span>en échec <span class="key expired"></span>expirés</p>
-<table class="sr-only"><caption>SMS terminés par tranche</caption>
-<tr><th>Tranche</th><th>Envoyés</th><th>En échec</th><th>Expirés</th></tr>
-{{range .Bars}}<tr><td>{{.Tick}}</td><td>{{.Sent}}</td><td>{{.Failed}}</td><td>{{.Expired}}</td></tr>{{end}}
+<p class="legend"><span class="key sent"></span>envoyés <span class="key failed"></span>échecs <span class="key expired"></span>expirés{{if not .Chart.Empty}} · échelle 0 à {{.Chart.Max}}{{end}}</p>
+<table class="sr-only"><caption>SMS terminés par intervalle</caption>
+<tr><th>Intervalle</th></tr>
+{{range .Chart.Hits}}<tr><td>{{.Title}}</td></tr>{{end}}
 </table>
+</div>
 </section>
+{{template "row" .Row "file"}}
 <div class="columns">
-<section>
-<h2>File d'envoi</h2>
-{{if .Rows}}<table class="queue">
+<section class="panel wide">
+<h3>File d'envoi</h3>
+{{if .Queue.Rows}}<table class="queue">
 <tr><th>Rang</th><th>SMS</th><th>Priorité</th><th>État</th><th>Âge</th><th>Échéance</th></tr>
-{{range .Rows}}<tr><td>{{.Rank}}</td><td>#{{.ID}}</td><td class="prio {{.Priority}}">{{.Priority}}</td><td>{{.State}}</td><td>{{.Age}}</td><td>{{.Deadline}}</td></tr>
+{{range .Queue.Rows}}<tr><td>{{.Rank}}</td><td>#{{.ID}}</td><td class="prio {{.Priority}}">{{.Priority}}</td><td>{{.State}}</td><td>{{.Age}}</td><td>{{.Deadline}}</td></tr>
 {{end}}</table>
-<p class="total">{{.Total}} au total</p>{{else}}<p class="empty">File vide.</p>{{end}}
+<p class="total">{{.Queue.Total}} au total</p>{{else}}<p class="empty">File vide.</p>{{end}}
 </section>
-<section>
-<h2>Derniers événements</h2>
+<section class="panel wide">
+<h3>Derniers événements</h3>
 {{if .Feed}}<ol class="feed">
 {{range .Feed}}<li class="{{.Level}}"><time>{{.Time}}</time> <span class="sym">{{.Symbol}}</span> {{.Label}}{{with .SMS}} <span class="sms">{{.}}</span>{{end}}{{with .Cause}} <span class="cause">{{.}}</span>{{end}}{{with .Source}} <small class="src">{{.}}</small>{{end}}</li>
 {{end}}</ol>{{else}}<p class="empty">Aucun événement depuis le démarrage.</p>{{end}}
 </section>
 </div>
+{{template "row" .Row "reception"}}
+{{template "row" .Row "telephone"}}
+{{template "row" .Row "stockage"}}
 {{end}}

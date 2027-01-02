@@ -26,12 +26,16 @@ const (
 	attrQueue    = "bsms.queue"
 	attrState    = "bsms.sms.state"
 	attrPriority = "bsms.sms.priority"
+	attrPhase    = "bsms.sender.phase"
 
 	metricFinished = "bsms.sms.finished"
 	metricQueued   = "bsms.sms.queued"
 	metricDLQ      = "bsms.sms.dlq"
 	metricRetryIn  = "bsms.sender.retry_in"
 	metricReceived = "bsms.inbox.received"
+	metricSender   = "bsms.sender.state"
+	metricSignal   = "bsms.phone.signal"
+	metricBattery  = "bsms.phone.battery"
 
 	metricBackupLast  = "bsms.backup.last_timestamp"
 	metricBackupFiles = "bsms.backup.files"
@@ -50,6 +54,10 @@ var metrics = []metric{
 		[]string{attrQueue, attrState}},
 	{metricRetryIn, "gauge", "s", "délai avant le prochain essai de connexion au téléphone, 0 sinon",
 		[]string{attrQueue}},
+	{metricSender, "gauge", "{state}", "état de l'envoi : 1 pour la phase actuelle (active, paused, waiting, unreachable, off), 0 sinon",
+		[]string{attrQueue, attrPhase}},
+	{metricSignal, "gauge", "{bar}", "force du signal mobile lue sur le téléphone, de 0 à 5 ; absente tant qu'elle n'est pas lue", nil},
+	{metricBattery, "gauge", "%", "charge de la batterie du téléphone ; absente tant qu'elle n'est pas lue", nil},
 	{metricReceived, "counter", "{sms}", "SMS reçus enregistrés dans la boîte de réception", nil},
 	{metricBackupLast, "gauge", "s", "date Unix de la dernière sauvegarde du dossier des sauvegardes, 0 sans sauvegarde", nil},
 	{metricBackupFiles, "gauge", "{file}", "sauvegardes de la base dans le dossier des sauvegardes", nil},
@@ -148,6 +156,8 @@ func promName(m metric) string {
 		n += "_seconds"
 	case "By":
 		n += "_bytes"
+	case "%":
+		n += "_percent"
 	}
 	if m.Kind == "counter" {
 		n += "_total"
@@ -225,7 +235,62 @@ func (s *apiServer) metricPoints(now time.Time) ([]metricPoint, error) {
 		retry = int(at.Sub(now).Round(time.Second) / time.Second)
 	}
 	points = append(points, metricPoint{metricRetryIn, map[string]string{attrQueue: s.st.queue}, retry})
+	points = append(points, s.phonePoints()...)
 	return append(points, s.st.storagePoints()...), nil
+}
+
+// Phases of the sender as /metrics and the Téléphone row name them.
+var senderPhases = []string{"active", "paused", "waiting", "unreachable", "off"}
+
+// senderPhase groups the phases of live.go in those of senderPhases.
+func senderPhase(p livePhase) string {
+	switch p {
+	case phasePausing:
+		return "paused"
+	case phaseWaiting:
+		return "waiting"
+	case phaseRetrying:
+		return "unreachable"
+	case phaseDisabled, phaseStopping:
+		return "off"
+	}
+	return "active"
+}
+
+// phoneReading is the last reading of the network, nil when unknown: no
+// reader, reading disabled or nothing read yet. The operator is left out.
+func (s *apiServer) phoneReading() *networkState {
+	if s.network == nil {
+		return nil
+	}
+	h := s.network.health()
+	if !h.Enabled || h.State == nil {
+		return nil
+	}
+	n := *h.State
+	n.Operator = ""
+	return &n
+}
+
+// phonePoints are the state of the sender and the last reading of the phone
+// (research R13), the same as the Téléphone row of the dashboard.
+func (s *apiServer) phonePoints() []metricPoint {
+	current := senderPhase(s.serviceState().Phase)
+	var points []metricPoint
+	for _, p := range senderPhases {
+		v := 0
+		if p == current {
+			v = 1
+		}
+		points = append(points, metricPoint{metricSender, map[string]string{attrQueue: s.st.queue, attrPhase: p}, v})
+	}
+	if n := s.phoneReading(); n != nil {
+		points = append(points, metricPoint{metricSignal, nil, n.Signal})
+		if n.Battery != nil {
+			points = append(points, metricPoint{metricBattery, nil, *n.Battery})
+		}
+	}
+	return points
 }
 
 // storagePoints measures the database and the backup folder. A file that
@@ -299,31 +364,99 @@ next:
 	return n
 }
 
-// Periods of the dashboard.
+// period is a span of the dashboard, cut in Count intervals of Step, the
+// last one holding now (research R4).
+type period struct {
+	Name  string
+	Step  time.Duration
+	Count int
+	Label string
+}
+
 const (
 	period24h = "24h"
 	period7d  = "7d"
 )
 
-func parsePeriod(s string) string {
-	if s == period7d {
-		return period7d
+// periods are the spans of the dashboard selector, shortest first.
+var periods = []period{
+	{"5m", time.Second, 300, "5 min"},
+	{"15m", time.Minute, 15, "15 min"},
+	{"1h", time.Minute, 60, "1 h"},
+	{"6h", 10 * time.Minute, 36, "6 h"},
+	{period24h, time.Hour, 24, "24 h"},
+	{period7d, 6 * time.Hour, 28, "7 j"},
+}
+
+// parsePeriod returns the period named s, 24h when unknown.
+func parsePeriod(s string) period {
+	for _, p := range periods {
+		if p.Name == s {
+			return p
+		}
 	}
-	return period24h
+	return parsePeriod(period24h)
+}
+
+// starts returns the start of each interval, oldest first, aligned on the
+// wall clock of now's location: on the second, the minute, a multiple of 10
+// minutes, the hour, or 0, 6, 12 and 18 h whatever the daylight saving time.
+func (p period) starts(now time.Time) []time.Time {
+	y, m, d := now.Date()
+	out := make([]time.Time, p.Count)
+	if p.Step >= 6*time.Hour {
+		h := now.Hour() - now.Hour()%6
+		for i := range out {
+			out[i] = time.Date(y, m, d, h-(p.Count-1-i)*6, 0, 0, 0, now.Location())
+		}
+		return out
+	}
+	last := time.Date(y, m, d, now.Hour(), 0, 0, 0, now.Location())
+	switch {
+	case p.Step < time.Minute:
+		last = now.Truncate(p.Step)
+	case p.Step < time.Hour:
+		step := int(p.Step / time.Minute)
+		last = time.Date(y, m, d, now.Hour(), now.Minute()-now.Minute()%step, 0, 0, now.Location())
+	}
+	for i := range out {
+		out[i] = last.Add(-time.Duration(p.Count-1-i) * p.Step)
+	}
+	return out
+}
+
+// grain is the time unit of the counts of p: the second of fact_message for
+// the live period, the minute of agg_message_minute otherwise (research R13).
+func (p period) grain() time.Duration {
+	if p.Step < time.Minute {
+		return time.Second
+	}
+	return time.Minute
+}
+
+// previous returns the start of the previous period: as many whole grains
+// before from as from to now, the current one included.
+func previous(from, now time.Time, grain time.Duration) time.Time {
+	return from.Add(-now.Truncate(grain).Add(grain).Sub(from))
 }
 
 // countedStates are the final states shown by the dashboard; cancelled is not.
 var countedStates = []string{stateSent, stateRejected, stateUnknown, stateExpired}
 
-// bucket is one bar of the histogram: an hour or a day, in local time.
+// bucket is one interval of a period, in local time.
 type bucket struct {
-	Start                 time.Time
-	Sent, Failed, Expired int
+	Start                            time.Time
+	Sent, Rejected, Unknown, Expired int
+	Received                         int
+	Queued                           int // SMS in the queue at the end of the interval, or now
 }
+
+// Failed is the series of the SMS the phone did not accept.
+func (b bucket) Failed() int { return b.Rejected + b.Unknown }
 
 // activity is what the dashboard shows for a period (data-model.md).
 type activity struct {
-	Period        string
+	Period        period
 	From, To      time.Time
 	Finished      map[string]int
 	Previous      map[string]int // nil when older than the retention
@@ -343,46 +476,52 @@ type activity struct {
 
 // activity computes the dashboard of a period from the database, so that it
 // counts like bsms queue does; loc is the time zone of the bars.
-func (st *store) activity(period string, now time.Time, loc *time.Location) (activity, error) {
-	period = parsePeriod(period)
-	// The figures cover the same time as the bars: from the start of the
-	// first one to now; the previous period has the same length.
-	bs := buckets(period, now.In(loc))
-	a := activity{Period: period, From: bs[0].Start, To: now, Finished: map[string]int{}, Buckets: bs}
+func (st *store) activity(name string, now time.Time, loc *time.Location) (activity, error) {
+	p := parsePeriod(name)
+	// The figures cover the same time as the intervals: from the start of
+	// the first one to now; the previous period has the same length.
+	starts := p.starts(now.In(loc))
+	bs := make([]bucket, len(starts))
+	for i, t := range starts {
+		bs[i].Start = t
+	}
+	a := activity{Period: p, From: bs[0].Start, To: now, Finished: map[string]int{}, Buckets: bs}
 	if st.retention > 0 {
 		a.RetainedSince = now.Add(-st.retention)
 	}
-	prevFrom := a.From.Add(-a.To.Sub(a.From))
+	prevFrom := previous(a.From, now, p.grain())
 	if !prevFrom.Before(a.RetainedSince) {
 		a.Previous = map[string]int{}
 	}
-	if err := st.finishedSince(prevFrom, func(state string, p priority, at time.Time) {
-		if at.After(a.To) {
+	finished := map[[2]string]int{}
+	if err := st.counts(a.Period.grain(), prevFrom, now, func(m minuteCount) {
+		if m.Direction != "out" {
 			return
 		}
-		if at.Before(a.From) {
-			if a.Previous != nil && !at.Before(prevFrom) {
-				a.Previous[state]++
+		if m.At.Before(a.From) {
+			if a.Previous != nil {
+				a.Previous[m.State] += m.Messages
 			}
 			return
 		}
-		a.Points = append(a.Points, metricPoint{metricFinished,
-			map[string]string{attrQueue: st.queue, attrState: state, attrPriority: p.String()}, 1})
-		for i := len(a.Buckets) - 1; i >= 0; i-- {
-			if b := &a.Buckets[i]; !at.Before(b.Start) {
-				switch state {
-				case stateSent:
-					b.Sent++
-				case stateExpired:
-					b.Expired++
-				default:
-					b.Failed++
-				}
-				break
-			}
+		finished[[2]string{m.State, m.Priority}] += m.Messages
+		b := a.bucket(m.At)
+		switch m.State {
+		case stateSent:
+			b.Sent += m.Messages
+		case stateRejected:
+			b.Rejected += m.Messages
+		case stateUnknown:
+			b.Unknown += m.Messages
+		case stateExpired:
+			b.Expired += m.Messages
 		}
 	}); err != nil {
 		return a, err
+	}
+	for k, n := range finished {
+		a.Points = append(a.Points, metricPoint{metricFinished,
+			map[string]string{attrQueue: st.queue, attrState: k[0], attrPriority: k[1]}, n})
 	}
 	queued, err := st.queuedCounts()
 	if err != nil {
@@ -403,7 +542,10 @@ func (st *store) activity(period string, now time.Time, loc *time.Location) (act
 	a.Pending = sumPoints(a.Points, metricQueued, map[string]string{attrState: statePending})
 	a.Sending = sumPoints(a.Points, metricQueued, map[string]string{attrState: stateSending})
 	a.DLQ = sumPoints(a.Points, metricDLQ, nil)
-	if err := st.receivedActivity(&a, prevFrom); err != nil {
+	if err := st.receivedActivity(&a, prevFrom, now); err != nil {
+		return a, err
+	}
+	if err := st.queueDepth(&a); err != nil {
 		return a, err
 	}
 	if a.Previous != nil {
@@ -415,66 +557,168 @@ func (st *store) activity(period string, now time.Time, loc *time.Location) (act
 	return a, nil
 }
 
-func (st *store) receivedActivity(a *activity, prevFrom time.Time) error {
+// bucket returns the interval holding t (the first one if t is before it).
+func (a *activity) bucket(t time.Time) *bucket { return &a.Buckets[a.index(t)] }
+
+func (a *activity) index(t time.Time) int {
+	for i := len(a.Buckets) - 1; i > 0; i-- {
+		if !t.Before(a.Buckets[i].Start) {
+			return i
+		}
+	}
+	return 0
+}
+
+func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
 	c, err := st.inboxConfig()
 	if err != nil || !c.Enabled {
 		return err
 	}
 	a.InboxEnabled = true
-	if a.Received, err = st.countReceived(a.From, a.To); err != nil {
+	keepPrev := c.Retention == 0 || !prevFrom.Before(a.To.Add(-c.Retention))
+	prev := 0
+	if err := st.counts(a.Period.grain(), prevFrom, now, func(m minuteCount) {
+		switch {
+		case m.Direction != "in":
+		case m.At.Before(a.From):
+			prev += m.Messages
+		default:
+			a.Received += m.Messages
+			a.bucket(m.At).Received += m.Messages
+		}
+	}); err != nil {
 		return err
 	}
-	if c.Retention != 0 && prevFrom.Before(a.To.Add(-c.Retention)) {
-		return nil
+	if keepPrev {
+		delta := a.Received - prev
+		a.ReceivedDelta = &delta
 	}
-	prev, err := st.countReceived(prevFrom, a.From)
-	if err != nil {
-		return err
-	}
-	delta := a.Received - prev
-	a.ReceivedDelta = &delta
 	return nil
 }
 
-// buckets returns the empty bars of a period, oldest first: the 24 hours up
-// to the current one, or the 7 days up to today.
-func buckets(period string, now time.Time) []bucket {
-	y, m, d := now.Date()
-	if period == period7d {
-		bs := make([]bucket, 7)
-		for i := range bs {
-			bs[i].Start = time.Date(y, m, d-6+i, 0, 0, 0, 0, now.Location())
+// queueDepth fills Queued: each entry and exit of the period up to the end
+// of each interval, from agg_queue_minute, the depth before the period being
+// the current one (pending + sending) minus these moves (research R5). The live period reads the seconds of fact_message after the
+// minute of its start: an SMS that entered or left since has at_utc there.
+func (st *store) queueDepth(a *activity) error {
+	const minute = "2006-01-02T15:04:00Z"
+	since := a.From.UTC().Truncate(time.Minute)
+	// The depth is walked back from the current one, so that only the rows
+	// of the period are read (SC-004).
+	var now int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sms WHERE queue = ? AND state IN ('pending', 'sending')`,
+		st.queue).Scan(&now); err != nil {
+		return err
+	}
+	base := 0
+	moves := make([]int, len(a.Buckets))
+	move := func(t time.Time, n int) {
+		if t.Before(a.From) {
+			base += n
+			return
 		}
-		return bs
+		moves[a.index(t)] += n
 	}
-	hour := time.Date(y, m, d, now.Hour(), 0, 0, 0, now.Location())
-	bs := make([]bucket, 24)
-	for i := range bs {
-		bs[i].Start = hour.Add(time.Duration(i-23) * time.Hour)
+	if a.Period.grain() == time.Minute {
+		rows, err := st.db.Query(`SELECT minute_utc, sum(enqueued - finished) FROM agg_queue_minute
+			WHERE queue = ? AND minute_utc >= ? GROUP BY 1`, st.queue, since.Format(minute))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var at string
+			var n int
+			if err := rows.Scan(&at, &n); err != nil {
+				return err
+			}
+			t, err := time.Parse(minute, at)
+			if err != nil {
+				return err
+			}
+			move(t, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	} else {
+		const second = "2006-01-02 15:04:05"
+		rows, err := st.db.Query(`SELECT enqueued_utc, coalesce(finished_utc, '') FROM fact_message
+			WHERE at_utc >= ? AND direction = 'out' AND queue = ?`, since.Format(second), st.queue)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var in, out string
+			if err := rows.Scan(&in, &out); err != nil {
+				return err
+			}
+			for i, at := range []string{in, out} {
+				if at == "" {
+					continue
+				}
+				t, err := time.Parse(second, at)
+				if err != nil {
+					return err
+				}
+				if !t.Before(since) {
+					move(t, 1-2*i)
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 	}
-	return bs
+	moved := base
+	for _, n := range moves {
+		moved += n
+	}
+	base += now - moved
+	for i := range a.Buckets {
+		base += moves[i]
+		a.Buckets[i].Queued = base
+	}
+	return nil
 }
 
-// finishedSince calls fn for each SMS of the queue finished since from, in a
-// counted state.
-func (st *store) finishedSince(from time.Time, fn func(state string, p priority, at time.Time)) error {
-	rows, err := st.db.Query(`SELECT state, priority, finished_at FROM sms WHERE queue = ?
-		AND state IN ('sent', 'rejected', 'unknown', 'expired') AND finished_at >= ?`, st.queue, ts(from))
+// minuteCount is a count of a grain, summed over queue and origin.
+type minuteCount struct {
+	At                         time.Time
+	Direction, State, Priority string
+	Messages                   int
+}
+
+// counts calls fn for each grain from from to now, SMS finished in a counted
+// state of the queue or received: minutes of agg_message_minute (research
+// R12), or seconds of fact_message for the live period (research R13).
+func (st *store) counts(grain time.Duration, from, now time.Time, fn func(minuteCount)) error {
+	q, layout := `SELECT minute_utc, direction, state, coalesce(priority, ''), sum(messages)
+		FROM agg_message_minute
+		WHERE minute_utc >= ? AND minute_utc <= ?`, "2006-01-02T15:04:00Z"
+	if grain < time.Minute {
+		q, layout = `SELECT at_utc, direction, state, coalesce(priority, ''), count(*)
+		FROM fact_message
+		WHERE at_utc >= ? AND at_utc <= ?`, "2006-01-02 15:04:05"
+	}
+	rows, err := st.db.Query(q+`
+			AND (direction = 'in' OR (queue = ? AND state IN ('sent', 'rejected', 'unknown', 'expired')))
+		GROUP BY 1, 2, 3, 4`, from.UTC().Format(layout), now.UTC().Format(layout), st.queue)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var state, at string
-		var p priority
-		if err := rows.Scan(&state, &p, &at); err != nil {
+		var m minuteCount
+		var at string
+		if err := rows.Scan(&at, &m.Direction, &m.State, &m.Priority, &m.Messages); err != nil {
 			return err
 		}
-		t, err := parseTS(at)
-		if err != nil {
+		if m.At, err = time.Parse(layout, at); err != nil {
 			return err
 		}
-		fn(state, p, t.Time)
+		fn(m)
 	}
 	return rows.Err()
 }

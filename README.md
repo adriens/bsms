@@ -127,11 +127,26 @@ reconnaître le modem (pilotes `option` ou `cdc_acm`).
 |---|---|
 | Debian, Ubuntu | `sudo apt install bluez bluez-obexd` |
 | Fedora | `sudo dnf install bluez bluez-obexd` |
-| Arch | `sudo pacman -S bluez bluez-utils` (obexd est dans `bluez`) |
+| Arch, Manjaro, EndeavourOS | `sudo pacman -S bluez bluez-utils bluez-obex` (obexd est un paquet à part) |
+| SteamOS (Steam Deck) | système en lecture seule : obexd dans un conteneur [distrobox](https://distrobox.it) (voir ci-dessous) |
 | NixOS | `hardware.bluetooth.enable = true;` dans `configuration.nix` |
 
 Puis `sudo systemctl enable --now bluetooth`. Le service utilisateur `obex`
 démarre à la demande ; `systemctl --user status obex` permet de le vérifier.
+
+Sur le Steam Deck (mode Bureau), `pacman` demande de déverrouiller le système,
+ce que chaque mise à jour annule. Piste sans toucher au système, encore à
+valider (#92) : obexd dans un conteneur distrobox, qui partage la session D-Bus
+de l'hôte.
+
+```sh
+distrobox create -n obex -i archlinux
+distrobox enter obex -- sudo pacman -S --noconfirm bluez-obex
+distrobox enter obex -- /usr/lib/bluetooth/obexd -n &
+```
+
+Le Deck convient à un usage ponctuel ; comme passerelle permanente, la veille
+coupe le Bluetooth et `serve` (reprise au réveil).
 
 ### 2. Lancer l'assistant `bsms setup`
 
@@ -516,7 +531,9 @@ Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
 `bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
 `.deb`, `.rpm`, Arch, Nix et Homebrew installent déjà les scripts (avec Homebrew et zsh,
 ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
-`compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
+`compinit`). Si zsh ne complète pas une commande récente après une mise à jour
+(Tab ne fait qu'émettre un bip), son cache est périmé : `rm -f ~/.zcompdump*; exec zsh`.
+Les journaux (`--verbose`, `queue poll --watch`) n'affichent
 jamais d'alias ni de numéro.
 
 ## File d'attente

@@ -298,6 +298,7 @@ bsms setup                                # installation guidée et appairage
 bsms setup --service                      # puis lance bsms serve en service utilisateur
 bsms devices                              # téléphones compatibles
 bsms check                                # teste l'accès, sans rien envoyer
+bsms network                              # réseau et batterie du téléphone, sans serve
 bsms send +687XXXXXX "hello"              # numéro local ou international
 bsms send +33639980001 "Bonjour"          # tout pays, au format international
 bsms send "+44 7700 900001" "Hello"       # espaces, points, tirets, () acceptés
@@ -955,6 +956,17 @@ audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
   (premier relevé), `network_lost`, `network_back`, `network_changed`
   (opérateur, itinérance, signal stable sur deux relevés), `battery_low`
   (réarmé à seuil + 10 %), `network_unavailable` (une fois par cause).
+- **`bsms network`** fait le même relevé une seule fois, sans `bsms serve`, puis
+  rend la main (`--json` : `{"device":…,"network":{"service","signal","roaming",
+  "operator","battery","at"}}`). Il attend un envoi ou une relève en cours, même
+  d'un `bsms serve`, et consigne le résultat au journal (`network_state`, ou
+  `network_unavailable` en cas d'échec) : `bsms about`, l'API et le tableau de
+  bord le voient ensuite. Codes : 0 relevé fait, 1 échec.
+
+  ```text
+  AA:BB:CC:DD:EE:FF : Démo Télécom · signal 3/4 · batterie 76 %
+  ```
+
 - **`bsms about`** affiche le dernier état consigné, sans contacter le
   téléphone (« ancien » au-delà de trois périodes), et la pile audio ;
   **`/health`** donne `network` (`enabled`, `last_read`, `last_error`, `state`).

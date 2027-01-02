@@ -120,7 +120,18 @@ bsms events --json --level warn --since 24h
 bsms about --json                           # version, système, Bluetooth, téléphone, file, service
 bsms devices --json                         # téléphones appairés compatibles
 bsms check --json                           # teste l'accès aux messages, sans rien envoyer
+bsms network --json                         # relève réseau et batterie maintenant (.network.battery)
 ```
+
+**Sans `bsms serve`, faire un relevé ponctuel, jamais lancer `serve`.** Une information
+que `serve` tient à jour se relève une fois à la demande, et reste ensuite visible
+partout (`about`, journal, API) :
+
+| Information | Relevé ponctuel |
+|---|---|
+| Batterie, signal, opérateur, itinérance | `bsms network --json` |
+| Nouveaux SMS reçus | `bsms inbox fetch --json` |
+| Envoi de la file en attente | `bsms queue poll --json` |
 
 Sauvegarde de la base (contacts, historique, files, réglages), même pendant `bsms serve` :
 

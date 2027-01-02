@@ -303,6 +303,11 @@ func (st *store) migrate() error {
 	if err != nil {
 		return err
 	}
+	if backup == "" {
+		if err := st.backupBeforeMigration(); err != nil {
+			return err
+		}
+	}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err

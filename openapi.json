@@ -1394,7 +1394,9 @@
           "mesh_replies_off",
           "mesh_stop_refused",
           "mesh_trusted",
-          "mesh_untrusted"
+          "mesh_untrusted",
+          "backup_done",
+          "restore_done"
         ]
       },
       "EventLevel": {

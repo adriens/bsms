@@ -122,6 +122,12 @@ bsms devices --json                         # téléphones appairés compatibles
 bsms check --json                           # teste l'accès aux messages, sans rien envoyer
 ```
 
+Sauvegarde de la base (contacts, historique, files, réglages), même pendant `bsms serve` :
+
+```bash
+bsms backup --json                          # {"file":"…/bsms-AAAAMMJJ-HHMMSS.db","size":…,"removed":[…]}
+```
+
 En cas de problème : `bsms about`, puis `bsms check`. Si le téléphone n'est pas prêt,
 conseiller `bsms setup` (assistant interactif, à lancer par l'utilisateur lui-même).
 
@@ -143,6 +149,6 @@ Un SMS commençant par `mesh:stop` les coupe.
 - Lancer `bsms setup`, `bsms console` ou `bsms serve` : interactifs ou permanents,
   ils sont pour l'utilisateur.
 - Lancer `queue delete`, `queue purge`, `inbox purge`, `config set`, `mesh trust`,
-  `mesh allow` ou `mesh on` sans demande explicite : effacement, changement de
-  réglage ou de confiance.
+  `mesh allow`, `mesh on` ou `bsms restore <fichier>` sans demande explicite :
+  effacement, remplacement de la base, changement de réglage ou de confiance.
 - Lire ou afficher `api.password`.

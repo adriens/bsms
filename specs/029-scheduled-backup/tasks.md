@@ -20,7 +20,7 @@ Rien à initialiser : paquet `main` existant, aucune dépendance.
 
 - [ ] T001 Ajouter les tags de copie (`auto`, `avant-migration`, `avant-restauration`, préfixe `version-`) en constantes, une fonction `versionTag(old, new)` (minuscules, tout caractère hors `[a-z0-9]` → `-`, ancienne vide → `inconnue`, research.md R7) et une fonction qui donne la nature d'une copie depuis son nom, dans backup.go
 - [ ] T002 Séparer la rotation dans `rotateBackups` : `backup.keep` ne compte que les copies sans tag, `auto` et `avant-restauration` ; les copies `version-…` et `avant-migration` sont gardées à 5 (les plus récentes), research.md R7, data-model.md `backup.keep`.Portée, dans backup.go
-- [ ] T003 Passer `defaultBackupKeep` de 10 à 56 (data-model.md `backup.keep`.Défaut) dans backup.go ; adapter l'aide de `backup.keep` dans contacts_cli.go et les repli de metrics.go
+- [ ] T003 Passer `defaultBackupKeep` de 10 à 56 (data-model.md `backup.keep`.Défaut) dans backup.go ; adapter l'aide de `backup.keep` dans contacts_cli.go et les replis de metrics.go
 - [ ] T004 Ajouter l'événement `backup_failed` (niveau erreur) à `eventNames` et `eventKinds` dans journal.go, et son rendu dans logs.go (data-model.md Événements.`backup_failed`)
 - [ ] T005 [P] Tests de T001–T003 dans backup_test.go : `versionTag` (`0.42.0` → `0-42-0`, vide → `inconnue`, `v1.0-rc1`), noms reconnus par `listBackups`, rotation 56 ordinaires + 5 de version/migration, aucune copie de version supprimée par `backup.keep`
 

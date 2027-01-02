@@ -3,6 +3,13 @@
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
 [![Téléchargements](https://img.shields.io/github/downloads/adriens/bsms/total?logo=github&label=t%C3%A9l%C3%A9chargements)](https://github.com/adriens/bsms/releases)
 [![Téléchargements de la dernière version](https://img.shields.io/github/downloads/adriens/bsms/latest/total?logo=github&label=derni%C3%A8re%20version)](https://github.com/adriens/bsms/releases/latest)
+[![Téléchargements .deb](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Fdeb.json)](https://github.com/adriens/bsms/releases/latest)
+[![Téléchargements .rpm](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Frpm.json)](https://github.com/adriens/bsms/releases/latest)
+[![Téléchargements Arch](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Farch.json)](https://github.com/adriens/bsms/releases/latest)
+[![Téléchargements Homebrew](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Fhomebrew.json)](https://github.com/adriens/homebrew-tap)
+[![Téléchargements Nix](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Fnix.json)](https://github.com/adriens/nur-packages)
+[![Téléchargements AUR](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Faur.json)](https://github.com/adriens/bsms/issues/116)
+[![Téléchargements archive .tar.gz](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fadriens%2Fbsms%2Fbadges%2Farchive.json)](https://github.com/adriens/bsms/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/adriens/bsms/badge)](https://scorecard.dev/viewer/?uri=github.com/adriens/bsms)
 [![Nix (NUR)](https://img.shields.io/badge/Nix-NUR-5277C3?logo=nixos&logoColor=white)](https://github.com/adriens/nur-packages)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
@@ -100,6 +107,11 @@ Depuis les sources (Go et [go-task](https://taskfile.dev)) :
 ```bash
 task install        # ou : task build → bin/bsms
 ```
+
+Homebrew, Nix et l'AUR téléchargent chacun leur propre archive
+(`bsms_brew_…`, `bsms_nix_…`, `bsms_aur_…`, même contenu) : les badges en tête
+comptent ainsi les téléchargements par canal (`scripts/downloads.py`, mis à jour
+chaque jour). Avant la v0.37.0, ces canaux sont comptés dans « archive ».
 
 ### Windows : WSL2 et modem USB
 

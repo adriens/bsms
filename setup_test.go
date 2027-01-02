@@ -351,6 +351,8 @@ func TestSetupService(t *testing.T) {
 	var enabled int
 	var fail error
 	probes.enableServe = func(context.Context) error { enabled++; return fail }
+	var lingerFail error
+	probes.enableLinger = func(context.Context) error { return lingerFail }
 
 	out, _, code := e.run(setupPhone(readyBT()), nil, "setup", "--service")
 	if code != 0 || enabled != 1 || !strings.Contains(out, "bsms serve tourne en arrière-plan") ||
@@ -358,14 +360,25 @@ func TestSetupService(t *testing.T) {
 		t.Errorf("activé : code %d, %d appel(s) :\n%s", code, enabled, out)
 	}
 	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
-	if m := decode(t, out); code != 0 || m["service"] != serviceEnabled || enabled != 2 {
+	if m := decode(t, out); code != 0 || m["service"] != serviceEnabled || m["linger"] != serviceEnabled || enabled != 2 {
 		t.Errorf("JSON activé : code %d, %v", code, m)
 	}
+	// A refused linger keeps the service and exit code 0, and says how.
+	lingerFail = errors.New("Access denied")
+	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--service")
+	if code != 0 || !strings.Contains(out, "Démarrage sans session refusé (Access denied)") || !strings.Contains(out, "loginctl enable-linger") {
+		t.Errorf("linger refusé : code %d :\n%s", code, out)
+	}
+	out, _, _ = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
+	if m := decode(t, out); m["linger"] != serviceFailed {
+		t.Errorf("JSON linger refusé : %v", m)
+	}
+	enabled, lingerFail = 2, nil // the two runs above count no more
 
 	bt := readyBT()
 	bt.st.Powered = false
 	out, _, code = e.run(setupPhone(bt), nil, "setup", "--service", "--json")
-	if m := decode(t, out); code != 1 || m["service"] != nil || enabled != 2 {
+	if m := decode(t, out); code != 1 || m["service"] != nil || m["linger"] != nil || enabled != 2 {
 		t.Errorf("incomplet : code %d, %d appel(s), %v", code, enabled, m)
 	}
 

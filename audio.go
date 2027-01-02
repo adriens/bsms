@@ -244,3 +244,16 @@ func enableServeUnit(ctx context.Context) error {
 	}
 	return err
 }
+
+// enableLinger keeps the user's systemd manager running without a session,
+// from boot on (loginctl enable-linger, allowed to oneself by polkit on most
+// distributions).
+func enableLinger(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "loginctl", "enable-linger").CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+	}
+	return err
+}

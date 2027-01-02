@@ -128,6 +128,10 @@ type setupReport struct {
 	// Service is the outcome of --service: enabled, unit-missing,
 	// no-systemd or failed.
 	Service string `json:"service,omitempty"`
+	// Linger tells whether the service also runs without a session, from
+	// boot on: enabled or failed (--service only).
+	Linger    string `json:"linger,omitempty"`
+	lingerErr error
 
 	number        string // of the phone, for the closing hint only: never in JSON
 	numberMissing bool   // the number question was skipped (terminal only)
@@ -187,6 +191,8 @@ func newSetupCmd(a *app) *cobra.Command {
 			"et à chaque session (systemctl --user enable --now bsms-serve, sans sudo), y compris hors\n" +
 			"terminal. L'unité bsms-serve.service doit être installée (paquets .deb, .rpm, Arch, Nix) ;\n" +
 			"sinon il explique comment faire. Installation incomplète : rien n'est lancé.\n" +
+			"Il active aussi le démarrage sans session (loginctl enable-linger) : le service tourne\n" +
+			"dès le démarrage, même sans connexion ; un refus est seulement signalé.\n" +
 			"Codes de sortie : 0 installation complète, 1 incomplète, abandon ou service non lancé, 2 usage.",
 		Example: "  bsms setup\n" +
 			"  bsms setup --service\n" +
@@ -1184,6 +1190,14 @@ func enableServeService(ctx context.Context, rep *setupReport) error {
 		return fmt.Errorf("service non lancé : %s : %w", setupServeCmd, err)
 	}
 	rep.Service = serviceEnabled
+	// Without linger, the service stops with the last session and waits
+	// for a login after a reboot; a refusal is only reported.
+	rep.Linger = serviceEnabled
+	if probes.enableLinger == nil {
+		rep.Linger, rep.lingerErr = serviceFailed, errors.New("loginctl introuvable")
+	} else if err := probes.enableLinger(ctx); err != nil {
+		rep.Linger, rep.lingerErr = serviceFailed, err
+	}
 	return nil
 }
 
@@ -1273,6 +1287,13 @@ func writeSetupNext(w io.Writer, d display, r setupReport, t testOutcome) {
 	if r.Service == serviceEnabled {
 		printHuman(w, humanStyles(w).success.Render("✓ bsms serve tourne en arrière-plan ("+setupServeUnit+", relancé à chaque session)"))
 		printHuman(w, "  journalctl --user -u bsms-serve -f     # son journal")
+		if r.Linger == serviceEnabled {
+			printHuman(w, humanStyles(w).success.Render("✓ Démarrage sans session : le service tourne dès le démarrage, même sans connexion"))
+		} else {
+			printHuman(w, "! Démarrage sans session refusé ("+r.lingerErr.Error()+") : le service attendra une")
+			printHuman(w, "  connexion après un redémarrage. Un administrateur peut l'autoriser :")
+			printHuman(w, "  loginctl enable-linger "+cmpOr(os.Getenv("USER"), "<utilisateur>"))
+		}
 	}
 	for _, n := range r.Next {
 		switch {

@@ -219,6 +219,7 @@ type aboutProbes struct {
 	restartAudio func(ctx context.Context) error
 	zoneCountry  func() string                   // country of the time zone, for bsms setup
 	enableServe  func(ctx context.Context) error // bsms setup --service
+	enableLinger func(ctx context.Context) error // idem, start without a session
 }
 
 var probes = aboutProbes{
@@ -250,6 +251,7 @@ var probes = aboutProbes{
 	restartAudio: restartWireplumber,
 	zoneCountry:  zoneCountry,
 	enableServe:  enableServeUnit,
+	enableLinger: enableLinger,
 }
 
 // collectSnapshot reads every domain in parallel, within probes.timeout: a

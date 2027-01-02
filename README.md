@@ -1066,13 +1066,28 @@ introuvable, rien n'est lancé : le message dit quoi faire (code 1) ; avec
 `--json`, le champ `service` vaut `enabled`, `unit-missing`, `no-systemd` ou
 `failed`.
 
+Résilience :
+
+- **Sans session** : `--service` active aussi `loginctl enable-linger` (sans
+  sudo, polkit l'autorise à soi-même sur la plupart des distributions). Le
+  service tourne alors dès le démarrage, même sans connexion, et survit à la
+  fermeture de session. Si c'est refusé, l'installation reste valide (champ
+  `linger` : `failed`) : le service attend une connexion après un
+  redémarrage, et un administrateur peut lancer
+  `loginctl enable-linger <utilisateur>`.
+- **Arrêt ou plantage** : l'unité relance `bsms serve` après 5 s
+  (`Restart=always`), sauf sur erreur d'usage ou de configuration (code 2).
+- **Mise en veille** : au réveil, `serve` retente la connexion au téléphone
+  (voir `bsms.sender.retry_in`).
+
 `~/.config/bsms/serve.env` est facultatif : inutile avec un seul téléphone
 appairé, il ne sert qu'à choisir le téléphone quand il y en a plusieurs
 (`echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env`).
 
 Avec Nix, l'unité est fournie par la recette. Sous NixOS, dans
 `configuration.nix` : `systemd.packages = [ bsms ];` (le paquet du dépôt
-`nur-packages`). Ailleurs :
+`nur-packages`), et `users.users.<utilisateur>.linger = true;` pour démarrer
+sans session. Ailleurs :
 
 ```bash
 systemctl --user link ~/.nix-profile/lib/systemd/user/bsms-serve.service

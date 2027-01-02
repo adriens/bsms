@@ -115,12 +115,19 @@ conseiller `bsms setup` (assistant interactif, à lancer par l'utilisateur lui-m
 ```bash
 bsms mesh send --channel <canal> --dry-run "texte"   # découpage, rien en file
 bsms mesh send --channel <canal> "texte"             # après confirmation
+bsms mesh status --json                              # transfert, réponses, nœud de confiance, plafonds
+bsms events --name 'mesh_*' --json                   # accusés, refus, réponses (jamais de texte)
 ```
+
+Les réponses par SMS depuis l'appli Meshtastic (`mesh trust`, `mesh allow`,
+`mesh on --replies`) touchent à la sécurité : l'utilisateur les règle lui-même.
+Un SMS commençant par `mesh:stop` les coupe.
 
 ## À ne pas faire
 
 - Lancer `bsms setup`, `bsms console` ou `bsms serve` : interactifs ou permanents,
   ils sont pour l'utilisateur.
-- Lancer `queue delete`, `queue purge`, `inbox purge` ou `config set` sans demande
-  explicite : effacement ou changement de réglage.
+- Lancer `queue delete`, `queue purge`, `inbox purge`, `config set`, `mesh trust`,
+  `mesh allow` ou `mesh on` sans demande explicite : effacement, changement de
+  réglage ou de confiance.
 - Lire ou afficher `api.password`.

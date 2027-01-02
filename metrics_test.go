@@ -414,3 +414,58 @@ func TestActivity5m(t *testing.T) {
 		t.Errorf("série %v, SQL %v, envoyés %d (précédente %d)", got, want, a.Finished[stateSent], a.Previous[stateSent])
 	}
 }
+
+// TestQueueDepth follows the depth of the queue at the end of each interval,
+// by minute (agg_queue_minute) and by second (fact_message) (research R5).
+func TestQueueDepth(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	now := e.clock.now().Add(20 * time.Second) // 22:30:20Z
+	at := func(hm string) time.Time {
+		t, _ := time.Parse("15:04:05", hm)
+		return time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	}
+	sms := func(state, in, out string) {
+		t.Helper()
+		m, err := st.enqueue("+687000001", "texte de test", "gsm7", 1, low, now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fin any
+		if out != "" {
+			fin = ts(at(out))
+		}
+		if _, err := st.db.Exec(`UPDATE sms SET state = ?, enqueued_at = ?, finished_at = ? WHERE id = ?`,
+			state, ts(at(in)), fin, m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sms(statePending, "20:30:00", "")
+	sms(stateRejected, "19:30:00", "21:40:00")
+	sms(stateSent, "22:00:20", "22:20:20")
+	sms(stateCancelled, "22:10:20", "22:28:20")
+	sms(stateSent, "22:25:05", "22:25:10")
+	sms(stateSending, "22:29:40", "")
+
+	for _, c := range []struct {
+		period string
+		want   map[int]int
+	}{
+		{"1h", map[int]int{0: 2, 8: 2, 9: 1, 29: 2, 39: 3, 49: 2, 57: 1, 58: 2, 59: 2}},
+		{"5m", map[int]int{0: 2, 178: 2, 179: 1, 258: 1, 259: 2, 299: 2}},
+	} {
+		a, err := st.activity(c.period, now, noumea(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range c.want {
+			if got := a.Buckets[i].Queued; got != n {
+				t.Errorf("%s, intervalle %d (%s) : %d en file, attendu %d", c.period, i,
+					a.Buckets[i].Start.UTC().Format("15:04:05"), got, n)
+			}
+		}
+		if last := a.Buckets[len(a.Buckets)-1].Queued; last != a.Pending+a.Sending {
+			t.Errorf("%s : dernière valeur %d, file actuelle %d", c.period, last, a.Pending+a.Sending)
+		}
+	}
+}

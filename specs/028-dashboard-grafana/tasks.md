@@ -55,13 +55,13 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 - [ ] T013 [P] [US1] Tests dans `web_test.go` : rangées et IDs dans l'ordre (data-model.md `row`, `panel.ID`), titres « Nom · P », textes d'infobulle mot pour mot (contracts/panels.md), `unknown` en `alert` dès 1 et `rejected` neutre (FR-009), `dlq` en alerte ≥ 1, « réception désactivée » en `off` (FR-011), « — » quand la période précédente précède l'historique
 - [ ] T014 [P] [US1] Test de cohérence dans `metrics_test.go` : pour les 6 périodes, mêmes SMS fictifs finis : panneaux = `finished` du JSON = requête SQL sur `fact_message` ; différence des compteurs `/metrics` avant/après = nombres affichés ; en attente et DLQ = `bsms queue` = `/metrics` (SC-005)
-- [ ] T015 [P] [US1] Test de courbe de la file dans `metrics_test.go` : SMS mis en file, envoyés, annulés et en DLQ à cheval sur les intervalles ; dernière valeur = `pending + sending` (data-model.md `bucket.Queued`, research R5, via `agg_queue_minute`)
+- [X] T015 [P] [US1] Test de courbe de la file dans `metrics_test.go` : SMS mis en file, envoyés, annulés et en DLQ à cheval sur les intervalles ; dernière valeur = `pending + sending` (data-model.md `bucket.Queued`, research R5, via `agg_queue_minute`)
 - [ ] T016 [P] [US1] Test du panneau Téléphone dans `web_test.go` : phases `live.go` → libellés (contracts/panels.md `sender`), signal 0–5 → 0–4 barres, batterie sous `network.battery_low` en alerte, « inconnu » si `network` nil, opérateur jamais présent dans le HTML (FR-012, FR-002)
 
 ### Implementation (US1)
 
 - [X] T017 [US1] Reçus par intervalle dans `metrics.go` : même requête `agg_message_minute` (`direction = 'in'`) qui remplace `receivedActivity` sur `inbox`, reportée dans data-model.md `bucket.Received` (0 si réception coupée)
-- [ ] T018 [US1] Courbe de la file dans `metrics.go` : deux requêtes sur `agg_queue_minute` (research R5) remplissant data-model.md `bucket.Queued` ; T015 vert
+- [X] T018 [US1] Courbe de la file dans `metrics.go` : deux requêtes sur `agg_queue_minute` (research R5) remplissant data-model.md `bucket.Queued` ; T015 vert
 - [ ] T019 [US1] Construire les rangées Envoi, File et événements (panneaux `queue`, `dlq` avec jauge), Réception dans `web.go` (`dashboardData` → `Rows`) avec `Help` de contracts/panels.md et niveaux ; T013, T014 verts
 - [ ] T020 [US1] Rangée Téléphone dans `web.go` : `serviceState` + `s.network.health()` (nil accepté) + `networkConfig().BatteryLow`, sans lire l'opérateur (research R9) ; T016 vert
 - [ ] T021 [US1] Gabarit `web/ui/live.html` : rangées titrées, panneaux via le partiel de T012, jauge file/DLQ en SVG, file (100 premiers + total) et 50 derniers événements dans le nouveau style (FR-020)

@@ -383,6 +383,7 @@ type bucket struct {
 	Start                            time.Time
 	Sent, Rejected, Unknown, Expired int
 	Received                         int
+	Queued                           int // SMS in the queue at the end of the interval, or now
 }
 
 // Failed is the series of the SMS the phone did not accept.
@@ -479,6 +480,9 @@ func (st *store) activity(name string, now time.Time, loc *time.Location) (activ
 	if err := st.receivedActivity(&a, prevFrom, now); err != nil {
 		return a, err
 	}
+	if err := st.queueDepth(&a); err != nil {
+		return a, err
+	}
 	if a.Previous != nil {
 		a.Delta = map[string]int{}
 		for _, s := range countedStates {
@@ -489,13 +493,15 @@ func (st *store) activity(name string, now time.Time, loc *time.Location) (activ
 }
 
 // bucket returns the interval holding t (the first one if t is before it).
-func (a *activity) bucket(t time.Time) *bucket {
+func (a *activity) bucket(t time.Time) *bucket { return &a.Buckets[a.index(t)] }
+
+func (a *activity) index(t time.Time) int {
 	for i := len(a.Buckets) - 1; i > 0; i-- {
 		if !t.Before(a.Buckets[i].Start) {
-			return &a.Buckets[i]
+			return i
 		}
 	}
-	return &a.Buckets[0]
+	return 0
 }
 
 func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
@@ -521,6 +527,85 @@ func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
 	if keepPrev {
 		delta := a.Received - prev
 		a.ReceivedDelta = &delta
+	}
+	return nil
+}
+
+// queueDepth fills Queued: the depth before the period, from
+// agg_queue_minute, then each entry and exit up to the end of each interval
+// (research R5). The live period reads the seconds of fact_message after the
+// minute of its start: an SMS that entered or left since has at_utc there.
+func (st *store) queueDepth(a *activity) error {
+	const minute = "2006-01-02T15:04:00Z"
+	since := a.From.UTC().Truncate(time.Minute)
+	var base int
+	if err := st.db.QueryRow(`SELECT coalesce(sum(enqueued - finished), 0) FROM agg_queue_minute
+		WHERE queue = ? AND minute_utc < ?`, st.queue, since.Format(minute)).Scan(&base); err != nil {
+		return err
+	}
+	moves := make([]int, len(a.Buckets))
+	move := func(t time.Time, n int) {
+		if t.Before(a.From) {
+			base += n
+			return
+		}
+		moves[a.index(t)] += n
+	}
+	if a.Period.grain() == time.Minute {
+		rows, err := st.db.Query(`SELECT minute_utc, sum(enqueued - finished) FROM agg_queue_minute
+			WHERE queue = ? AND minute_utc >= ? GROUP BY 1`, st.queue, since.Format(minute))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var at string
+			var n int
+			if err := rows.Scan(&at, &n); err != nil {
+				return err
+			}
+			t, err := time.Parse(minute, at)
+			if err != nil {
+				return err
+			}
+			move(t, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	} else {
+		const second = "2006-01-02 15:04:05"
+		rows, err := st.db.Query(`SELECT enqueued_utc, coalesce(finished_utc, '') FROM fact_message
+			WHERE at_utc >= ? AND direction = 'out' AND queue = ?`, since.Format(second), st.queue)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var in, out string
+			if err := rows.Scan(&in, &out); err != nil {
+				return err
+			}
+			for i, at := range []string{in, out} {
+				if at == "" {
+					continue
+				}
+				t, err := time.Parse(second, at)
+				if err != nil {
+					return err
+				}
+				if !t.Before(since) {
+					move(t, 1-2*i)
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for i := range a.Buckets {
+		base += moves[i]
+		a.Buckets[i].Queued = base
 	}
 	return nil
 }

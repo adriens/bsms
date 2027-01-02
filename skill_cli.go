@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/spf13/cobra"
 )
@@ -21,14 +22,65 @@ var skillDirs = []string{".agents/skills", ".claude/skills"}
 
 // skillInstall is one SKILL.md written by bsms skill install.
 type skillInstall struct {
-	Path   string `json:"path"`
-	Status string `json:"status"` // created, updated, unchanged
+	Path     string `json:"path"`
+	Status   string `json:"status"`             // created, updated, unchanged
+	Previous string `json:"previous,omitempty"` // version replaced, when updated
+	Version  string `json:"version"`            // version written
 }
 
 // skillState is a SKILL.md as bsms skill status sees it.
 type skillState struct {
-	Path   string `json:"path"`
-	Status string `json:"status"` // up_to_date, outdated, missing
+	Path    string `json:"path"`
+	Status  string `json:"status"`            // up_to_date, outdated, missing
+	Version string `json:"version,omitempty"` // of the installed copy
+}
+
+// skillMeta reads the version and commit that bsms writes in the front
+// matter of the skills it installs.
+var skillMeta = regexp.MustCompile(`(?m)^  bsms-(version|commit): "([^"\n]*)"$`)
+
+// skillBuild labels this binary: "v0.33.0 (a1b2c3d)", or "dev".
+func skillBuild() string {
+	b := currentBuild()
+	label := versionLabel(b.Version)
+	if b.Commit != "" {
+		label += " (" + b.Commit + ")"
+	}
+	return label
+}
+
+// skillFile is the skill as installed: the embedded one, with this binary's
+// version and commit in the standard metadata of its front matter, so that
+// an update can tell which version it replaces.
+func skillFile() []byte {
+	b := currentBuild()
+	meta := fmt.Sprintf("metadata:\n  bsms-version: %q\n  bsms-commit: %q\n", versionLabel(b.Version), b.Commit)
+	end := bytes.Index(skillMD[4:], []byte("\n---\n"))
+	if !bytes.HasPrefix(skillMD, []byte("---\n")) || end < 0 {
+		return skillMD
+	}
+	end += 4 + 1
+	return append(append(append([]byte{}, skillMD[:end]...), meta...), skillMD[end:]...)
+}
+
+// skillVersionOf labels an installed copy like skillBuild, or says that it
+// predates the marker.
+func skillVersionOf(b []byte) string {
+	var v, c string
+	for _, m := range skillMeta.FindAllSubmatch(b, -1) {
+		if string(m[1]) == "version" {
+			v = string(m[2])
+		} else {
+			c = string(m[2])
+		}
+	}
+	switch {
+	case v == "":
+		return "version inconnue"
+	case c == "":
+		return v
+	}
+	return v + " (" + c + ")"
 }
 
 // defaultSkillDirs are the personal skills folders, or those of --dir.
@@ -86,11 +138,8 @@ func newSkillInstallCmd(a *app) *cobra.Command {
 			if a.opts.json {
 				return printJSON(a.stdout, map[string]any{"installed": done})
 			}
-			labels := map[string]string{"created": "installée", "updated": "mise à jour", "unchanged": "déjà à jour"}
-			for _, r := range done {
-				fmt.Fprintf(a.stdout, "%-12s %s\n", labels[r.Status], r.Path)
-			}
-			_, err = fmt.Fprintf(a.stdout, "Skill bsms %s prête : relancer l'agent pour qu'il la charge.\n", displayVersion(version))
+			printSkillInstalls(a.stdout, done)
+			_, err = fmt.Fprintf(a.stdout, "Skill bsms %s prête : relancer l'agent pour qu'il la charge.\n", skillBuild())
 			return err
 		},
 	}
@@ -130,10 +179,7 @@ func newSkillUpdateCmd(a *app) *cobra.Command {
 			if a.opts.json {
 				return printJSON(a.stdout, map[string]any{"installed": done})
 			}
-			labels := map[string]string{"updated": "mise à jour", "unchanged": "déjà à jour"}
-			for _, r := range done {
-				fmt.Fprintf(a.stdout, "%-12s %s\n", labels[r.Status], r.Path)
-			}
+			printSkillInstalls(a.stdout, done)
 			if len(done) == 0 {
 				_, err = fmt.Fprintln(a.stdout, "Aucune skill bsms installée : rien à mettre à jour (bsms skill install pour l'installer).")
 			}
@@ -177,7 +223,7 @@ func newSkillStatusCmd(a *app) *cobra.Command {
 				fail = "skill absente : lancer bsms skill install"
 			}
 			if a.opts.json {
-				doc := map[string]any{"version": displayVersion(version), "up_to_date": fail == "", "skills": states}
+				doc := map[string]any{"version": skillBuild(), "up_to_date": fail == "", "skills": states}
 				if fail != "" {
 					return inputError{[]string{fail}, doc}
 				}
@@ -185,7 +231,14 @@ func newSkillStatusCmd(a *app) *cobra.Command {
 			}
 			labels := map[string]string{"up_to_date": "à jour", "outdated": "périmée", "missing": "absente"}
 			for _, st := range states {
-				fmt.Fprintf(a.stdout, "%-8s %s\n", labels[st.Status], st.Path)
+				switch st.Status {
+				case "outdated":
+					fmt.Fprintf(a.stdout, "%-8s %s (%s ; ce bsms : %s)\n", labels[st.Status], st.Path, st.Version, skillBuild())
+				case "up_to_date":
+					fmt.Fprintf(a.stdout, "%-8s %s (%s)\n", labels[st.Status], st.Path, st.Version)
+				default:
+					fmt.Fprintf(a.stdout, "%-8s %s\n", labels[st.Status], st.Path)
+				}
 			}
 			if fail != "" {
 				return errors.New(fail)
@@ -203,13 +256,13 @@ func skillStatus(dir string) (skillState, error) {
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return skillState{path, "missing"}, nil
+		return skillState{Path: path, Status: "missing"}, nil
 	case err != nil:
-		return skillState{path, ""}, fmt.Errorf("lecture de %s : %w", path, err)
-	case bytes.Equal(b, skillMD):
-		return skillState{path, "up_to_date"}, nil
+		return skillState{Path: path}, fmt.Errorf("lecture de %s : %w", path, err)
+	case bytes.Equal(b, skillFile()):
+		return skillState{path, "up_to_date", skillVersionOf(b)}, nil
 	}
-	return skillState{path, "outdated"}, nil
+	return skillState{path, "outdated", skillVersionOf(b)}, nil
 }
 
 func newSkillShowCmd(a *app) *cobra.Command {
@@ -219,7 +272,7 @@ func newSkillShowCmd(a *app) *cobra.Command {
 		Example: "  bsms skill show\n  bsms skill show > SKILL.md",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(*cobra.Command, []string) error {
-			_, err := a.stdout.Write(skillMD)
+			_, err := a.stdout.Write(skillFile())
 			return err
 		},
 	}
@@ -229,14 +282,15 @@ func newSkillShowCmd(a *app) *cobra.Command {
 // this very skill.
 func installSkill(dir string) (skillInstall, error) {
 	path := filepath.Join(dir, skillName, "SKILL.md")
-	r := skillInstall{Path: path, Status: "created"}
+	file := skillFile()
+	r := skillInstall{Path: path, Status: "created", Version: skillBuild()}
 	old, err := os.ReadFile(path)
 	switch {
-	case err == nil && bytes.Equal(old, skillMD):
+	case err == nil && bytes.Equal(old, file):
 		r.Status = "unchanged"
 		return r, nil
 	case err == nil:
-		r.Status = "updated"
+		r.Status, r.Previous = "updated", skillVersionOf(old)
 	case !errors.Is(err, fs.ErrNotExist):
 		return r, fmt.Errorf("lecture de %s : %w", path, err)
 	}
@@ -248,7 +302,7 @@ func installSkill(dir string) (skillInstall, error) {
 		return r, fmt.Errorf("écriture dans %s : %w", filepath.Dir(path), err)
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(skillMD); err != nil {
+	if _, err := tmp.Write(file); err != nil {
 		tmp.Close()
 		return r, fmt.Errorf("écriture de %s : %w", path, err)
 	}
@@ -290,7 +344,20 @@ func refreshSkills(args []string, stderr io.Writer) {
 			continue
 		}
 		if r, err := installSkill(d); err == nil {
-			fmt.Fprintf(stderr, "bsms: skill bsms mise à jour : %s\n", r.Path)
+			fmt.Fprintf(stderr, "bsms: skill bsms mise à jour, %s → %s : %s\n", r.Previous, r.Version, r.Path)
 		}
+	}
+}
+
+// printSkillInstalls lists the copies written by install or update, with the
+// version replaced.
+func printSkillInstalls(w io.Writer, done []skillInstall) {
+	labels := map[string]string{"created": "installée", "updated": "mise à jour", "unchanged": "déjà à jour"}
+	for _, r := range done {
+		if r.Status == "updated" {
+			fmt.Fprintf(w, "%-12s %s (%s → %s)\n", labels[r.Status], r.Path, r.Previous, r.Version)
+			continue
+		}
+		fmt.Fprintf(w, "%-12s %s\n", labels[r.Status], r.Path)
 	}
 }

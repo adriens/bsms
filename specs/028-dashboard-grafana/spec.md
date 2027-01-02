@@ -224,12 +224,12 @@ données du site : retour au sombre.
 
 **Période et séries temporelles**
 
-- **FR-014**: Un sélecteur MUST proposer les périodes 15 min, 1 h, 6 h, 24 h (par défaut) et
-  7 jours. La période MUST figurer dans l'adresse de la page, pour être conservée au rechargement
+- **FR-014**: Un sélecteur MUST proposer les périodes 5 min, 15 min, 1 h, 6 h, 24 h (par
+  défaut) et 7 jours. La période MUST figurer dans l'adresse de la page, pour être conservée au rechargement
   et partageable en favori.
 - **FR-015**: Une série temporelle MUST montrer envoyés, échecs (rejetés et inconnus) et expirés
   en courbes superposées (une par série, chacune avec un léger remplissage dessous et une couleur
-  propre, légende incluse), par intervalle : 1 min pour 15 min et 1 h, 10 min pour 6 h, 1 h pour 24 h, 6 h pour
+  propre, légende incluse), par intervalle : 1 s pour 5 min, 1 min pour 15 min et 1 h, 10 min pour 6 h, 1 h pour 24 h, 6 h pour
   7 jours. Les heures MUST être graduées dans le fuseau local de la machine.
 - **FR-016**: Le survol (ou le focus clavier) d'un intervalle MUST afficher son début et ses
   valeurs exactes. Sans JavaScript, ces valeurs MUST rester disponibles en texte alternatif.
@@ -237,7 +237,9 @@ données du site : retour au sombre.
 **Direct et rafraîchissement**
 
 - **FR-017**: Un sélecteur MUST proposer « direct » (par défaut), 30 s, 1 min et « arrêt ». En
-  direct, chiffres, jauge, état et fil d'événements MUST refléter un changement en 3 s au plus.
+  direct, chiffres, jauge, état et fil d'événements MUST refléter un changement en 3 s au plus,
+  et les compteurs et l'intervalle en cours MUST être recalculés chaque seconde (les métriques
+  bougent à la seconde).
 - **FR-018**: Un voyant MUST indiquer l'état du direct (connecté, reconnexion, arrêté). Après une
   coupure, la page MUST se reconnecter seule et reprendre sans doublon ni perte dans le fil.
 - **FR-019**: Sans direct possible, la page MUST se replier sur un rafraîchissement toutes les
@@ -263,7 +265,15 @@ données du site : retour au sombre.
   récent, flux, JSON et API) MUST rester disponible, lu dans les vues de faits ou l'état
   courant, au grain de l'événement (une ligne par SMS ou événement, horodatage d'origine,
   ordre par `seq`), jamais arrondi à la minute. Les lectures d'une période MUST utiliser un index (pas de parcours complet des
-  tables `sms` et `inbox`).
+  tables `sms` et `inbox`). Les agrégats restent à la minute : il n'y a pas de vue d'agrégat
+  à la seconde. La série à la seconde (période 5 min) et les compteurs du direct MUST être
+  calculés depuis `fact_message` (grain de l'événement, horodatage à la seconde), filtrée par
+  index sur `at_utc`.
+- **FR-025**: `GET /metrics` (#81) est l'API unique des métriques : le tableau de bord,
+  le Collector OpenTelemetry (#140) et `bsms top` (#132) MUST en tirer les mêmes chiffres.
+  `bsms top` MUST n'afficher que ce que renvoie `/metrics`, interrogé chaque seconde (débits
+  = écarts de compteurs), sans lire la base. `/metrics` MUST donc exposer aussi l'état de
+  l'envoi, le signal et la batterie montrés par la rangée Téléphone, jamais l'opérateur.
 
 ### Key Entities
 
@@ -271,7 +281,7 @@ données du site : retour au sombre.
   (normal, alerte).
 - **Rangée**: groupe titré de panneaux (Envoi, Activité, File et événements, Réception,
   Téléphone, Stockage).
-- **Période**: durée affichée (15 min à 7 jours), taille d'intervalle, période précédente de
+- **Période**: durée affichée (5 min à 7 jours), taille d'intervalle, période précédente de
   comparaison.
 - **Intervalle**: début, envoyés, échecs, expirés.
 - **État du direct**: connecté, reconnexion, arrêté, repli périodique.
@@ -284,12 +294,14 @@ données du site : retour au sombre.
   attendent et si quelque chose est en alerte.
 - **SC-002**: Pour chaque panneau, l'utilisateur peut dire ce qui est compté et sur quelle
   période, sans lire la documentation : titre et infobulle suffisent.
-- **SC-003**: En direct, un envoi, un rejet ou une mise en file apparaît en 3 s au plus.
+- **SC-003**: En direct, un envoi, un rejet ou une mise en file apparaît en 3 s au plus, et
+  la série à la seconde le place dans la bonne seconde.
   Après un redémarrage de `serve`, la page se remet à jour seule en 30 s au plus.
 - **SC-004**: La page s'affiche en moins de 1 s avec 100 000 SMS dans l'historique, quelle que
   soit la période.
 - **SC-005**: Pour chaque période, les décomptes des panneaux égalent ceux du JSON du tableau de
-  bord, de l'API et d'une requête SQL sur les vues (`fact_message` et `agg_message_minute` concordent ; mêmes chiffres que Rill) ; sur un scénario de test, les compteurs de `/metrics` augmentent exactement
+  bord, de l'API et d'une requête SQL sur les vues (`fact_message` et `agg_message_minute` concordent, la série à la seconde égale un
+  `GROUP BY at_utc` sur `fact_message` ; mêmes chiffres que Rill) ; sur un scénario de test, les compteurs de `/metrics` augmentent exactement
   des mêmes nombres ; les valeurs actuelles (en attente, DLQ) égalent `bsms queue` et `/metrics`.
   Vérifié automatiquement.
 - **SC-006**: Aucune réponse ni message du flux ne contient de numéro, nom, alias, texte de SMS,

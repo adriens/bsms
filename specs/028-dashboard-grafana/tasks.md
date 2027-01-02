@@ -33,6 +33,8 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [X] T005 Tests des périodes dans `metrics_test.go` : 5 valeurs et repli `24h` (data-model.md `period.Name`), pas et nombre (`period.Step`, `period.Count`), libellés (`period.Label`), alignement local y compris fuseau à +10:30 et passage à l'heure d'été (`period.start`), période précédente de même durée
 - [X] T006 Remplacer `period24h`/`period7d`/`parsePeriod` par le type `period` dans `metrics.go` selon data-model.md `period.Name`, `period.Step`, `period.Count`, `period.Label` et research R4 ; `buckets()` aligné par `time.Date`, intervalles commençant à data-model.md `bucket.Start` ; `activity()` garde ses champs, avec data-model.md `activity.Period` (type `period`, nom conservé dans le JSON) ; T005 vert
 - [X] T007 Étendre `bucket` dans `metrics.go` : `Sent`, `Rejected`, `Unknown`, `Expired` séparés et `Failed()` (data-model.md `bucket.Sent`, `bucket.Rejected`, `bucket.Unknown`, `bucket.Expired`, `bucket.Failed`), remplis par une requête sur `agg_message_minute` (minutes sommées par intervalle local) qui remplace `finishedSince` sur `sms` ; adapter l'histogramme existant de `web.go` pour qu'il compile et que `web_test.go` reste vert
+- [ ] T041 Index du direct à la seconde dans la migration 13 de `report.go` (non publiée) : `sms_at` sur `sms (datetime(coalesce(finished_at, enqueued_at)))` et `inbox_at` sur `inbox (datetime(received_at))` ; ajoutés à la liste de `TestAboutOldSchema` ; test `EXPLAIN QUERY PLAN` de `fact_message WHERE at_utc >= ?` sans `SCAN sms` ni `SCAN inbox` dans `report_test.go` (research R13, FR-024)
+- [ ] T042 Période `5m` dans `metrics.go` (data-model.md `period.Name`, `period.Step` = 1 s, `period.Count` = 300, `period.Label` « 5 min ») : intervalles lus dans `fact_message` groupée par `at_utc`, pas dans `agg_message_minute` ; `TestPeriods` à 6 valeurs et test série `5m` = `GROUP BY at_utc` sur données fictives dans `metrics_test.go` (research R13, SC-005)
 - [ ] T008 [P] Tests de géométrie dans `charts_test.go` (nouveau) : polyline et aire d'une série, échelle `Max ≥ 1` et `Empty` (data-model.md `timeSeries.Max`), graduations locales (`timeSeries.Ticks`), zones de survol (`timeSeries.Hits`), sparkline 120×28, coordonnées arrondies
 - [ ] T009 [P] Créer `charts.go` : fonctions pures `sparkline`, `timeSeries` (data-model.md `timeSeries.Series`, `timeSeries.Ticks`, `timeSeries.Hits`, `timeSeries.Max`) renvoyant des données pour les gabarits, sans HTML construit à la main ni `style=""` (research R1, contracts/http.md CSP) ; T008 vert
 - [ ] T010 [P] Thème sombre par défaut dans `web/ui/style.css` : variables CSS `[data-theme=dark]` (défaut, fond `#111217`, panneaux `#181b1f`) et `[data-theme=light]`, couleurs de séries (envoyés vert, échecs rouge, expirés ambre, file violet), grille de rangées, une colonne sous 700 px (FR-006), styles panneau/niveaux `ok`/`alert`/`off` (data-model.md `panel.Level`), bulle CSS d'infobulle (research R8)
@@ -52,7 +54,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 ### Tests (US1)
 
 - [ ] T013 [P] [US1] Tests dans `web_test.go` : rangées et IDs dans l'ordre (data-model.md `row`, `panel.ID`), titres « Nom · P », textes d'infobulle mot pour mot (contracts/panels.md), `unknown` en `alert` dès 1 et `rejected` neutre (FR-009), `dlq` en alerte ≥ 1, « réception désactivée » en `off` (FR-011), « — » quand la période précédente précède l'historique
-- [ ] T014 [P] [US1] Test de cohérence dans `metrics_test.go` : pour les 5 périodes, mêmes SMS fictifs finis : panneaux = `finished` du JSON = requête SQL sur `fact_message` ; différence des compteurs `/metrics` avant/après = nombres affichés ; en attente et DLQ = `bsms queue` = `/metrics` (SC-005)
+- [ ] T014 [P] [US1] Test de cohérence dans `metrics_test.go` : pour les 6 périodes, mêmes SMS fictifs finis : panneaux = `finished` du JSON = requête SQL sur `fact_message` ; différence des compteurs `/metrics` avant/après = nombres affichés ; en attente et DLQ = `bsms queue` = `/metrics` (SC-005)
 - [ ] T015 [P] [US1] Test de courbe de la file dans `metrics_test.go` : SMS mis en file, envoyés, annulés et en DLQ à cheval sur les intervalles ; dernière valeur = `pending + sending` (data-model.md `bucket.Queued`, research R5, via `agg_queue_minute`)
 - [ ] T016 [P] [US1] Test du panneau Téléphone dans `web_test.go` : phases `live.go` → libellés (contracts/panels.md `sender`), signal 0–5 → 0–4 barres, batterie sous `network.battery_low` en alerte, « inconnu » si `network` nil, opérateur jamais présent dans le HTML (FR-012, FR-002)
 
@@ -64,6 +66,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [ ] T020 [US1] Rangée Téléphone dans `web.go` : `serviceState` + `s.network.health()` (nil accepté) + `networkConfig().BatteryLow`, sans lire l'opérateur (research R9) ; T016 vert
 - [ ] T021 [US1] Gabarit `web/ui/live.html` : rangées titrées, panneaux via le partiel de T012, jauge file/DLQ en SVG, file (100 premiers + total) et 50 derniers événements dans le nouveau style (FR-020)
 - [ ] T022 [US1] Test du direct événementiel dans `web_test.go` : la file en cours et le journal récent listent chaque SMS et événement (ordre `seq`, heure à la seconde, jamais regroupés par minute) ; un SMS fini dans la minute en cours apparaît aussitôt dans la dernière minute des courbes ; JSON et API gardent le détail (FR-024, research R12)
+- [ ] T043 [US1] Jauges Téléphone dans `/metrics` (`metrics.go` et `specs/010-web-dashboard/contracts/metrics.md`) : `bsms.sender.state` (1 pour la phase courante), `bsms.phone.signal`, `bsms.phone.battery`, absentes si réseau inconnu, jamais l'opérateur ; test dans `metrics_test.go` : mêmes valeurs que la rangée Téléphone de la page (FR-025, research R13)
 - [ ] T023 [US1] Test de confidentialité étendu dans `mask_test.go`/`web_test.go` : HTML, fragment et JSON sans numéro, alias, nom, texte, identifiant client, adresse BT ni opérateur sur données fictives connues (SC-006)
 
 **Checkpoint** : MVP livrable — panneaux complets en 24 h et 7 j.
@@ -72,11 +75,11 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 ## Phase 4: User Story 2 — Suivre l'activité dans le temps (P1)
 
-**Goal** : sélecteur 5 périodes dans l'URL, série temporelle en courbes superposées avec survol.
+**Goal** : sélecteur 6 périodes dans l'URL, série temporelle en courbes superposées avec survol.
 
-**Independent Test** : en démo, basculer les 5 périodes ; graphique, chiffres et URL suivent ; rechargement conservé.
+**Independent Test** : en démo, basculer les 6 périodes ; graphique, chiffres et URL suivent ; rechargement conservé.
 
-- [ ] T024 [P] [US2] Tests dans `web_test.go` : liens du sélecteur (5 périodes, `refresh` conservé), `?period=xyz` → 24 h, série temporelle présente avec légende, `<title>` d'intervalle « 14:05 — envoyés 3, échecs 0, expirés 1 », message « aucune activité sur la période », JSON compatible avec les 5 périodes (FR-022, contracts/http.md)
+- [ ] T024 [P] [US2] Tests dans `web_test.go` : liens du sélecteur (6 périodes, `refresh` conservé), `?period=xyz` → 24 h, série temporelle présente avec légende, `<title>` d'intervalle « 14:05 — envoyés 3, échecs 0, expirés 1 », message « aucune activité sur la période », JSON compatible avec les 6 périodes (FR-022, contracts/http.md)
 - [ ] T025 [US2] Sélecteur de période dans `web/ui/dashboard.html` et `Periods` dans `web.go` (data-model.md `dashboardData`)
 - [ ] T026 [US2] Série temporelle dans `web/ui/live.html` à partir de `charts.go` : 3 courbes + aires (opacité 0,15), axes, graduations, rectangles de survol focalisables, tableau `sr-only` conservé (FR-015, FR-016, research R8)
 - [ ] T027 [US2] JSON du tableau de bord dans `web.go` : `period` = data-model.md `activity.Period` et `from` selon le type `period` (contracts/http.md) ; T024 vert
@@ -94,6 +97,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [ ] T028 [P] [US3] Tests dans `web_test.go` : `refresh` → `hx-trigger` et `data-refresh` selon le tableau de contracts/http.md, valeur inconnue → `live`, empreinte du fragment incluant `period` et `refresh` (204 inchangé)
 - [ ] T029 [US3] Paramètre `refresh` et `Refreshes` (4 liens) dans `web.go` (data-model.md `dashboardData`) et sélecteur dans `web/ui/dashboard.html`
 - [ ] T030 [US3] Direct dans `web/ui/app.js` : `EventSource` si `data-refresh=live`, debounce 300 ms → `htmx.trigger(document.body, "bsms:refresh")`, `onopen` → « direct » + rafraîchissement immédiat, `onerror` → « reconnexion », autres modes → « arrêté » (data-model.md « Transitions du direct », research R10)
+- [ ] T044 [US3] Direct à la seconde dans `web/ui/app.js` et `web.go` : en `refresh=live`, fragment redemandé chaque seconde en plus du SSE (204 si empreinte inchangée) ; test dans `web_test.go` : `hx-trigger` « every 1s » en direct, SMS fini placé dans sa seconde de la série `5m` (FR-017, SC-003, research R13)
 - [ ] T031 [US3] Voyant sans JS dans `web/ui/layout.html` : « rafraîchi toutes les 30 s » par défaut, remplacé par `app.js` (FR-019)
 
 **Checkpoint** : direct vérifié en démo (quickstart scénarios 4 à 6).
@@ -124,7 +128,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 ## Phase 8: Polish
 
-- [ ] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 5 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
+- [ ] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 6 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
 - [ ] T037 [P] Test CSP dans `web_test.go` : en-tête inchangé, aucun `style=`, `<script>` en ligne ni URL `http(s)://` externe dans les pages (SC-007)
 - [ ] T038 [P] README.md « Accueil et tableau de bord » : rangées et périmètre des panneaux, périodes, direct et rafraîchissement, thème, changement de `from` en 7 j, lien Supervision (FR-023)
 - [ ] T039 Captures sombre et claire en démo masquée pour le README (données fictives), puis dérouler quickstart.md (scénarios 1 à 11)
@@ -135,7 +139,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 ## Dependencies & Execution Order
 
 - Setup (T001) → Foundational (T002–T012) → US1 → US2 → US3 ; US4 et US5 dépendent seulement de Foundational.
-- Dans Foundational : T002, T003 → T004 → T007 ; T005 → T006 → T007 ; T008 → T009 ; T010, T011 → T012.
+- Dans Foundational : T002, T003 → T004 → T007 ; T041 → T042 (après T006) ; T005 → T006 → T007 ; T008 → T009 ; T010, T011 → T012.
 - US2 réutilise les rangées de US1 (même gabarit `live.html`) : à faire après US1.
 - US3 dépend de US2 (liens du sélecteur combinés `period` + `refresh`).
 - Polish après les récits retenus.
@@ -146,6 +150,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - US1 : T013, T014, T015, T016 (tests) ensemble ; puis T017 → T018 (même fichier `metrics.go`).
 - US4 (T032–T033) et US5 (T034–T035) en parallèle de US2/US3.
 - Polish : T036, T037, T038 ensemble.
+- T041–T044 ajoutées après coup (direct à la seconde, API pour `bsms top`) : IDs hors séquence, placées dans leur phase.
 
 ## Implementation Strategy
 

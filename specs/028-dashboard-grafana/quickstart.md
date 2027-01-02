@@ -15,7 +15,7 @@ go test -run 'Dashboard|Chart|Period|Panel' -count=1 .
 ```
 
 Ils couvrent : périodes et intervalles alignés (R4, fuseau à 30 min), courbe de la file (R5),
-décomptes = JSON = `/metrics` pour les 5 périodes (SC-005), absence de données personnelles
+décomptes = JSON = `/metrics` pour les 6 périodes (SC-005), absence de données personnelles
 dans HTML, fragment et JSON (SC-006), CSP et absence d'origine externe (SC-007), compatibilité
 du JSON (FR-022), `refresh` → `hx-trigger` ([contracts/http.md](contracts/http.md)).
 

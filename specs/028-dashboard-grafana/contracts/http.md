@@ -44,14 +44,14 @@ Les liens des sélecteurs conservent l'autre paramètre (`?period=1h&refresh=off
 
 Compatible 010 (FR-022) : mêmes champs, mêmes types. Changements :
 
-- `period` accepte les 5 valeurs et renvoie la valeur retenue.
+- `period` accepte les 6 valeurs (`5m` en plus) et renvoie la valeur retenue.
 - `from` : début du premier intervalle aligné (R4). En `7d`, il devient le début de la
   tranche de 6 h d'il y a 7 jours (au lieu du début du jour J-6) ; noté au README.
 - `finished`, `delta`, `received` portent sur la période choisie, comparée à la
   précédente de même durée.
 
-Aucun nouveau champ n'est obligatoire ; les séries ne sont pas exposées en JSON (`/metrics`
-et `/events` servent aux intégrations).
+Aucun nouveau champ n'est obligatoire ; les séries ne sont pas exposées en JSON. Les
+intégrations (Collector OpenTelemetry #140, `bsms top` #132) lisent `/metrics` (FR-025).
 
 ## Direct (app.js)
 

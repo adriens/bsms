@@ -158,3 +158,25 @@
   les vues d'agrégats s'ajoutent aux lignes, elles ne les remplacent pas.
 - **Contrôle**: test `EXPLAIN QUERY PLAN` des requêtes du tableau de bord : aucun
   `SCAN sms` ni `SCAN inbox` ; test d'égalité `agg_message_minute` = `fact_message` groupée.
+
+## R13 — Direct à la seconde, API pour `bsms top`
+
+- **Decision**: les agrégats restent à la minute (pas de vue à la seconde). La période `5m`
+  (300 points de 1 s) et les compteurs du direct sont calculés depuis `fact_message`, dont
+  `at_utc` (`datetime(…)`) est à la seconde : `WHERE at_utc >= ? GROUP BY at_utc, direction,
+  state`. Deux index sur les expressions exactes de `at_utc`, ajoutés à la migration 13 (non
+  publiée) : `sms (datetime(coalesce(finished_at, enqueued_at)))`, `inbox (datetime(received_at))`.
+  En direct, le fragment est redemandé chaque seconde (204 si inchangé) en plus du flux SSE.
+  `bsms top` (#132) lit `/metrics`, comme le Collector OpenTelemetry (#140) : une seule API
+  de métriques. Il l'interroge chaque seconde et déduit les débits des écarts de compteurs.
+  `/metrics` gagne trois jauges : `bsms.sender.state` (une série à 1 par phase : `active`,
+  `paused`, `waiting`, `off`), `bsms.phone.signal` (0–5) et `bsms.phone.battery` (%), absentes
+  tant que le réseau est inconnu ; jamais l'opérateur.
+- **Rationale**: vérifié sur une copie de la base réelle (SQLite 3.50) : `SEARCH inbox USING
+  INDEX inbox_at`, `SEARCH sms USING INDEX sms_at`, 0,9 ms. Une seule API de métriques pour la
+  page, OpenTelemetry et le terminal : mêmes chiffres partout.
+- **Alternatives considered**: vue `agg_message_second` (agrégat de plus, inutile hors direct) ;
+  `top` lisant la base ou un JSON dédié (deuxième calcul ou deuxième API, chiffres divergents) ; poussée des compteurs par SSE
+  (nouveau format de message, l'empreinte 204 suffit).
+- **Contrôle**: `EXPLAIN QUERY PLAN` sans `SCAN sms`/`SCAN inbox` ; série `5m` = `GROUP BY
+  at_utc` sur `fact_message` ; jauges Téléphone de `/metrics` = rangée Téléphone de la page, sans opérateur.

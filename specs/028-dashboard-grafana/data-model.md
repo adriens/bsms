@@ -43,10 +43,10 @@ Profondeur à l'instant T = `SUM(enqueued - finished)` des minutes < T (research
 
 | Champ | Type | Règle |
 |---|---|---|
-| Name | string | `15m`, `1h`, `6h`, `24h` (défaut), `7d` ; inconnu → `24h` |
-| Step | time.Duration | 1 min, 1 min, 10 min, 1 h, 6 h (research R4) |
-| Count | int | 15, 60, 36, 24, 28 |
-| Label | string | « 15 min », « 1 h », « 6 h », « 24 h », « 7 j » |
+| Name | string | `5m`, `15m`, `1h`, `6h`, `24h` (défaut), `7d` ; inconnu → `24h` |
+| Step | time.Duration | 1 s, 1 min, 1 min, 10 min, 1 h, 6 h (research R4, R13) |
+| Count | int | 300, 15, 60, 36, 24, 28 |
+| Label | string | « 5 min », « 15 min », « 1 h », « 6 h », « 24 h », « 7 j » |
 
 `start(now, loc)` aligne sur l'heure murale locale ; période précédente = même durée juste avant.
 
@@ -58,6 +58,9 @@ Profondeur à l'instant T = `SUM(enqueued - finished)` des minutes < T (research
 | Sent, Rejected, Unknown, Expired | int | SMS finis dans l'intervalle, par état (`agg_message_minute.messages`, `out`) |
 | Failed() | int | Rejected + Unknown (série « échecs ») |
 | Received | int | reçus (`agg_message_minute.messages`, `in`) ; 0 si réception coupée |
+
+Période `5m` (pas de 1 s) : les intervalles viennent de `fact_message` groupée par `at_utc`
+(seconde UTC), jamais d'une vue d'agrégat (research R13).
 | Queued | int | SMS en file à la fin de l'intervalle (ou à `now`), par `agg_queue_minute.enqueued` et `agg_queue_minute.finished` — R5 |
 
 ## activity (metrics.go, étendu)
@@ -95,7 +98,7 @@ Stockage.
 
 ## dashboardData (web.go, refondu)
 
-Period, Periods (5 liens), Refresh, Refreshes (4 liens), State, Label, Rows, Chart
+Period, Periods (6 liens), Refresh, Refreshes (4 liens), State, Label, Rows, Chart
 (timeSeries), Queue (Rows, Total), Feed, Retention, Live (pollZone avec déclencheur selon
 Refresh).
 

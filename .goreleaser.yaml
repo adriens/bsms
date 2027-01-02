@@ -28,6 +28,7 @@ archives:
       - LICENSE
       - manpages/bsms.1.gz
       - completions/*
+      - packaging/bsms-serve.service
 
 nfpms:
   - package_name: bsms
@@ -134,6 +135,48 @@ homebrew_casks:
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     commit_msg_template: "feat(bsms): cask {{ .Tag }}"
+    skip_upload: auto
+
+aurs:
+  - name: bsms-bin
+    homepage: https://github.com/adriens/bsms
+    description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
+    maintainers:
+      - "adriens <adriens at users dot noreply dot github dot com>"
+    license: AGPL-3.0-only
+    depends: [bluez, bluez-obex]
+    provides: [bsms]
+    conflicts: [bsms]
+    private_key: "{{ .Env.AUR_KEY }}"
+    git_url: "ssh://aur@aur.archlinux.org/bsms-bin.git"
+    # En veille tant que le secret AUR_KEY n'existe pas (inscriptions AUR fermées, #116).
+    disable: '{{ if index .Env "AUR_KEY" }}false{{ else }}true{{ end }}'
+    package: |-
+      install -Dm755 ./bsms "${pkgdir}/usr/bin/bsms"
+      install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/bsms/LICENSE"
+      install -Dm644 ./README.md "${pkgdir}/usr/share/doc/bsms/README.md"
+      install -Dm644 ./manpages/bsms.1.gz "${pkgdir}/usr/share/man/man1/bsms.1.gz"
+      install -Dm644 ./packaging/bsms-serve.service "${pkgdir}/usr/lib/systemd/user/bsms-serve.service"
+      install -Dm644 ./completions/bsms.bash "${pkgdir}/usr/share/bash-completion/completions/bsms"
+      install -Dm644 ./completions/bsms.zsh "${pkgdir}/usr/share/zsh/site-functions/_bsms"
+      install -Dm644 ./completions/bsms.fish "${pkgdir}/usr/share/fish/vendor_completions.d/bsms.fish"
+    commit_msg_template: "Mise à jour vers {{ .Tag }}"
+    skip_upload: auto
+
+nix:
+  - name: bsms
+    homepage: https://github.com/adriens/bsms
+    description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
+    license: agpl3Only
+    main_program: bsms
+    extra_install: |
+      installManPage ./manpages/bsms.1.gz
+      installShellCompletion ./completions/bsms.{bash,zsh,fish}
+    repository:
+      owner: adriens
+      name: nur-packages
+      token: "{{ .Env.NUR_TOKEN }}"
+    commit_msg_template: "feat(bsms): recette {{ .Tag }}"
     skip_upload: auto
 
 checksum:

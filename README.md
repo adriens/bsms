@@ -57,6 +57,16 @@ sudo dnf install ./bsms_X.Y.Z_linux_amd64.rpm      # Fedora, RHEL
 sudo pacman -U ./bsms_X.Y.Z_linux_amd64.pkg.tar.zst # Arch, Manjaro, EndeavourOS
 ```
 
+Nix, avec mises à jour par le gestionnaire de paquets :
+
+```bash
+nix profile install github:adriens/nur-packages#bsms     # Nix, NixOS
+```
+
+Sous NixOS : `hardware.bluetooth.enable = true;`. Avec Nix hors NixOS et zsh,
+ajouter `fpath+=(~/.nix-profile/share/zsh/site-functions)` avant `compinit`
+pour la complétion.
+
 Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`
 (`bluez-obex` sous Arch), et
 fournissent l'unité utilisateur `bsms-serve.service`
@@ -454,7 +464,7 @@ source <(bsms completion zsh)
 
 Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
 `bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
-`.deb`, `.rpm`, Arch et Homebrew installent déjà les scripts (avec Homebrew et zsh,
+`.deb`, `.rpm`, Arch, Nix et Homebrew installent déjà les scripts (avec Homebrew et zsh,
 ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
 `compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
 jamais d'alias ni de numéro.

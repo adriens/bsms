@@ -22,17 +22,21 @@ func parseDays(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
-const defaultRetention = 30 * 24 * time.Hour
+// keepForever is the retention that never erases anything, the default.
+// It is negative because openStore reads a retention of 0 as « use the
+// setting ».
+const keepForever time.Duration = -1
 
 // parseRetention parses a retention period ("30d", "72h"), from the setting
-// retention or BSMS_RETENTION (source, for the error); "" is the default.
+// retention or BSMS_RETENTION (source, for the error); "" (the default) and
+// "0" keep everything.
 func parseRetention(source, s string) (time.Duration, error) {
-	if s == "" {
-		return defaultRetention, nil
+	if s == "" || s == "0" {
+		return keepForever, nil
 	}
 	d, err := parseDays(s)
 	if err != nil || d <= 0 {
-		return 0, usagef("%s invalide : %q (exemples : 30d, 72h)", source, s)
+		return 0, usagef("%s invalide : %q (exemples : 30d, 72h ; 0 = illimitée)", source, s)
 	}
 	return d, nil
 }

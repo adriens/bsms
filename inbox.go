@@ -35,10 +35,10 @@ func parseInboxInterval(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// parseInboxRetention reads inbox.retention: the format of retention, 30
-// days by default, 0 for no limit.
+// parseInboxRetention reads inbox.retention: the format of retention, 0 (no
+// limit) by default.
 func parseInboxRetention(s string) (time.Duration, error) {
-	if s == "0" {
+	if s == "" || s == "0" {
 		return 0, nil
 	}
 	d, err := parseRetention("conservation des SMS reçus", s)

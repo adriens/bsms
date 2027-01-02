@@ -684,13 +684,13 @@ func newConfigCmd(a *app) *cobra.Command {
 			"Relance bsms serve après un changement.\n\n" +
 			"send.interval : pause entre deux SMS d'une passe, de 0 (défaut) à 10m (ex. 500ms, 2s) ;\n" +
 			"prise en compte à la passe suivante.\n\n" +
-			"retention : durée de conservation des SMS terminés (envoyés, rejetés, expirés…), 30d par\n" +
-			"défaut (ex. 7d, 72h) ; au-delà, ils sont supprimés. BSMS_RETENTION, si elle est définie,\n" +
+			"retention : durée de conservation des SMS terminés (envoyés, rejetés, expirés…), illimitée par\n" +
+			"défaut (0 ; ex. 7d, 72h) ; au-delà, ils sont supprimés. BSMS_RETENTION, si elle est définie,\n" +
 			"prend le dessus.\n\n" +
 			"inbox.enabled : relève des SMS reçus par bsms serve, false par défaut ; l'activer fixe le\n" +
 			"point de départ : seuls les SMS reçus ensuite sont relevés (bsms inbox fetch --since\n" +
 			"remonte plus loin). inbox.interval : délai entre deux relèves, de 10s à 1h, 60s par\n" +
-			"défaut. inbox.retention : conservation des SMS reçus, 30d par défaut, 0 = illimitée.\n\n" +
+			"défaut. inbox.retention : conservation des SMS reçus, illimitée par défaut (0).\n\n" +
 			"network.enabled : relevé du réseau du téléphone par bsms serve, true par défaut.\n" +
 			"network.interval : délai entre deux relevés, de 1m à 24h, 5m par défaut.\n" +
 			"network.battery_low : seuil de batterie faible, de 5 à 50 (%), 20 par défaut.\n\n" +

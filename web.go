@@ -418,7 +418,7 @@ type dashboardJSON struct {
 	DLQ           int               `json:"dlq"`
 	Finished      map[string]int    `json:"finished"`
 	Delta         map[string]int    `json:"delta"`
-	RetainedSince instant           `json:"retained_since"`
+	RetainedSince *instant          `json:"retained_since"` // null: nothing erased
 	Received      receivedJSONCount `json:"received"`
 }
 
@@ -448,8 +448,11 @@ func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 			From: instant{a.From}, To: instant{a.To},
 			Sender: senderJSON{Phase: d.State.Phase, Poll: d.State.Poll},
 			Queued: map[string]int{statePending: a.Pending, stateSending: a.Sending},
-			DLQ:    a.DLQ, Finished: a.Finished, Delta: a.Delta, RetainedSince: instant{a.RetainedSince},
+			DLQ:    a.DLQ, Finished: a.Finished, Delta: a.Delta,
 			Received: receivedJSONCount{a.InboxEnabled, a.Received, a.ReceivedDelta}}
+		if !a.RetainedSince.IsZero() {
+			doc.RetainedSince = &instant{a.RetainedSince}
+		}
 		if d.State.RetryAt != nil {
 			doc.Sender.RetryAt = &instant{*d.State.RetryAt}
 		}

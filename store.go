@@ -225,7 +225,7 @@ ORDER BY finished_at, id;
 
 // openStore opens (creating it if needed) and migrates the database at path,
 // then cleans up the finished SMS and the events older than retention; 0
-// means the setting retention (30 days by default).
+// means the setting retention (unlimited by default), keepForever no limit.
 func openStore(path string, now func() time.Time, retention time.Duration) (*store, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -751,6 +751,9 @@ func (st *store) maxID() (int64, error) {
 // prefix, so that their seq stay continuous even if the clock went back. The
 // received SMS keep their own retention.
 func (st *store) cleanup() error {
+	if st.retention < 0 {
+		return nil
+	}
 	cutoff := ts(st.now().Add(-st.retention))
 	_, err := st.change(func(tx *sql.Tx, rec func(event)) error {
 		res, err := tx.Exec(`DELETE FROM sms WHERE state NOT IN ('pending', 'sending') AND finished_at < ?`, cutoff)

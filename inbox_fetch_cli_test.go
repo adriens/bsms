@@ -32,6 +32,9 @@ func TestInboxFetch(t *testing.T) {
 		doc["stopped_early"] != false || len(doc) != 3 {
 		t.Fatalf("JSON %q", out)
 	}
+	if err := e.open().setSetting(inboxRetention, "30d"); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{{"--since", "40d"}, {"--since", "hier"}, {"--interval", "30s"},
 		{"--watch", "--interval", "5s"}, {"--watch", "--interval", "2h"}} {
 		if _, errOut, code := e.run(f, nil, append([]string{"inbox", "fetch"}, args...)...); code != 2 {

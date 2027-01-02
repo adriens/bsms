@@ -16,7 +16,7 @@ func newInboxCmd(a *app) *cobra.Command {
 			"base locale. Rien n'est jamais modifié ni effacé sur le téléphone.\n\n" +
 			"La réception est désactivée par défaut : bsms config set inbox.enabled true. Seuls\n" +
 			"les SMS reçus après l'activation sont relevés. Réglages : inbox.interval (60s par\n" +
-			"défaut), inbox.retention (30d par défaut, 0 = illimitée).\n\n" +
+			"défaut), inbox.retention (illimitée par défaut, 0).\n\n" +
 			"bsms inbox fetch relève sans serve, une fois ou en continu avec --watch.\n" +
 			"bsms inbox list ne marque rien comme lu ; bsms inbox show marque lu. Un SMS « STOP »\n" +
 			"est signalé (⚑) ; bsms inbox stop l'applique au contact.",
@@ -317,7 +317,7 @@ func newInboxPurgeCmd(a *app) *cobra.Command {
 			"de --older-than, ou avant --before. Rien n'est effacé sur le téléphone, et un SMS\n" +
 			"effacé n'est pas relevé à nouveau.\n\n" +
 			"Demande confirmation dans un terminal ; ailleurs, ou avec --json, ajoute --force.\n" +
-			"L'effacement automatique suit inbox.retention (30d par défaut, 0 = illimitée).",
+			"L'effacement automatique suit inbox.retention (illimitée par défaut, 0).",
 		Example: "  bsms inbox purge --older-than 7d\n  bsms inbox purge --before 2026-12-01\n" +
 			"  bsms inbox purge --force --json",
 		Args: usageArgs(cobra.NoArgs),

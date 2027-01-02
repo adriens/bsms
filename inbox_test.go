@@ -83,10 +83,10 @@ func TestInboxSettings(t *testing.T) {
 		}
 	}
 	c, err := st.inboxConfig()
-	if err != nil || c.Enabled || c.Interval != time.Minute || c.Retention != 30*24*time.Hour || !c.Since.IsZero() {
+	if err != nil || c.Enabled || c.Interval != time.Minute || c.Retention != 0 || !c.Since.IsZero() {
 		t.Fatalf("défauts : %+v %v", c, err)
 	}
-	for name, v := range map[string]string{inboxIntervalS: "30s", inboxRetention: "0"} {
+	for name, v := range map[string]string{inboxIntervalS: "30s", inboxRetention: "0"} { // 0: the default, explicit
 		if err := st.setSetting(name, v); err != nil {
 			t.Fatal(name, err)
 		}
@@ -298,6 +298,9 @@ func TestInboxRetention(t *testing.T) {
 	e := newTestEnv(t)
 	addressBook(e)
 	st := e.open()
+	if err := st.setSetting(inboxRetention, "30d"); err != nil {
+		t.Fatal(err)
+	}
 	day := 24 * time.Hour
 	old := received(t, e, st, "1", "+687000009", "ancien", 40*day)
 	kept := received(t, e, st, "2", "+687000001", "STOP", 40*day)     // R9: michele accepts SMS
@@ -575,6 +578,9 @@ func TestInboxConfigCLI(t *testing.T) {
 // serve applies inbox.retention at each fetch, without reopening the base.
 func TestInboxLoopPrunes(t *testing.T) {
 	fe := newFetchEnv(t)
+	if err := fe.st.setSetting(inboxRetention, "30d"); err != nil {
+		t.Fatal(err)
+	}
 	old := received(t, fe.testEnv, fe.st, "1", "+687000009", "ancien", 40*24*time.Hour)
 	l := &inboxLoop{fetcher: fe.fetcher()}
 	l.tick(context.Background())

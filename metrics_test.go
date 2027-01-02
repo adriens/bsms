@@ -206,6 +206,15 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 	at.api.tracker = &statusTracker{}
 	at.api.tracker.set(liveStatus{Phase: phaseRetrying, RetryAt: now.Add(90 * time.Second)})
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if err := st.setSetting(backupKeepS, "2"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := st.backup("", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	code, _, w := at.do("GET", "/metrics", nil, func(r *http.Request) { r.Header.Del("Authorization") })
 	body := w.Body.String()
@@ -223,9 +232,19 @@ func TestMetricsEndpoint(t *testing.T) {
 		"# TYPE bsms_sender_retry_in_seconds gauge\n",
 		`bsms_sender_retry_in_seconds{bsms_queue="default"} 90` + "\n",
 		"# TYPE bsms_inbox_received_total counter\nbsms_inbox_received_total 1\n",
+		"# TYPE bsms_backup_last_timestamp_seconds gauge\n",
+		"bsms_backup_files 2\n",
+		"bsms_backup_keep 2\n",
+		"# TYPE bsms_backup_size_bytes gauge\n",
+		"# TYPE bsms_db_size_bytes gauge\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sans %q :\n%s", want, body)
+		}
+	}
+	for _, m := range []string{"bsms_backup_last_timestamp_seconds", "bsms_backup_size_bytes", "bsms_db_size_bytes"} {
+		if strings.Contains(body, m+" 0\n") || !strings.Contains(body, m+" ") {
+			t.Errorf("%s nul ou absent :\n%s", m, body)
 		}
 	}
 	// Every line is a comment or "name{labels} value", nothing personal.
@@ -234,7 +253,7 @@ func TestMetricsEndpoint(t *testing.T) {
 			t.Errorf("ligne invalide %q", line)
 		}
 	}
-	if strings.Contains(body, "687") || strings.Contains(body, "texte") {
+	if strings.Contains(body, "687000") || strings.Contains(body, "texte") {
 		t.Errorf("donnée personnelle :\n%s", body)
 	}
 }

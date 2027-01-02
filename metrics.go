@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +32,12 @@ const (
 	metricDLQ      = "bsms.sms.dlq"
 	metricRetryIn  = "bsms.sender.retry_in"
 	metricReceived = "bsms.inbox.received"
+
+	metricBackupLast  = "bsms.backup.last_timestamp"
+	metricBackupFiles = "bsms.backup.files"
+	metricBackupKeep  = "bsms.backup.keep"
+	metricBackupSize  = "bsms.backup.size"
+	metricDBSize      = "bsms.db.size"
 )
 
 // metrics is the single list of the measures of bsms.
@@ -43,6 +51,11 @@ var metrics = []metric{
 	{metricRetryIn, "gauge", "s", "délai avant le prochain essai de connexion au téléphone, 0 sinon",
 		[]string{attrQueue}},
 	{metricReceived, "counter", "{sms}", "SMS reçus enregistrés dans la boîte de réception", nil},
+	{metricBackupLast, "gauge", "s", "date Unix de la dernière sauvegarde du dossier des sauvegardes, 0 sans sauvegarde", nil},
+	{metricBackupFiles, "gauge", "{file}", "sauvegardes de la base dans le dossier des sauvegardes", nil},
+	{metricBackupKeep, "gauge", "{file}", "sauvegardes gardées par la rotation (backup.keep), 0 = toutes", nil},
+	{metricBackupSize, "gauge", "By", "taille totale des sauvegardes du dossier des sauvegardes", nil},
+	{metricDBSize, "gauge", "By", "taille de la base, journal WAL compris", nil},
 }
 
 // metricsMigration keeps the totals of the counters in the database: a
@@ -130,8 +143,11 @@ func (st *store) totals() ([]metricPoint, error) {
 // counter.
 func promName(m metric) string {
 	n := strings.ReplaceAll(m.Name, ".", "_")
-	if m.Unit == "s" {
+	switch m.Unit {
+	case "s":
 		n += "_seconds"
+	case "By":
+		n += "_bytes"
 	}
 	if m.Kind == "counter" {
 		n += "_total"
@@ -208,7 +224,43 @@ func (s *apiServer) metricPoints(now time.Time) ([]metricPoint, error) {
 	if at := s.serviceState().RetryAt; at != nil && at.After(now) {
 		retry = int(at.Sub(now).Round(time.Second) / time.Second)
 	}
-	return append(points, metricPoint{metricRetryIn, map[string]string{attrQueue: s.st.queue}, retry}), nil
+	points = append(points, metricPoint{metricRetryIn, map[string]string{attrQueue: s.st.queue}, retry})
+	return append(points, s.st.storagePoints()...), nil
+}
+
+// storagePoints measures the database and the backup folder. A file that
+// cannot be read counts for nothing: /metrics still answers.
+func (st *store) storagePoints() []metricPoint {
+	var db int64
+	for _, suffix := range []string{"", "-wal"} {
+		if fi, err := os.Stat(st.path + suffix); err == nil {
+			db += fi.Size()
+		}
+	}
+	var last, size int64
+	var names []string
+	dir, err := backupDir()
+	if err == nil {
+		names, _ = listBackups(dir, st.path)
+	}
+	for _, name := range names {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			size += fi.Size()
+			last = max(last, fi.ModTime().Unix())
+		}
+	}
+	v, _ := getSetting(st.db, backupKeepS)
+	keep, err := parseBackupKeep(v)
+	if err != nil {
+		keep = defaultBackupKeep
+	}
+	return []metricPoint{
+		{metricBackupLast, nil, int(last)},
+		{metricBackupFiles, nil, len(names)},
+		{metricBackupKeep, nil, keep},
+		{metricBackupSize, nil, int(size)},
+		{metricDBSize, nil, int(db)},
+	}
 }
 
 func (s *apiServer) metrics(w http.ResponseWriter, _ *http.Request) {

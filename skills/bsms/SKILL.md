@@ -293,6 +293,9 @@ Sauvegarde de la base (contacts, historique, files, réglages), même pendant `b
 bsms backup --json                          # {"file":"…/bsms-AAAAMMJJ-HHMMSS.db","size":…,"removed":[…]}
 ```
 
+`bsms serve` la sauvegarde aussi seul, toutes les 3 h par défaut (réglage `backup.schedule`,
+en cron, `off` pour couper), et chaque nouvelle version de bsms la copie avant d'y écrire.
+
 En cas de problème : `bsms about`, puis `bsms check`. Si le téléphone n'est pas prêt,
 conseiller `bsms setup` (assistant interactif, à lancer par l'utilisateur lui-même).
 

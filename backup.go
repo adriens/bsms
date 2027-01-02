@@ -591,16 +591,22 @@ func newBackupCmd(a *app) *cobra.Command {
 		Long: "Copie la base (contacts, historique, files, journal, réglages) avec VACUUM INTO : une\n" +
 			"copie cohérente, même quand bsms serve écrit.\n\n" +
 			"Sans argument, la copie va dans ~/.local/share/bsms/backups/ ($XDG_DATA_HOME/bsms/backups),\n" +
-			"nommée bsms-AAAAMMJJ-HHMMSS.db ; seules les backup.keep dernières y sont gardées (10 par\n" +
-			"défaut, 0 = toutes : bsms config set backup.keep 30). Avec un dossier, la copie datée y va,\n" +
-			"sans rotation ; avec un fichier, il ne doit pas exister.\n\n" +
-			"La base est aussi copiée dans ce dossier avant chaque mise à jour de son schéma.\n" +
+			"nommée bsms-AAAAMMJJ-HHMMSS.db. Avec un dossier, la copie datée y va, sans rotation ; avec\n" +
+			"un fichier, il ne doit pas exister.\n\n" +
+			"bsms serve copie aussi la base dans ce dossier toutes les 3 h (…-auto.db ; calendrier cron\n" +
+			"backup.schedule, off pour couper), et rattrape une copie manquée après un arrêt ou une\n" +
+			"veille. La première ouverture par une nouvelle version de bsms la copie avant d'y écrire\n" +
+			"(…-version-0-42-0-vers-0-43-0.db), comme avant une mise à jour du schéma\n" +
+			"(…-avant-migration.db).\n\n" +
+			"Rotation : le dossier garde les backup.keep dernières copies (56 par défaut, 0 = toutes),\n" +
+			"et à part les 5 dernières copies de version ou d'avant migration.\n" +
 			"Fichiers en 0600, dossier en 0700 : ils contiennent des données personnelles.\n" +
 			"Restaurer : bsms restore <fichier>.",
 		Example: "  bsms backup\n" +
 			"  bsms backup ~/cle-usb/bsms.db\n" +
 			"  bsms backup --json   # {\"file\":\"…\",\"size\":…,\"removed\":[…]}\n" +
-			"  bsms config set backup.keep 30",
+			"  bsms config set backup.keep 100\n" +
+			"  bsms config set backup.schedule \"0 2 * * *\"   # chaque jour à 2 h",
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			st, err := a.openStore(false)

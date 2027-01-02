@@ -188,7 +188,7 @@ groups:
       - alert: PasDeSauvegarde
         expr: time() - bsms_backup_last_timestamp_seconds > 86400
       - alert: RotationEnPanne
-        expr: bsms_backup_keep > 0 and bsms_backup_files > bsms_backup_keep
+        expr: bsms_backup_keep > 0 and bsms_backup_files > bsms_backup_keep + 5
       - alert: BaseQuiEnfle
         expr: delta(bsms_db_size_bytes[1h]) > 100e6
 EOF

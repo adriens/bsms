@@ -27,7 +27,7 @@ sauvegardes.
 |---|---|
 | Nom | `bsms.version`, hors de `knownSettings` (invisible pour `bsms config`) |
 | Valeur | version de bsms qui a ouvert la base en dernier (`0.43.0`) |
-| Écrite | après la copie de version et la migration, sous le verrou `version.lock` |
+| Écrite | après la copie de version et la migration, sous le verrou `bsms.db-version.lock` (à côté de la base) |
 | Absente | base neuve (aucune copie) ou base d'une version antérieure à la 029 (copie « inconnue ») |
 | Jamais écrite | version `dev`, base de démo |
 

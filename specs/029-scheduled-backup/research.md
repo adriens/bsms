@@ -55,7 +55,8 @@
 ## R5. Une seule copie de version, même à plusieurs processus
 
 - **Decision** : la vérification de version prend un verrou `flock` (`acquireLock`, déjà utilisé
-  pour les transferts) nommé `version.lock` dans le dossier des sauvegardes, **relit** la version
+  pour les transferts) `<base>-version.lock` à côté de la base, comme ses `-wal` et `-shm` (le
+  dossier des sauvegardes peut être justement ce qui échoue), **relit** la version
   enregistrée une fois le verrou pris, fait la copie, migre, enregistre la nouvelle version, puis
   relâche. Attente du verrou bornée à 30 s.
 - **Rationale** : FR-007 ; le second processus trouve la nouvelle version déjà enregistrée et

@@ -756,11 +756,24 @@ bsms restore ~/.local/share/bsms/backups/bsms-20270102-121500.db
   même quand `bsms serve` écrit. Dossier `$XDG_DATA_HOME/bsms/backups` (par défaut
   `~/.local/share/bsms/backups`), en `0700`, fichiers en `0600` : ils contiennent
   numéros et textes.
-- **Rotation** : ce dossier garde les 10 dernières copies de la base
-  (`bsms config set backup.keep 30`, `0` = toutes). Une copie vers un autre dossier
-  ou fichier n'est jamais supprimée.
-- **Avant chaque mise à jour du schéma**, la base existante est copiée dans ce
-  dossier (`…-avant-migration.db`), sauf la base de démo.
+- **Programmées** : `bsms serve` copie la base toutes les 3 h, à l'heure pile
+  (`…-auto.db`), sans ralentir l'envoi. Le calendrier se règle en cron à 5 champs
+  (minute heure jour mois jour-semaine) ou `@hourly`, `@daily`, `@weekly`, et
+  s'applique au créneau suivant, sans redémarrer :
+  `bsms config set backup.schedule "0 2 * * *"` (chaque jour à 2 h), `off` pour
+  couper. Après un arrêt ou une mise en veille, une copie manquée est rattrapée dès
+  la reprise. Une copie en échec est journalisée (`backup_failed`) sans arrêter
+  `serve`.
+- **À chaque nouvelle version de bsms**, la première ouverture d'une base existante
+  la copie avant d'y écrire (`…-version-0-42-0-vers-0-43-0.db`, « inconnue » pour
+  une base d'avant la 0.43) ; cette copie remplace celle d'avant la mise à jour du
+  schéma (`…-avant-migration.db`). Si elle échoue, la commande s'arrête (code 1) et
+  la base n'est pas modifiée. Jamais pour une base neuve, de démo ou une version de
+  développement.
+- **Rotation** : ce dossier garde les 56 dernières copies de la base, 7 jours au
+  rythme par défaut (`bsms config set backup.keep 100`, `0` = toutes), et à part les
+  5 dernières copies de version ou d'avant migration. Une copie vers un autre
+  dossier ou fichier n'est jamais supprimée.
 - **Restauration** : `bsms restore` vérifie la sauvegarde (`PRAGMA integrity_check`,
   schéma pas plus récent que ce bsms), copie la base actuelle
   (`…-avant-restauration.db`), la remplace, puis applique les migrations si la
@@ -770,7 +783,8 @@ bsms restore ~/.local/share/bsms/backups/bsms-20270102-121500.db
   Le journal consigne `backup_done` et `restore_done` avec le seul nom du fichier et
   sa taille (`count`, en octets).
 
-Sauvegarde quotidienne, sans sudo, par un timer systemd utilisateur :
+Sans `bsms serve`, une sauvegarde quotidienne, sans sudo, par un timer systemd
+utilisateur :
 
 `~/.config/systemd/user/bsms-backup.service` :
 
@@ -1354,9 +1368,10 @@ Alertes utiles : `bsms_sender_retry_in_seconds > 0` pendant 10 min (téléphone
 injoignable), `increase(bsms_sms_finished_total{bsms_sms_state!="sent"}[1h]) > 0`,
 `sum(bsms_sms_queued) > 50`, `time() - bsms_backup_last_timestamp_seconds > 86400`
 (pas de sauvegarde depuis 24 h), `bsms_backup_keep > 0 and bsms_backup_files >
-bsms_backup_keep` (rotation en panne), `delta(bsms_db_size_bytes[1h]) > 100e6`
-(base ou WAL qui enfle). Seules les copies du dossier des sauvegardes
-(`bsms backup` sans argument) sont comptées, pas celles faites ailleurs.
+bsms_backup_keep + 5` (rotation en panne ; les 5 copies de version sont à part),
+`delta(bsms_db_size_bytes[1h]) > 100e6` (base ou WAL qui enfle). Seules les copies
+du dossier des sauvegardes (`bsms backup` sans argument, copies programmées et de
+version) sont comptées, pas celles faites ailleurs.
 
 ### Accueil et tableau de bord
 

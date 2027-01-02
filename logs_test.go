@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestLogSink(t *testing.T) {
@@ -30,12 +32,83 @@ func TestLogSink(t *testing.T) {
 	pretty := newLogSink(&buf, true)
 	pretty.request("GET", "/health", 200, time.Millisecond)
 	pretty.event(event{Time: instant{at}, Event: "phone_back"})
+	pretty.request("GET", "-", 404, time.Millisecond)
 	got := squeeze(stripANSI(buf.String()))
-	// Every line carries its ISO date and time.
-	for _, want := range []string{time.Now().Format(time.DateOnly) + " ", "INFO GET /health 200 1ms",
-		at.Local().Format(time.DateTime) + " INFO"} {
+	// The time only, the day on a separator line; INFO left out.
+	for _, want := range []string{"── " + frenchDate(time.Now()) + " ──", time.Now().Format("15:") + "",
+		"GET /health 200 1ms", "── " + frenchDate(at.Local()) + " ──", at.Local().Format(time.TimeOnly) + " ↻ Téléphone de retour",
+		"WARN GET - 404"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sortie sans %q :\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "INFO") || strings.Contains(got, time.Now().Format(time.DateOnly)) {
+		t.Errorf("INFO ou date ISO :\n%s", got)
+	}
+}
+
+func TestFrenchDate(t *testing.T) {
+	if got := frenchDate(time.Date(2027, 1, 2, 11, 0, 0, 0, time.UTC)); got != "samedi 2 janvier 2027" {
+		t.Error(got)
+	}
+}
+
+// #126: in a narrow terminal, no line of serve is wider than the terminal:
+// the banner changes layout, the logo is drawn whole or not at all, and a
+// long line goes on under its label.
+func TestLogSinkNarrow(t *testing.T) {
+	at := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)
+	long := event{Time: instant{at}, Event: "connect_failed", Queue: "default",
+		Cause: "le téléphone ne répond pas, hors de portée ou Bluetooth coupé", RetryIn: "5m0s", Source: "queue"}
+	for _, width := range []int{120, 80, 60, 50, 40} {
+		var buf bytes.Buffer
+		l := newLogSink(&buf, true)
+		l.width = func() int { return width }
+		l.serveBanner([]string{"http://127.0.0.1:8080", "http://[::1]:8080"}, "bsms", "default", true)
+		banner := stripANSI(buf.String())
+		l.event(long)
+		l.event(event{Time: instant{at}, Event: "sms_received", ID: 3})
+		l.request("POST", "/messages", 202, 3*time.Millisecond)
+		out := stripANSI(buf.String())
+		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("%d colonnes : ligne de %d : %q", width, w, line)
+			}
+		}
+		logoWhole := strings.Contains(banner, logo[0]) && strings.Contains(banner, logo[1])
+		logoPart := strings.Contains(banner, "█▄▄") || strings.Contains(banner, "▄█")
+		if logoPart && !logoWhole {
+			t.Errorf("%d colonnes : logo coupé :\n%s", width, banner)
+		}
+		for _, want := range []string{"http://127.0.0.1:8080", "http://[::1]:8080", "bsms config get", "api.password", at.Local().Format(time.TimeOnly)} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%d colonnes : sans %q :\n%s", width, want, out)
+			}
+		}
+		switch {
+		case width >= logNarrow && !strings.Contains(out, "SMS reçu"+strings.Repeat(" ", 4)):
+			t.Errorf("%d colonnes : libellés non alignés :\n%s", width, out)
+		case width < logNarrow && !strings.Contains(out, "SMS reçu · reçu #3"):
+			t.Errorf("%d colonnes : détails sans « · » :\n%s", width, out)
+		}
+		if width == 120 && !strings.Contains(banner, "http://127.0.0.1:8080 · http://[::1]:8080") {
+			t.Errorf("120 colonnes : bannière changée :\n%s", banner)
+		}
+		if width < 60 && (logoPart || !strings.Contains(banner, "bsms · API locale")) {
+			t.Errorf("%d colonnes : mot compact attendu :\n%s", width, banner)
+		}
+	}
+}
+
+// The logo of bsms about is drawn whole, and no line is wider than the
+// terminal.
+func TestAboutNarrow(t *testing.T) {
+	for _, width := range []int{120, 80, 60, 40} {
+		out := stripANSI(renderAbout(snapshot{}, width, display{}, styles{}, false, time.Now()))
+		for _, line := range strings.Split(out, "\n") {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("%d colonnes : ligne de %d : %q", width, w, line)
+			}
 		}
 	}
 }

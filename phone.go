@@ -25,9 +25,11 @@ type session interface {
 	// Send returns nil once the phone accepted the SMS, errRefused if it
 	// rejected it and errUnknown if the outcome is not known.
 	Send(ctx context.Context, number, text string) error
-	// Inbox lists the messages of the inbox received since since, at most
-	// max from offset, without changing them (research R1).
-	Inbox(ctx context.Context, since time.Time, offset, max int) ([]inboxEntry, error)
+	// Inbox lists the most recent messages of the inbox received from since
+	// to until (both included, zero: no bound), at most max, without
+	// changing them (research R1). Android lists at most the 100 most recent
+	// and ignores the offsets past them: callers page by date with until.
+	Inbox(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error)
 	// Message returns the text of a message of the inbox. If it was unread
 	// and the download marked it read, it is set unread again and restored
 	// is true (research R2).

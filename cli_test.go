@@ -77,14 +77,14 @@ func (f *fakePhone) receive(sender string, at time.Time, text string) string {
 	return f.inbox.add(sender, at, "sms-gsm", text)
 }
 
-func (s *fakeSession) Inbox(_ context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+func (s *fakeSession) Inbox(_ context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
 	s.f.listed++
 	if s.f.inboxErr != nil {
 		return nil, s.f.inboxErr
 	}
-	return s.f.inbox.list(since, offset, max), nil
+	return s.f.inbox.list(since, until, max), nil
 }
 
 func (s *fakeSession) Message(_ context.Context, handle string, wasUnread bool) (string, bool, error) {

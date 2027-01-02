@@ -904,6 +904,12 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   **même avec `--no-poll`**, entre deux SMS envoyés : l'envoi et la relève ne se
   gênent jamais. Pendant qu'un `serve` tourne, `bsms inbox fetch` est refusé
   (code 1) : `bsms inbox list` lit ce qu'il a relevé.
+- **Historique** : `bsms inbox fetch --since 365d` importe toute l'année, lus
+  compris et sans doublon. Android ne liste que les 100 messages les plus
+  récents à la fois : bsms remonte le temps page par page, par date. Une relève
+  s'arrête après 200 nouveaux SMS ou 60 s (`stopped_early` en JSON) ; la
+  relancer reprend sans trou :
+  `while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do :; done`.
 - **`--watch`** relève toutes les `--interval` (de 10s à 1h, `inbox.interval`
   par défaut) et affiche `15:04  expéditeur  texte` ; en `--json`, une ligne
   JSON par SMS. Une erreur (téléphone hors de portée) est signalée sur stderr et

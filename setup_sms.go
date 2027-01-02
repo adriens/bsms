@@ -113,7 +113,7 @@ func (r *setupRun) waitTestSMS(ctx context.Context, number string, sentAt time.T
 // findTestSMS tells whether the inbox holds the test SMS from number
 // received since since; a local sender gets the country code of country. It only reads: an unread message is left unread.
 func findTestSMS(ctx context.Context, s session, number, country string, since time.Time) (bool, error) {
-	entries, err := s.Inbox(ctx, since, 0, 50)
+	entries, err := s.Inbox(ctx, since, time.Time{}, 50)
 	if err != nil {
 		return false, err
 	}

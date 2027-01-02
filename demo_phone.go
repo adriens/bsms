@@ -149,7 +149,7 @@ func (p *simPhone) receive(sender, text string) {
 	p.inbox.add(sender, p.now(), "sms-gsm", text)
 }
 
-func (s simSession) Inbox(ctx context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+func (s simSession) Inbox(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (s simSession) Inbox(ctx context.Context, since time.Time, offset, max int)
 	}
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
-	return s.p.inbox.list(since, offset, max), nil
+	return s.p.inbox.list(since, until, max), nil
 }
 
 func (s simSession) Message(ctx context.Context, handle string, _ bool) (string, bool, error) {

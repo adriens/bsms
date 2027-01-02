@@ -19,7 +19,6 @@ type demoOptions struct {
 	pace     string
 	interval time.Duration // between two generated messages; 0: no traffic
 	rnd      *rand.Rand
-	quiet    bool // bsms demo --console: no log, it would break the screen
 }
 
 // paceLabel describes the traffic of the demo for its banner.

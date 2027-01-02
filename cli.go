@@ -27,8 +27,8 @@ type app struct {
 	demoDir        string    // folder of the demo database (011)
 	// demoSeen is set once the command opened a demo database: from then
 	// on, no session can be opened on a real phone (research R3).
-	demoSeen bool
-	demoNote string // first status line of the console under bsms demo --console
+	demoSeen    bool
+	consoleNote string // first status line of the console under serve/demo --console
 }
 
 // show is the display of the human output: masked with --mask (014).

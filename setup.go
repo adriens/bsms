@@ -759,8 +759,13 @@ func obexHint(noSession bool) string {
 		install = "sudo apt install bluez-obexd"
 	case has("fedora", "rhel"):
 		install = "sudo dnf install bluez-obexd"
+	case has("steamos"):
+		// Read-only system: pacman would need steamos-readonly disable, undone by updates.
+		return "SteamOS est en lecture seule : installe bluez-obex dans un conteneur distrobox " +
+			"(distrobox create -i archlinux, puis sudo pacman -S bluez-obex dans le conteneur) " +
+			"et lance-y /usr/lib/bluetooth/obexd ; il rejoint la session D-Bus de l'hôte"
 	case has("arch"):
-		install = "sudo pacman -S bluez bluez-utils"
+		install = "sudo pacman -S bluez bluez-utils bluez-obex"
 	default:
 		install = "installe le paquet obexd de ta distribution (souvent bluez-obexd)"
 	}

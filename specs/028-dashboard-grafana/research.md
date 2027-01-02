@@ -38,7 +38,7 @@
 
   | Période | Intervalle | Nombre | Alignement (heure locale) |
   |---|---|---|---|
-  | `15m` | 30 s | 30 | seconde 0 ou 30 |
+  | `15m` | 1 min | 15 | minute |
   | `1h` | 1 min | 60 | minute |
   | `6h` | 10 min | 36 | minute multiple de 10 |
   | `24h` | 1 h | 24 | heure (inchangé) |
@@ -47,7 +47,7 @@
   Le dernier intervalle contient `now` ; la période va du début du premier intervalle à `now`,
   la précédente a la même durée (règle de la 010). Alignement par `time.Date` sur l'heure
   murale locale (fuseaux à 30 ou 45 min corrects). `parsePeriod` : valeur inconnue → `24h`.
-- **Rationale**: 24 à 60 points par courbe, lisible sur 720 px ; `24h` garde son sens pour les
+- **Rationale**: la minute est le grain des vues d'agrégats (R12) ; 15 à 60 points par courbe, lisible sur 720 px ; `24h` garde son sens pour les
   scripts.
 - **Alternatives considered**: `7d` par jour (7 points, trop grossier pour une courbe) ;
   fenêtres glissantes non alignées (graduations illisibles).
@@ -56,17 +56,15 @@
 
 ## R5 — Courbe de la file
 
-- **Decision**: une requête
-  `SELECT enqueued_at, finished_at FROM sms WHERE queue = ? AND enqueued_at < :to AND
-  (finished_at IS NULL OR finished_at >= :from)`, puis pour chaque intervalle, la valeur à sa
-  fin (ou à `now` pour le dernier) = SMS mis en file avant cet instant et non finis à cet
-  instant. Tout état final (y compris annulé et DLQ) sort de la file. La dernière valeur égale
-  `pending + sending` actuel.
-- **Rationale**: aucune donnée nouvelle (Q1) ; une seule requête bornée par la période.
-- **Alternatives considered**: historiser la file (nouvelle table, rétention à gérer).
-- **Performance**: pas d'index ajouté a priori. Un test de charge (100 000 SMS, période `7d`)
-  garde SC-004 ; s'il dépasse 1 s, ajouter `CREATE INDEX sms_enqueued ON sms (queue,
-  enqueued_at)` par migration versionnée.
+- **Decision**: lue dans `agg_queue_minute` (R12), qui compte par minute et par file les SMS
+  entrés (`enqueued`) et sortis (`finished`, tout état final y compris annulé et DLQ).
+  Profondeur au début de la période = `SUM(enqueued - finished)` des minutes antérieures ;
+  puis cumul minute par minute jusqu'à la fin de chaque intervalle (ou `now` pour le dernier).
+  La dernière valeur égale `pending + sending` actuel.
+- **Rationale**: aucune donnée nouvelle (Q1) ; agrégat défini une fois dans la base, partagé
+  avec Rill ; deux requêtes indexées sur la même vue.
+- **Alternatives considered**: historiser la file (nouvelle table, rétention à gérer) ;
+  intervalles recalculés en Go sur les lignes de `fact_message` (agrégat hors des vues).
 
 ## R6 — Courbes miniatures des panneaux
 
@@ -112,3 +110,51 @@
   « reconnexion » (ambre, `onerror`, le navigateur relance selon `retry: 3000`), « arrêté »
   (gris, `refresh` ≠ `live`), « rafraîchi toutes les 30 s » sans JS ou sans flux. Le bandeau
   « Service injoignable » de la 010 reste pour les échecs htmx.
+
+## R11 — Historique lu dans les vues de reporting
+
+- **Decision**: tous les agrégats historiques du tableau de bord (envois finis par état et
+  intervalle, reçus, période précédente, courbe de la file) lisent les vues d'agrégats (R12),
+  jamais les tables `sms` et `inbox` ; le détail non agrégé lit `fact_message`. Envois : `direction = 'out'`, état final, `at_utc` (= fin) ; reçus :
+  `direction = 'in'`, `at_utc` (= réception) ; priorité en code (`low`, `high`, `urgent`).
+  Migration 13 : `fact_message` est recréée avec `enqueued_utc` et `finished_utc` (NULL pour
+  les reçus), nécessaires à la courbe de la file. L'état courant (file en cours, journal
+  récent, téléphone, `/metrics`) n'est pas de l'historique : il reste exposé en direct et non
+  agrégé par le tableau de bord, le JSON et l'API, avec ses lectures actuelles partagées avec
+  la CLI.
+- **Rationale**: règle du projet : tout consommateur de l'historique (tableau de bord, Rill,
+  DuckDB, skill) passe par les vues ; une seule définition, des chiffres identiques partout,
+  et aucune donnée personnelle exposée par construction.
+- **Alternatives considered**: lire les tables (plan initial) : indicateurs calculés deux fois,
+  risque d'écart avec Rill ; nouvelle vue dédiée au tableau de bord : doublon de `fact_message`.
+
+## R12 — Vues d'agrégats à la minute et index
+
+- **Decision**: migration 13 ajoute deux vues, grain minute UTC
+  (`minute_utc` = `strftime('%Y-%m-%dT%H:%M:00Z', …)`), chaque branche groupant directement
+  sur la table avec la même expression que son index :
+  - `agg_message_minute` : minute, `direction`, `state`, `queue`, `priority`, `origin`,
+    `messages`, `segments`, `latency_s_sum` ; `out` sur `coalesce(finished_at, enqueued_at)`,
+    `in` sur `received_at` ; mêmes codes que `fact_message`.
+  - `agg_queue_minute` : minute, `queue`, `enqueued`, `finished` ; branche entrées sur
+    `enqueued_at`, branche sorties sur `finished_at` (`WHERE finished_at IS NOT NULL`).
+
+  Index (migration 13) sur les expressions exactes :
+  `sms (strftime(…, coalesce(finished_at, enqueued_at)))`, `sms (queue, strftime(…, enqueued_at))`,
+  `sms (queue, strftime(…, finished_at)) WHERE finished_at IS NOT NULL`,
+  `inbox (strftime(…, received_at))`. Le fuseau local s'applique en Go en sommant les minutes
+  dans les intervalles (décalages multiples de 15 min : alignement exact).
+- **Rationale**: vérifié avec SQLite 3.50 (`EXPLAIN QUERY PLAN`) : un filtre sur `minute_utc`
+  descend dans chaque branche groupée et devient `SEARCH … USING INDEX` ; une vue agrégée
+  posée sur `fact_message` (`datetime(…)` puis `substr`) fait un `SCAN` complet.
+- **Alternatives considered**: agréger au-dessus de `fact_message` (pas d'index possible) ;
+  tables d'agrégats tenues par triggers (données dupliquées, pas de vue matérialisée en
+  SQLite) ; grain 30 s (pas de sens pour Rill, surcoût).
+- **Deux grains** : les courbes et décomptes sont à la minute (la minute en cours est incluse
+  et se met à jour en direct) ; le direct reste **événementiel** : chaque événement du flux
+  SSE déclenche le rechargement (debounce 300 ms), la file en cours et le journal récent sont
+  des lignes individuelles (horodatage stocké à la nanoseconde, affiché à la seconde, ordre par
+  `seq`), et le JSON et l'API continuent d'exposer ce détail non agrégé. Rien n'est perdu :
+  les vues d'agrégats s'ajoutent aux lignes, elles ne les remplacent pas.
+- **Contrôle**: test `EXPLAIN QUERY PLAN` des requêtes du tableau de bord : aucun
+  `SCAN sms` ni `SCAN inbox` ; test d'égalité `agg_message_minute` = `fact_message` groupée.

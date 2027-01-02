@@ -38,8 +38,8 @@ du JSON (FR-022), `refresh` → `hx-trigger` ([contracts/http.md](contracts/http
 ## Performance (SC-004)
 
 Test de charge : base temporaire de 100 000 SMS répartis sur 30 jours, `GET /dashboard` et
-`/dashboard/live` pour chaque période en moins de 1 s. Au-delà : index
-`sms (queue, enqueued_at)` par migration (research R5).
+`/dashboard/live` pour chaque période en moins de 1 s, agrégats lus dans les vues `agg_*`
+indexées (research R12) ; `EXPLAIN QUERY PLAN` sans `SCAN sms` ni `SCAN inbox`.
 
 ## Captures
 

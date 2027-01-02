@@ -229,7 +229,7 @@ données du site : retour au sombre.
   et partageable en favori.
 - **FR-015**: Une série temporelle MUST montrer envoyés, échecs (rejetés et inconnus) et expirés
   en courbes superposées (une par série, chacune avec un léger remplissage dessous et une couleur
-  propre, légende incluse), par intervalle : 30 s pour 15 min, 1 min pour 1 h, 10 min pour 6 h, 1 h pour 24 h, 6 h pour
+  propre, légende incluse), par intervalle : 1 min pour 15 min et 1 h, 10 min pour 6 h, 1 h pour 24 h, 6 h pour
   7 jours. Les heures MUST être graduées dans le fuseau local de la machine.
 - **FR-016**: Le survol (ou le focus clavier) d'un intervalle MUST afficher son début et ses
   valeurs exactes. Sans JavaScript, ces valeurs MUST rester disponibles en texte alternatif.
@@ -256,6 +256,14 @@ données du site : retour au sombre.
   ses champs existants MUST rester compatibles.
 - **FR-023**: Le README MUST présenter le nouveau tableau de bord, ses panneaux avec leur
   périmètre, les périodes et le direct.
+- **FR-024**: Tout l'historique affiché (envois finis, reçus, période précédente, courbe de la
+  file) MUST être lu dans les vues de reporting, comme Rill, DuckDB et la skill, jamais dans
+  les tables : mêmes chiffres partout. Les agrégats (décomptes, courbes, file par intervalle)
+  MUST venir de vues d'agrégats ; le détail non agrégé et en direct (lignes de la file, journal
+  récent, flux, JSON et API) MUST rester disponible, lu dans les vues de faits ou l'état
+  courant, au grain de l'événement (une ligne par SMS ou événement, horodatage d'origine,
+  ordre par `seq`), jamais arrondi à la minute. Les lectures d'une période MUST utiliser un index (pas de parcours complet des
+  tables `sms` et `inbox`).
 
 ### Key Entities
 
@@ -281,7 +289,7 @@ données du site : retour au sombre.
 - **SC-004**: La page s'affiche en moins de 1 s avec 100 000 SMS dans l'historique, quelle que
   soit la période.
 - **SC-005**: Pour chaque période, les décomptes des panneaux égalent ceux du JSON du tableau de
-  bord et de l'API ; sur un scénario de test, les compteurs de `/metrics` augmentent exactement
+  bord, de l'API et d'une requête SQL sur les vues (`fact_message` et `agg_message_minute` concordent ; mêmes chiffres que Rill) ; sur un scénario de test, les compteurs de `/metrics` augmentent exactement
   des mêmes nombres ; les valeurs actuelles (en attente, DLQ) égalent `bsms queue` et `/metrics`.
   Vérifié automatiquement.
 - **SC-006**: Aucune réponse ni message du flux ne contient de numéro, nom, alias, texte de SMS,

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -109,13 +111,18 @@ func newInboxListCmd(a *app) *cobra.Command {
 		from         []string
 		since, until string
 		unread, stop bool
+		follow       bool
 		limit        int
 	)
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "Liste les SMS reçus, du plus récent au plus ancien (sans les marquer lus)",
+		Long: "Liste les SMS reçus, du plus récent au plus ancien, sans les marquer lus.\n\n" +
+			"Avec --follow, affiche les derniers (--limit) puis chaque nouveau SMS dès qu'il est\n" +
+			"enregistré, jusqu'à Ctrl-C : une ligne par SMS, une ligne JSON avec --json. Ne relève\n" +
+			"pas le téléphone : bsms serve ou bsms inbox fetch --watch s'en chargent.",
 		Example: "  bsms inbox list\n  bsms inbox list --unread\n  bsms inbox list --from famille --since 7d\n" +
-			"  bsms inbox list --stop --json",
+			"  bsms inbox list --stop --json\n  bsms inbox list --follow\n  bsms inbox list --follow --json | jq -r .text",
 		Args: usageArgs(cobra.NoArgs),
 	}
 	cmd.Flags().StringArrayVar(&from, "from", nil, "expéditeur : alias, groupe, numéro ou nom (répétable)")
@@ -124,9 +131,13 @@ func newInboxListCmd(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&unread, "unread", false, "seulement les non lus")
 	cmd.Flags().BoolVar(&stop, "stop", false, "seulement les demandes de désinscription")
 	cmd.Flags().IntVar(&limit, "limit", 20, "nombre maximal de SMS affichés")
-	cmd.RunE = func(*cobra.Command, []string) error {
+	cmd.Flags().BoolVar(&follow, "follow", false, "suit les nouveaux SMS reçus jusqu'à Ctrl-C")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if limit <= 0 {
 			return usagef("--limit doit être positif")
+		}
+		if follow && until != "" {
+			return usagef("--until et --follow sont incompatibles")
 		}
 		return a.withStore(func(st *store) error {
 			f := inboxFilter{Unread: unread, Stop: stop, Limit: limit}
@@ -146,6 +157,9 @@ func newInboxListCmd(a *app) *cobra.Command {
 				if f.Numbers, f.Senders, err = st.fromFilter(from); err != nil {
 					return err
 				}
+			}
+			if follow {
+				return a.followReceived(cmd.Context(), st, f)
 			}
 			list, total, unreadN, err := st.listReceived(f)
 			if err != nil {
@@ -181,6 +195,57 @@ func newInboxListCmd(a *app) *cobra.Command {
 		})
 	}
 	return cmd
+}
+
+// followReceived shows the last SMS of f, the oldest first, then each new
+// one as soon as it is saved, until ctx ends (Ctrl-C: code 0). It wakes up
+// on the sms_received events, written with the SMS (research R1).
+func (a *app) followReceived(ctx context.Context, st *store, f inboxFilter) error {
+	a.warnNoFetch(st)
+	from, err := st.lastSeq()
+	if err != nil {
+		return err
+	}
+	last, err := st.lastReceivedID()
+	if err != nil {
+		return err
+	}
+	first, _, _, err := st.listReceived(f)
+	if err != nil {
+		return err
+	}
+	first = slices.DeleteFunc(first, func(r receivedSMS) bool { return r.ID > last })
+	slices.Reverse(first)
+	if err := a.printReceivedLines(st, first); err != nil {
+		return err
+	}
+	fl := st.follow(ctx, from, eventFilter{Names: []string{"sms_received"}})
+	defer fl.Close()
+	for {
+		if last, err = a.printNewReceived(st, f, last); err != nil {
+			return err
+		}
+		_, err := fl.next(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// warnNoFetch tells, on stderr, that no fetch will bring new SMS.
+func (a *app) warnNoFetch(st *store) {
+	msg := ""
+	if c, err := st.inboxConfig(); err == nil && !c.Enabled {
+		msg = inboxDisabledHint
+	} else if _, served := readServeState(st.path); !served && !watchRunning(st.path) {
+		msg = "aucune relève en cours : lance bsms serve ou bsms inbox fetch --watch"
+	}
+	if msg != "" {
+		printHuman(a.stderr, humanStyles(a.stderr).warning.Render(msg))
+	}
 }
 
 var receivedHeaders = []string{"ID", "REÇU", "", "DE", "TEXTE", ""}

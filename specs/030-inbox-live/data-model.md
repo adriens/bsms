@@ -20,7 +20,7 @@ de la relève.
 
 ## Événement `inbox_file_failed`
 
-- Niveau `warn`, libellé « fichier des SMS reçus en échec », source de la relève.
+- Niveau `warn`, libellé « fichier inaccessible », source de la relève.
 - `cause` : erreur système (chemin avec `~`), jamais de numéro ni de texte.
 - Au plus un par relève.
 

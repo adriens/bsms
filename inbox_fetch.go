@@ -49,6 +49,8 @@ type fetchResult struct {
 	Skipped      int  `json:"skipped"`
 	Restored     int  `json:"restored_unread"`
 	StoppedEarly bool `json:"stopped_early"`
+	// FileError is the first failure to write inbox.file, if any (research R5).
+	FileError string `json:"-"`
 }
 
 // journal is the store whose committed events go to f.log, if set.
@@ -164,7 +166,14 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		maxTime = inboxMaxTime
 	}
 	began := time.Now()
+	file, err := getSetting(st.db, inboxFileS)
+	if err != nil {
+		return res, err
+	}
 	defer func() {
+		if res.FileError != "" {
+			f.record(event{Event: "inbox_file_failed", Cause: res.FileError})
+		}
 		if res.New > 0 {
 			f.record(event{Event: "inbox_fetched", Count: res.New})
 		}
@@ -224,6 +233,11 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 		if isNew {
 			res.New++
 			stepf(f.verbose, "SMS reçu #%d enregistré", id)
+			if file != "" {
+				if err := st.appendInboxFile(file, id); err != nil && res.FileError == "" {
+					res.FileError = homeless(err.Error())
+				}
+			}
 		}
 	}
 	return res, nil

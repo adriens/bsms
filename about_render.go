@@ -258,6 +258,9 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		} else {
 			inbox = dot(counts, "relève désactivée (bsms config set inbox.enabled true)")
 		}
+		if in.File != "" {
+			inbox = dot(inbox, "fichier "+in.File)
+		}
 	}
 	if sv := s.Serve.v; s.Serve.ok {
 		since := ""

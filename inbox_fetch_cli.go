@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -86,6 +88,13 @@ func newInboxFetchCmd(a *app) *cobra.Command {
 	return cmd
 }
 
+// warnInboxFile reports a failure to write inbox.file: the SMS are saved.
+func (a *app) warnInboxFile(res fetchResult) {
+	if res.FileError != "" {
+		printHuman(a.stderr, humanStyles(a.stderr).warning.Render("fichier des SMS reçus : "+res.FileError))
+	}
+}
+
 // fetchError is a failed fetch as the user reads it.
 func fetchError(err error) error {
 	if errors.Is(err, errTransferBusy) {
@@ -103,6 +112,7 @@ func (a *app) fetchOnce(ctx context.Context, f fetcher) error {
 	if err != nil {
 		return fetchError(err)
 	}
+	a.warnInboxFile(res)
 	mesh := a.meshAfterFetch(ctx, f.st, mark)
 	if a.opts.json {
 		return printJSON(a.stdout, struct {
@@ -187,6 +197,9 @@ func (a *app) fetchWatch(ctx context.Context, f fetcher, every time.Duration) er
 	if err != nil {
 		return err
 	}
+	if release := holdWatchLock(st.path); release != nil {
+		defer release()
+	}
 	if !a.opts.json {
 		printHuman(a.stderr, fmt.Sprintf("relève toutes les %s (Ctrl-C pour arrêter)", every))
 	}
@@ -200,11 +213,12 @@ func (a *app) fetchWatch(ctx context.Context, f fetcher, every time.Duration) er
 		if ctx.Err() != nil {
 			return nil
 		}
+		a.warnInboxFile(res)
 		a.meshAfterFetch(ctx, st, mark)
 		if err != nil {
 			printHuman(a.stderr, "relève impossible : "+a.show().scrub(fetchError(err).Error()))
 		}
-		if last, err = a.printNewReceived(st, last); err != nil {
+		if last, err = a.printNewReceived(st, inboxFilter{}, last); err != nil {
 			return err
 		}
 		if res.StoppedEarly {
@@ -216,30 +230,71 @@ func (a *app) fetchWatch(ctx context.Context, f fetcher, every time.Duration) er
 	}
 }
 
-// printNewReceived prints the SMS saved after the id last and returns the
-// last id printed.
-func (a *app) printNewReceived(st *store, last int64) (int64, error) {
-	list, _, _, err := st.listReceived(inboxFilter{AfterID: last})
+// printNewReceived prints the SMS of f saved after the id last, the oldest
+// first, and returns the last id printed.
+func (a *app) printNewReceived(st *store, f inboxFilter, last int64) (int64, error) {
+	f.AfterID, f.Limit, f.Offset = last, 0, 0
+	list, _, _, err := st.listReceived(f)
 	if err != nil {
 		return last, err
 	}
 	slices.Reverse(list)
+	if err := a.printReceivedLines(st, list); err != nil {
+		return last, err
+	}
+	for _, r := range list {
+		last = max(last, r.ID)
+	}
+	return last, nil
+}
+
+// printReceivedLines prints each SMS on a line, or a JSON line with --json.
+func (a *app) printReceivedLines(st *store, list []receivedSMS) error {
 	js, senders, err := st.receivedWithSenders(list)
 	if err != nil {
-		return last, err
+		return err
 	}
 	d := a.show()
 	for i, r := range list {
 		if a.opts.json {
 			if err := printJSONLine(a.stdout, js[i]); err != nil {
-				return last, err
+				return err
 			}
 		} else {
 			printHuman(a.stdout, watchLine(r, senders[i], d))
 		}
-		last = max(last, r.ID)
 	}
-	return last, nil
+	return nil
+}
+
+func watchLockPath(db string) string { return db + ".watch.lock" }
+
+// holdWatchLock marks an inbox fetch --watch running on the database db
+// until release; nil when the lock cannot be taken (research R3).
+func holdWatchLock(db string) (release func()) {
+	f, err := os.OpenFile(watchLockPath(db), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return nil
+	}
+	return func() { f.Close() }
+}
+
+// watchRunning tells whether an inbox fetch --watch holds the lock of db.
+func watchRunning(db string) bool {
+	f, err := os.Open(watchLockPath(db))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == nil {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return false
+	}
+	return true
 }
 
 // watchLine is "15:04  who  text  ⚑ désinscription", on a single line.

@@ -948,6 +948,7 @@ bsms inbox fetch                    # relève une fois, sans serve
 bsms inbox fetch --since 7d         # rattrape aussi les 7 derniers jours (au plus inbox.retention si elle est réglée)
 bsms inbox fetch --watch            # relève en continu, un nouveau SMS par ligne, jusqu'à Ctrl-C
 bsms inbox list --unread            # liste sans marquer lu (--from, --since, --until, --stop, --limit)
+bsms inbox list --follow            # suit les SMS reçus en direct, avec le texte, jusqu'à Ctrl-C
 bsms inbox show 7                   # texte complet, marque lu
 bsms inbox stop 6                   # applique une demande « STOP » au contact (refus des SMS)
 bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 ; --force hors terminal)
@@ -967,6 +968,30 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   par défaut) et affiche `15:04  expéditeur  texte` ; en `--json`, une ligne
   JSON par SMS. Une erreur (téléphone hors de portée) est signalée sur stderr et
   la relève continue.
+- **En direct, même avec `serve`** : `bsms inbox list --follow` affiche les
+  derniers SMS (`--limit`, filtres `--from`, `--unread`, `--stop`, `--since`),
+  puis chaque nouveau SMS dès qu'il est enregistré (moins de 2 s), sans rien
+  marquer lu ; `--json` donne une ligne JSON par SMS, `--mask` masque. Il ne
+  relève pas lui-même : c'est `serve` ou `inbox fetch --watch` ; sans l'un ni
+  l'autre, il le signale sur stderr. `--until` est refusé avec `--follow`. Le
+  délai d'arrivée reste celui de `inbox.interval`.
+- **Fichier JSON Lines** (désactivé par défaut) : chaque relève (`serve`,
+  `inbox fetch`, `--watch`) ajoute une ligne par **nouveau** SMS, l'objet de
+  `bsms inbox list --json`, jamais de doublon ni de ligne coupée :
+
+  ```bash
+  bsms config set inbox.file ~/.local/share/bsms/inbox.jsonl   # chemin absolu, ~ accepté
+  tail -F ~/.local/share/bsms/inbox.jsonl | jq .
+  tail -F ~/.local/share/bsms/inbox.jsonl | jq --unbuffered -r 'select(.text | test("code"; "i")) | .text' | head -1
+  bsms config set inbox.file ""                                 # désactive (le fichier reste)
+  ```
+
+  Le fichier (0600, dossier 0700) contient numéros et textes en clair : ni
+  `--mask` ni `BSMS_MASK` ne s'y appliquent. bsms ne le réécrit jamais
+  (`inbox purge` et `inbox.retention` n'y touchent pas) : la rotation passe par
+  logrotate (`copytruncate` ou non, `tail -F` suit). Une écriture impossible
+  (disque plein, droits) est signalée sur stderr et par l'événement
+  `inbox_file_failed` ; le SMS reste en base.
 - **Désinscriptions** : un SMS qui se réduit à « STOP », « STOP SMS »,
   « ARRÊT », « DÉSABONNER » ou « UNSUBSCRIBE » (casse, accents et ponctuation
   ignorés) est marqué `⚑` ; rien n'est appliqué sans `bsms inbox stop`, et le

@@ -690,7 +690,10 @@ func newConfigCmd(a *app) *cobra.Command {
 			"inbox.enabled : relève des SMS reçus par bsms serve, false par défaut ; l'activer fixe le\n" +
 			"point de départ : seuls les SMS reçus ensuite sont relevés (bsms inbox fetch --since\n" +
 			"remonte plus loin). inbox.interval : délai entre deux relèves, de 10s à 1h, 60s par\n" +
-			"défaut. inbox.retention : conservation des SMS reçus, illimitée par défaut (0).\n\n" +
+			"défaut. inbox.retention : conservation des SMS reçus, illimitée par défaut (0).\n" +
+			"inbox.file : fichier JSON Lines (chemin absolu, ~ accepté) où chaque relève ajoute une\n" +
+			"ligne par nouveau SMS reçu, l'objet de bsms inbox list --json, pour tail -F | jq ; vide\n" +
+			"par défaut (désactivé). Fichier 0600, jamais masqué, jamais purgé par bsms.\n\n" +
 			"network.enabled : relevé du réseau du téléphone par bsms serve, true par défaut.\n" +
 			"network.interval : délai entre deux relevés, de 1m à 24h, 5m par défaut.\n" +
 			"network.battery_low : seuil de batterie faible, de 5 à 50 (%), 20 par défaut.\n\n" +
@@ -714,6 +717,7 @@ func newConfigCmd(a *app) *cobra.Command {
 			"  bsms config set send.interval 2s\n" +
 			"  bsms config set retention 90d\n" +
 			"  bsms config set inbox.enabled true\n" +
+			"  bsms config set inbox.file ~/.local/share/bsms/inbox.jsonl\n" +
 			"  bsms config set network.interval 10m\n" +
 			"  bsms config set phone.number +687000009\n" +
 			"  bsms config set console.notify off\n" +
@@ -730,6 +734,7 @@ func newConfigCmd(a *app) *cobra.Command {
 			"api.password\tmot de passe de l'API locale", "retention\tconservation des SMS terminés",
 			"send.interval\tpause entre deux envois", "inbox.enabled\trelève des SMS reçus",
 			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus",
+			"inbox.file\tfichier JSON Lines des SMS reçus",
 			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
 			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur",
 			"phone.reconnect\treconnexion du téléphone par bsms serve", "backup.keep\tsauvegardes gardées",

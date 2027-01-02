@@ -97,7 +97,7 @@ func (a *app) runTUI(ctx context.Context, st *store, start string) error {
 	}
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(a.stdin), tea.WithOutput(a.stdout))
 	m.send = p.Send
-	m.status = a.demoNote
+	m.status = a.consoleNote
 	_, err = p.Run()
 	m.stopPass()
 	if err != nil && ctx.Err() == nil {

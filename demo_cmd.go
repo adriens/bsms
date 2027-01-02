@@ -74,12 +74,11 @@ func newDemoCmd(a *app) *cobra.Command {
 				return usagef("--port invalide : %d (de 0 à 65535)", port)
 			case !ok:
 				return usagef("--pace invalide : %q (calme, normal ou charge)", pace)
-			case console && a.opts.json:
-				return usagef("--console et --json sont incompatibles")
-			case console && a.opts.verbose:
-				return usagef("--verbose n'est pas disponible avec --console : la trace brouillerait l'écran")
-			case console && !tuiTerminal(a.stdin, a.stdout):
-				return usagef(tuiNeedsTerminal)
+			}
+			if console {
+				if err := a.consoleUsage(); err != nil {
+					return err
+				}
 			}
 			if pace == "chargé" {
 				pace = "charge"
@@ -104,11 +103,14 @@ func newDemoCmd(a *app) *cobra.Command {
 			}
 			a.simulate(a.demoDir)
 			o := serveOptions{port: port, poll: true,
-				demo: &demoOptions{pace: pace, interval: interval, rnd: rnd, quiet: console}}
+				demo: &demoOptions{pace: pace, interval: interval, rnd: rnd}, quiet: console}
 			if !console {
 				return a.serve(cmd.Context(), st, o)
 			}
-			return a.demoConsole(cmd.Context(), st, o)
+			return a.serveConsole(cmd.Context(), st, o, demoNow, func(urls []string) string {
+				return fmt.Sprintf("démo : tableau de bord %s/dashboard · identifiants %s / %s",
+					urls[0], demoUser, demoPassword)
+			})
 		},
 	}
 	f := cmd.Flags()
@@ -121,10 +123,25 @@ func newDemoCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-// demoConsole runs the demo in the background and the console in front, on
-// a second connection so that it sees the simulated traffic (research R8).
-// Leaving the console stops the demo.
-func (a *app) demoConsole(ctx context.Context, st *store, o serveOptions) error {
+// consoleUsage checks the flags that --console of serve and demo refuses.
+func (a *app) consoleUsage() error {
+	switch {
+	case a.opts.json:
+		return usagef("--console et --json sont incompatibles")
+	case a.opts.verbose:
+		return usagef("--verbose n'est pas disponible avec --console : la trace brouillerait l'écran")
+	case !tuiTerminal(a.stdin, a.stdout):
+		return usagef(tuiNeedsTerminal)
+	}
+	return nil
+}
+
+// serveConsole runs serve (or the demo) in the background and the console in
+// front, on a second connection so that it sees the traffic (research R8);
+// note gives the console's first status line from the listening URLs.
+// Leaving the console stops serve.
+func (a *app) serveConsole(ctx context.Context, st *store, o serveOptions, now func() time.Time,
+	note func(urls []string) string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ready := make(chan []string, 1)
@@ -137,10 +154,9 @@ func (a *app) demoConsole(ctx context.Context, st *store, o serveOptions) error 
 	case err := <-done:
 		return err
 	}
-	view, err := openStore(st.path, demoNow, 0)
+	view, err := openStore(st.path, now, 0)
 	if err == nil {
-		a.demoNote = fmt.Sprintf("démo : tableau de bord %s/dashboard · identifiants %s / %s",
-			urls[0], demoUser, demoPassword)
+		a.consoleNote = note(urls)
 		err = a.runTUI(ctx, view, viewQueue)
 		view.Close()
 	}

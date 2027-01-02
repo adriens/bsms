@@ -1000,6 +1000,7 @@ dès que possible.
 bsms serve                          # http://127.0.0.1:8080 et http://[::1]:8080
 bsms serve --port 9090 --json       # journal JSON Lines sur stdout
 bsms serve --no-poll                # API seule : les messages restent en file
+bsms serve --console               # console plein écran au lieu du journal ; q arrête serve
 bsms config get api.password        # mot de passe, généré au premier lancement
 ```
 

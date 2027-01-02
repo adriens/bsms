@@ -1189,8 +1189,11 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
   `WARN` pour un 4xx ou un SMS rejeté, `ERROR` pour un 5xx ou un résultat
   inconnu). Dans un terminal : carte d'accueil (adresses, documentation,
   identifiants, état de l'envoi) puis lignes courtes et colorées
-  (`09:30:12  INFO   POST   /messages  202  3ms`), avec la date à chaque
-  changement de jour. Hors terminal (systemd, conteneur, redirection) : logfmt,
+  (`09:30:12  POST   /messages  202  3ms`) : l'heure seule, une ligne
+  `── samedi 2 janvier 2027 ──` à chaque changement de jour, `INFO` omis
+  (`WARN`/`ERROR` en couleur). Sous 80 colonnes, la carte se replie (une
+  adresse par ligne, puis sans cadre) et les lignes longues passent à la
+  ligne sous leur texte. Hors terminal (systemd, conteneur, redirection) : logfmt,
   lisible par journald, Loki ou `grep level=WARN`. `--json` : JSON Lines sur
   stdout. Jamais de numéro, de texte ni d'identifiant de message.
 

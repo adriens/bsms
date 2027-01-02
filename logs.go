@@ -46,8 +46,27 @@ type logSink struct {
 	pretty bool
 	st     styles
 	text   slog.Handler
-	prefix string // starts every line: "démo · " in bsms demo
-	self   string // origin of the writer: the others are named on each line
+	prefix string     // starts every line: "démo · " in bsms demo
+	self   string     // origin of the writer: the others are named on each line
+	width  func() int // columns of the terminal, read at each line; nil: unknown
+	day    string     // day of the last pretty line, for the day separator
+}
+
+// logNarrow is the width below which the pretty lines drop their columns.
+const logNarrow = 80
+
+// cols is the width of the terminal, 0 when unknown.
+func (l *logSink) cols() int {
+	if l.width == nil {
+		return 0
+	}
+	return l.width()
+}
+
+// narrow tells a terminal too narrow for aligned columns.
+func (l *logSink) narrow() bool {
+	w := l.cols()
+	return w > 0 && w < logNarrow
 }
 
 func newLogSink(w io.Writer, pretty bool) *logSink {
@@ -66,6 +85,18 @@ func newLogSink(w io.Writer, pretty bool) *logSink {
 func (l *logSink) colorsFrom(term io.Writer) {
 	l.st = humanStyles(term)
 	l.out.Profile = colorprofile.Detect(term, os.Environ())
+	l.width = func() int { return termWidth(term) }
+}
+
+var (
+	frenchDays   = []string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"}
+	frenchMonths = []string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+		"septembre", "octobre", "novembre", "décembre"}
+)
+
+// frenchDate is « vendredi 2 janvier 2027 ».
+func frenchDate(t time.Time) string {
+	return fmt.Sprintf("%s %d %s %d", frenchDays[t.Weekday()], t.Day(), frenchMonths[t.Month()-1], t.Year())
 }
 
 // log writes one entry: msg and attrs in logfmt, or pretty in a terminal.
@@ -80,8 +111,27 @@ func (l *logSink) log(at time.Time, level slog.Level, pretty, msg string, attrs 
 		l.text.Handle(context.Background(), r)
 		return
 	}
-	fmt.Fprintln(l.out, l.prefix+l.st.disconnected.Render(at.Format(time.DateTime))+"  "+
-		levelColors[level].Render(levelNames[level])+"  "+pretty)
+	// The time only, the date on a separator line at each new day; INFO is
+	// left out, the colour of the symbol tells it.
+	if day := at.Format(time.DateOnly); day != l.day {
+		l.day = day
+		fmt.Fprintln(l.out, l.prefix+l.st.disconnected.Render("── "+frenchDate(at)+" ──"))
+	}
+	head := l.prefix + l.st.disconnected.Render(at.Format(time.TimeOnly)) + "  "
+	if level != slog.LevelInfo {
+		pretty = levelColors[level].Render(strings.TrimSpace(levelNames[level])) + " " + pretty
+	}
+	// A line wider than the terminal goes on under the label, instead of
+	// being wrapped by the terminal at the first column.
+	indent := ansi.StringWidth(head)
+	if w := l.cols(); w > 0 && w-indent >= 20 && indent+ansi.StringWidth(pretty) > w {
+		rows := strings.Split(ansi.Wrap(pretty, w-indent, " "), "\n")
+		for i := 1; i < len(rows); i++ {
+			rows[i] = strings.Repeat(" ", indent) + strings.TrimLeft(rows[i], " ")
+		}
+		pretty = strings.Join(rows, "\n")
+	}
+	fmt.Fprintln(l.out, head+pretty)
 }
 
 // info and warn log a message of serve itself (start, settings).
@@ -96,8 +146,12 @@ func (l *logSink) warn(msg string, attrs ...slog.Attr) {
 // request logs an API request: never its path, which may hold an id, only
 // the route pattern ("-" when no route matched).
 func (l *logSink) request(method, route string, status int, d time.Duration) {
-	pretty := fmt.Sprintf("%-6s %-16s ", method, route) + requestLevelStyle(status).Render(strconv.Itoa(status)) +
-		"  " + l.st.disconnected.Render(fmt.Sprintf("%dms", d.Milliseconds()))
+	cols, gap := fmt.Sprintf("%-6s %-16s ", method, route), "  "
+	if l.narrow() {
+		cols, gap = method+" "+route+" ", " "
+	}
+	pretty := cols + requestLevelStyle(status).Render(strconv.Itoa(status)) +
+		gap + l.st.disconnected.Render(fmt.Sprintf("%dms", d.Milliseconds()))
 	l.log(time.Now(), requestLevel(status), pretty, "requête", slog.String("method", method), slog.String("route", route),
 		slog.Int("status", status), slog.Int64("duration_ms", d.Milliseconds()))
 }
@@ -142,15 +196,23 @@ func (l *logSink) event(e event) {
 	if e.Seq != 0 {
 		attrs = append(attrs, slog.Int64("seq", e.Seq))
 	}
-	l.log(e.Time.Time, eventLevel(e.Event), eventText(e, l.st, l.self), eventLabel(e.Event), attrs...)
+	l.log(e.Time.Time, eventLevel(e.Event), eventLine(e, l.st, l.self, !l.narrow()), eventLabel(e.Event), attrs...)
 }
 
 // eventText is an event without its time: symbol and label, padded so that
 // the details line up, then SMS, cause and next try; then its origin, when
 // it is not self.
-func eventText(e event, st styles, self string) string {
+func eventText(e event, st styles, self string) string { return eventLine(e, st, self, true) }
+
+// eventLine is eventText, or without padding and with the details after
+// « · » when aligned is false, for a narrow terminal.
+func eventLine(e event, st styles, self string, aligned bool) string {
 	label := eventSymbol(e.Event) + " " + eventTitle(e.Event)
-	label += strings.Repeat(" ", max(eventLabelWidth-ansi.StringWidth(label), 0))
+	sep := " · "
+	if aligned {
+		label += strings.Repeat(" ", max(eventLabelWidth-ansi.StringWidth(label), 0))
+		sep = "  "
+	}
 	switch e.Event {
 	case "sent", "phone_back", "network_back":
 		label = st.success.Render(label)
@@ -177,7 +239,7 @@ func eventText(e event, st styles, self string) string {
 	if e.Source != "" && e.Source != self {
 		parts = append(parts, "("+sourceLabel(e.Source)+")")
 	}
-	return strings.Join(parts, "  ")
+	return strings.Join(parts, sep)
 }
 
 // eventSubject is what an event is about: the SMS (« reçu #id » for a
@@ -271,24 +333,94 @@ func (l *logSink) serveBanner(urls []string, user, queue string, poll bool) {
 		}
 		return
 	}
-	lines := gradientLogo()
-	lines[0] += "   " + l.st.header.Render("API locale")
-	lines[1] += "   " + l.st.key.Bold(true).Render(versionLabel(displayVersion(version)))
-	pad := strings.Repeat(" ", logoWidth+3)
-	row := func(label, value string) string {
-		return pad + l.st.border.Render(fmt.Sprintf("%-14s", label)) + value
-	}
 	envoi := l.st.success.Render("actif")
 	if !poll {
 		envoi = l.st.warning.Render("désactivé (les messages restent en file)")
 	}
-	lines = append(lines, "",
-		row("adresse", strings.Join(urls, " · ")),
-		row("documentation", docs),
-		row("identifiants", user+" · mot de passe : bsms config get api.password"),
-		row("file", queue+" · envoi "+envoi))
+	password := "bsms config get api.password"
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fmt.Fprintln(l.out, lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(animPurple).
-		Padding(0, 2).Render(strings.Join(lines, "\n")))
+	fmt.Fprintln(l.out, bannerLayout(l.cols(), l.st, func(wide bool) []bannerRow {
+		if wide {
+			return []bannerRow{{"adresse", []string{strings.Join(urls, " · ")}}, {"documentation", []string{docs}},
+				{"identifiants", []string{user + " · mot de passe : " + password}}, {"file", []string{queue + " · envoi " + envoi}}}
+		}
+		return []bannerRow{{"adresse", urls}, {"documentation", []string{docs}},
+			{"identifiants", []string{"utilisateur " + user, "mot de passe : " + password}},
+			{"file", []string{queue, "envoi " + envoi}}}
+	}))
+}
+
+// bannerRow is a line of the serve banner: a label and its values, one per
+// line when the terminal is narrow.
+type bannerRow struct {
+	label  string
+	values []string
+}
+
+// bannerLayout draws the serve banner in the first layout that fits width
+// (0: unknown, the widest): the logo on the left of a card, then the logo
+// above one value per line, then plain lines without card. The logo is only
+// drawn whole, never cut or wrapped by the terminal.
+func bannerLayout(width int, st styles, rows func(wide bool) []bannerRow) string {
+	title := st.header.Render("API locale") + "   " + st.key.Bold(true).Render(versionLabel(displayVersion(version)))
+	render := func(pad string, rs []bannerRow) []string {
+		var out []string
+		for _, r := range rs {
+			for i, v := range r.values {
+				label := ""
+				if i == 0 {
+					label = r.label
+				}
+				out = append(out, pad+st.border.Render(fmt.Sprintf("%-14s", label))+v)
+			}
+		}
+		return out
+	}
+	card := func(lines []string) string {
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(animPurple).
+			Padding(0, 2).Render(strings.Join(lines, "\n"))
+	}
+	fits := func(s string) bool {
+		if width <= 0 {
+			return true
+		}
+		for _, line := range strings.Split(s, "\n") {
+			if ansi.StringWidth(line) > width {
+				return false
+			}
+		}
+		return true
+	}
+	lines := gradientLogo()
+	lines[0] += "   " + st.header.Render("API locale")
+	lines[1] += "   " + st.key.Bold(true).Render(versionLabel(displayVersion(version)))
+	wide := card(append(append(lines, ""), render(strings.Repeat(" ", logoWidth+3), rows(true))...))
+	if fits(wide) {
+		return wide
+	}
+	medium := card(append(append(gradientLogo(), title, ""), render("", rows(false))...))
+	if fits(medium) {
+		return medium
+	}
+	// Plain lines: the compact word instead of the logo, and a value that
+	// does not fit beside its label goes under it.
+	out := []string{st.header.Bold(true).Render("bsms") + " · " + title}
+	for _, r := range rows(false) {
+		beside := true
+		for _, v := range r.values {
+			beside = beside && (width <= 0 || 14+ansi.StringWidth(v) <= width)
+		}
+		if beside {
+			out = append(out, render("", []bannerRow{r})...)
+			continue
+		}
+		out = append(out, st.border.Render(r.label))
+		for _, v := range r.values {
+			for _, line := range strings.Split(ansi.Wrap(v, max(width-2, 10), " "), "\n") {
+				out = append(out, "  "+strings.TrimLeft(line, " "))
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }

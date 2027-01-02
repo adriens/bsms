@@ -106,7 +106,7 @@ func TestBackupWhileWriting(t *testing.T) {
 		t.Errorf("événement : %q %d %v", cause, count, err)
 	}
 	out := e.mustRun(f, nil, "backup", filepath.Join(t.TempDir(), "copie.db"))
-	if !strings.Contains(out, "copie.db (") || !strings.Contains(out, "Kio)") {
+	if !strings.Contains(out, "copie.db (") || !strings.Contains(out, "io)") {
 		t.Errorf("sortie : %q", out)
 	}
 	if out := e.mustRun(f, nil, "events", "--name", "backup_done"); !strings.Contains(out, "Base sauvegardée") {

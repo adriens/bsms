@@ -1346,19 +1346,9 @@ les SMS de tous les processus (`serve`, `bsms send`, API) et ne baissent ni
 après une purge ni après un redémarrage, donc `rate()` et `increase()` restent
 justes.
 
-Essai avec VictoriaMetrics (un seul binaire) :
-
-```bash
-cat > scrape.yml <<'YML'
-scrape_configs:
-  - job_name: bsms
-    scrape_interval: 15s
-    static_configs:
-      - targets: ["127.0.0.1:8080"]
-YML
-victoria-metrics-prod -promscrape.config=scrape.yml
-# http://127.0.0.1:8428/vmui : sum by (bsms_sms_state) (increase(bsms_sms_finished_total[1h]))
-```
+Recette de bout en bout (Prometheus, tableau de bord dans le terminal avec grafatui,
+alertes, variante VictoriaMetrics, import dans Grafana) :
+[docs/supervision.md](docs/supervision.md).
 
 Alertes utiles : `bsms_sender_retry_in_seconds > 0` pendant 10 min (téléphone
 injoignable), `increase(bsms_sms_finished_total{bsms_sms_state!="sent"}[1h]) > 0`,

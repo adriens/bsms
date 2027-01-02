@@ -107,11 +107,18 @@ func TestAPISecurity(t *testing.T) {
 		}
 	}
 	// Health and documentation need no credentials.
-	for _, path := range []string{"/health", "/openapi.json", "/docs/", "/docs/swagger-ui.css", "/docs/init.js"} {
-		code, _, _ := at.do("GET", path, nil, func(r *http.Request) { r.Header.Del("Authorization") })
+	for _, path := range []string{"/health", "/openapi.json", "/docs/", "/docs/redoc.standalone.js", "/docs/init.js", "/docs/try/", "/docs/try/swagger-ui.css", "/docs/try/init.js"} {
+		code, _, w := at.do("GET", path, nil, func(r *http.Request) { r.Header.Del("Authorization") })
 		if code != 200 {
 			t.Errorf("%s : %d", path, code)
 		}
+		// The documentation may not reach any other origin.
+		if csp := w.Header().Get("Content-Security-Policy"); strings.HasPrefix(path, "/docs/") && !strings.Contains(csp, "connect-src 'self'") {
+			t.Errorf("%s : CSP %q", path, csp)
+		}
+	}
+	if _, _, w := at.do("GET", "/docs/", nil); !strings.Contains(w.Body.String(), "redoc.standalone.js") || !strings.Contains(w.Body.String(), `href="try/"`) {
+		t.Errorf("/docs/ : %s", w.Body)
 	}
 	if code, _, w := at.do("GET", "/docs", nil); code != 301 || w.Header().Get("Location") != "/docs/" {
 		t.Errorf("/docs : %d %v", code, w.Header())

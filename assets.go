@@ -13,7 +13,8 @@ var openapiJSON []byte
 //go:embed web/docs web/ui
 var webFS embed.FS
 
-// docsFS is the Swagger UI served at /docs/, without any CDN.
+// docsFS is the API documentation served at /docs/, without any CDN: Redoc
+// to read it, Swagger UI under /docs/try/ to call it.
 var docsFS = func() fs.FS {
 	sub, err := fs.Sub(webFS, "web/docs")
 	if err != nil {

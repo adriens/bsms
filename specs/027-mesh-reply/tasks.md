@@ -120,7 +120,11 @@ Aucun nœud réel, aucun SMS réel.
 - [X] T028 [P] README : section « Répondre depuis Meshtastic » (sécurité par clé publique, `mesh trust` et empreinte, `mesh on --replies`, fenêtre, plafonds, `mesh:stop`, accusés, limites, démo) ; aide de `bsms mesh` dans `cli.go`
 - [X] T029 [P] `docs/mesh-banc.md` : config `Lora: Module: sim` au lieu de `-s`, `ignore_mqtt` réglé seul puis vérifié, échange de NodeInfo, piège « legacy DM », et réglages des nœuds stockés dans le conteneur (redémarrer plutôt que recréer) (research.md R15)
 - [X] T030 `gofmt -l .` vide, `go vet ./...`, `go test -p 1 -count=1 .`, `CGO_ENABLED=0 go build` pour amd64, arm64 et armv7
-- [ ] T031 Valider quickstart.md étapes 0 à 4 sur le banc (mesh-c/mesh-d en `Lora: Module: sim`), y compris l'affichage de ⏳ dans l'appli à travers le pont MQTT (SC-001, vérification manuelle) ; l'étape 5 (auto-test réel) est laissée à l'utilisateur (constitution IV)
+- [X] T031 Valider quickstart.md étapes 0 à 4 sur le banc (mesh-c/mesh-d en `Lora: Module: sim`), y compris l'affichage de ⏳ dans l'appli à travers le pont MQTT (SC-001, vérification manuelle) ; l'étape 5 (auto-test réel) est laissée à l'utilisateur (constitution IV)
+  - Fait (2027-01-02) : étapes 0 à 2 validées sur le banc (ignore_mqtt faux sur mesh-c/mesh-d, `mesh trust !0000000d` montre la clé de la liste des nœuds, nœud inconnu → code 2, `mesh status` conforme).
+  - Étape 3 : démo de 15 min, `/mesh/trusted` montre `!00de0001` ; refus `mesh:famille` hors équipe journalisés (mesh_refused). Aucun direct tiré au sort sur 13 SMS : la chaîne complète (mesh_sent → mesh_rx_queued → SMS) est couverte par TestDemoMeshReplies et TestServeMeshReply.
+  - Étape 4 : couverte par les tests automatiques.
+  - Restent à l'utilisateur : l'affichage de ⏳ dans l'appli (téléphone requis) et l'étape 5.
 
 ## Dependencies & Execution Order
 

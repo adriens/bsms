@@ -701,9 +701,9 @@ func newConfigCmd(a *app) *cobra.Command {
 			"phone.number : numéro du téléphone émetteur, enregistré comme celui d'un contact (country\n" +
 			"s'applique) ; bsms setup le demande s'il manque et s'en sert pour l'exemple final. Jamais\n" +
 			"dans le journal ni l'API ; masqué avec --mask.\n\n" +
-			"console.notify : notifications de bureau de bsms console (SMS reçu, demande STOP, SMS en\n" +
-			"échec, téléphone déconnecté ou de retour), on par défaut ; off les coupe. La touche n les\n" +
-			"coupe le temps d'une session.",
+			"console.notify : notifications de bureau de bsms console, et de bsms serve lancé dans un\n" +
+			"terminal (SMS reçu, demande STOP, SMS en échec, téléphone déconnecté ou de retour), on par\n" +
+			"défaut ; off les coupe. La touche n de la console les coupe le temps d'une session.",
 		Example: "  bsms config set country +687\n" +
 			"  bsms config set country +33   # bsms contact add paul 0639980001 → +33639980001\n" +
 			"  bsms config set send.interval 2s\n" +

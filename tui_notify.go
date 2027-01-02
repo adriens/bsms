@@ -78,17 +78,27 @@ func (m *tuiModel) notifyNew() tea.Cmd {
 			break
 		}
 	}
+	m.notifier.masked = m.show.masked
 	var cmds []tea.Cmd
-	for _, n := range m.notifications(list) {
+	for _, n := range m.notifier.notifications(list) {
+		n.OnlyWhenUnfocused = true
 		cmds = append(cmds, tea.SendNotification(n))
 	}
 	return tea.Batch(cmds...)
 }
 
+// notifier turns journal events into desktop notifications, for the console
+// and for bsms serve in a terminal.
+type notifier struct {
+	st        *store
+	masked    bool // senders shown masked, never as an alias
+	phoneDown bool // a disconnection was notified, its retries are not
+}
+
 // notifications turns new events, oldest first, into at most one
 // notification per kind: received SMS, unsubscribe requests, failures and
 // the phone's state.
-func (m *tuiModel) notifications(list []event) []tea.Notification {
+func (m *notifier) notifications(list []event) []tea.Notification {
 	var received, stops, failed []string
 	var phone *tea.Notification
 	for _, e := range list {
@@ -146,13 +156,10 @@ func (m *tuiModel) notifications(list []event) []tea.Notification {
 	if phone != nil {
 		out = append(out, *phone)
 	}
-	for i := range out {
-		out[i].OnlyWhenUnfocused = true
-	}
 	return out
 }
 
-func (m *tuiModel) notifyTitle(s string) string {
+func (m *notifier) notifyTitle(s string) string {
 	if m.st.demo {
 		return "bsms (simulation) — " + s
 	}
@@ -162,14 +169,14 @@ func (m *tuiModel) notifyTitle(s string) string {
 // notifySender is who sent the received SMS id, as a notification may show
 // it: the contact's alias or the masked number; with --mask (or m), the
 // masked number only. stop tells whether the SMS asks to unsubscribe.
-func (m *tuiModel) notifySender(id int64) (from string, stop bool) {
+func (m *notifier) notifySender(id int64) (from string, stop bool) {
 	r, err := m.st.getReceived(id)
 	if err != nil {
 		return "expéditeur inconnu", false
 	}
 	s, err := resolveSender(m.st.db, r)
 	switch {
-	case err == nil && s.Contact != nil && !m.show.masked:
+	case err == nil && s.Contact != nil && !m.masked:
 		from = s.Contact.Alias
 	case s.Number != nil:
 		from = maskNumber(*s.Number)

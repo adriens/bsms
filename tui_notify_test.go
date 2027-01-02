@@ -145,3 +145,38 @@ func TestTUINotifyOff(t *testing.T) {
 		t.Fatalf("valeur invalide acceptée : code %d", code)
 	}
 }
+
+// bsms serve shows the notifications with the sequence of the terminal, never
+// in one that would print it.
+func TestTermNotification(t *testing.T) {
+	n := tea.Notification{Title: "bsms — Téléphone de retour", Body: "connexion; rétablie\n", Urgency: tea.UrgencyHigh}
+	env := func(kv ...string) func(string) string {
+		return func(k string) string {
+			for i := 0; i+1 < len(kv); i += 2 {
+				if kv[i] == k {
+					return kv[i+1]
+				}
+			}
+			return ""
+		}
+	}
+	for _, c := range []struct {
+		env  func(string) string
+		want string
+	}{
+		{env("TERM_PROGRAM", "ghostty"), "\x1b]777;notify;bsms — Téléphone de retour;connexion, rétablie \x07"},
+		{env("TERM_PROGRAM", "iTerm.app"), "\x1b]9;bsms — Téléphone de retour: connexion, rétablie \x07"},
+		{env("TERM", "xterm-256color"), ""},
+		{env("TERM", "linux"), ""},
+	} {
+		if got := termNotification(n, c.env); got != c.want {
+			t.Errorf("%q, attendu %q", got, c.want)
+		}
+	}
+	if got := termNotification(n, env("KITTY_WINDOW_ID", "1")); !strings.HasPrefix(got, "\x1b]99;i=bsms:e=1:d=0:u=2;") {
+		t.Errorf("kitty : %q", got)
+	}
+	if got := termNotification(n, env("TERM_PROGRAM", "ghostty", "TMUX", "/tmp/t")); !strings.HasPrefix(got, "\x1bPtmux;") {
+		t.Errorf("tmux : %q", got)
+	}
+}

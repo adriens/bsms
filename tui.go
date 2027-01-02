@@ -215,7 +215,7 @@ type tuiModel struct {
 
 	notify    bool  // desktop notifications (#107): console.notify, toggled with n
 	notifySeq int64 // last event of the journal looked at for them
-	phoneDown bool  // a disconnection was notified, its retries are not
+	notifier  notifier
 }
 
 func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string) (*tuiModel, error) {
@@ -230,6 +230,7 @@ func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string)
 		return nil, err
 	}
 	m.header.serve, m.header.serveOK = readServeState(st.path)
+	m.notifier.st = st
 	if m.notify, err = st.consoleNotify(); err != nil {
 		return nil, err
 	}

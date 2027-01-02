@@ -155,6 +155,9 @@ Champs d'un SMS reçu : `id`, `received_at`, `from.sender`, `from.number`,
 `from.contact.alias`, `text`, `read`, `stop_request` (demande de désinscription).
 Si le réglage `inbox.file` est actif (`bsms config get inbox.file`), chaque nouveau SMS reçu y
 est aussi ajouté, une ligne JSON de ce format (`tail -F <fichier> | jq`).
+Un SMS reçu plus de `inbox.live_window` (24h par défaut, 0 = toujours) avant sa relève est
+rangé sans rien déclencher (ni `sms_received`, ni fichier, ni transfert mesh) ; l'événement
+`inbox_late` les résume. L'import d'historique est donc silencieux.
 
 Importer l'historique (lus compris, sans doublon) : une relève s'arrête après 200 nouveaux
 SMS ou 60 s ; la relancer tant que `stopped_early` vaut `true` (reprise sans trou).

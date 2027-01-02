@@ -118,9 +118,10 @@ func (a *app) fetchOnce(ctx context.Context, f fetcher) error {
 		return printJSON(a.stdout, struct {
 			New          int            `json:"new"`
 			Seen         int            `json:"seen"`
+			Late         int            `json:"late,omitempty"`
 			StoppedEarly bool           `json:"stopped_early"`
 			Mesh         *meshFetchJSON `json:"mesh,omitempty"`
-		}{res.New, res.Seen, res.StoppedEarly, mesh})
+		}{res.New, res.Seen, res.Late, res.StoppedEarly, mesh})
 	}
 	printHuman(a.stdout, fetchSummary(res))
 	return nil
@@ -183,6 +184,9 @@ func fetchSummary(res fetchResult) string {
 	if res.New > 0 {
 		s += fmt.Sprintf(" (%s sur le téléphone)", plural(res.Seen, "vu"))
 	}
+	if res.Late > 0 {
+		s += fmt.Sprintf(", dont %d anciens rangés sans rien déclencher", res.Late)
+	}
 	if res.StoppedEarly {
 		s += " ; relève partielle : relance bsms inbox fetch pour la suite"
 	}
@@ -233,7 +237,7 @@ func (a *app) fetchWatch(ctx context.Context, f fetcher, every time.Duration) er
 // printNewReceived prints the SMS of f saved after the id last, the oldest
 // first, and returns the last id printed.
 func (a *app) printNewReceived(st *store, f inboxFilter, last int64) (int64, error) {
-	f.AfterID, f.Limit, f.Offset = last, 0, 0
+	f.AfterID, f.Limit, f.Offset, f.Live = last, 0, 0, true
 	list, _, _, err := st.listReceived(f)
 	if err != nil {
 		return last, err

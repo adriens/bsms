@@ -13,10 +13,11 @@ import (
 
 // Settings of the reception (data-model.md, Réglages).
 const (
-	inboxEnabled   = "inbox.enabled"
-	inboxIntervalS = "inbox.interval"
-	inboxRetention = "inbox.retention"
-	inboxSince     = "inbox.since" // internal: when the reception was enabled
+	inboxEnabled    = "inbox.enabled"
+	inboxIntervalS  = "inbox.interval"
+	inboxRetention  = "inbox.retention"
+	inboxLiveWindow = "inbox.live_window"
+	inboxSince      = "inbox.since" // internal: when the reception was enabled
 
 	defaultInboxInterval = time.Minute
 	minInboxInterval     = 10 * time.Second
@@ -44,6 +45,28 @@ func parseInboxRetention(s string) (time.Duration, error) {
 	d, err := parseRetention("conservation des SMS reçus", s)
 	if err != nil {
 		return 0, usagef("conservation des SMS reçus invalide : %q (ex. 30d, 72h ; 0 = illimitée)", s)
+	}
+	return d, nil
+}
+
+const (
+	defaultLiveWindow = 24 * time.Hour
+	minLiveWindow     = time.Hour
+	maxLiveWindow     = 365 * 24 * time.Hour
+)
+
+// parseInboxLiveWindow reads inbox.live_window: a new SMS received longer ago
+// than it is stored silently (031). 24h by default, 0 for always live.
+func parseInboxLiveWindow(s string) (time.Duration, error) {
+	if s == "" {
+		return defaultLiveWindow, nil
+	}
+	if s == "0" {
+		return 0, nil
+	}
+	d, err := parseDays(s)
+	if err != nil || d < minLiveWindow || d > maxLiveWindow {
+		return 0, usagef("fenêtre de déclenchement invalide : %q (de 1h à 365d, ex. 24h, 3d ; 0 = toujours)", s)
 	}
 	return d, nil
 }
@@ -80,7 +103,9 @@ type inboxConfig struct {
 	Enabled   bool
 	Interval  time.Duration
 	Retention time.Duration // 0: no limit
-	Since     time.Time     // start of the reception, zero if never enabled
+	// LiveWindow: a new SMS older than it triggers nothing; 0: always live.
+	LiveWindow time.Duration
+	Since      time.Time // start of the reception, zero if never enabled
 }
 
 func (st *store) inboxConfig() (inboxConfig, error) {
@@ -89,7 +114,7 @@ func (st *store) inboxConfig() (inboxConfig, error) {
 		return c, nil
 	}
 	values := map[string]string{}
-	for _, name := range []string{inboxEnabled, inboxIntervalS, inboxRetention, inboxSince} {
+	for _, name := range []string{inboxEnabled, inboxIntervalS, inboxRetention, inboxLiveWindow, inboxSince} {
 		v, err := getSetting(st.db, name)
 		if err != nil {
 			return c, err
@@ -102,6 +127,9 @@ func (st *store) inboxConfig() (inboxConfig, error) {
 		return c, err
 	}
 	if c.Retention, err = parseInboxRetention(values[inboxRetention]); err != nil {
+		return c, err
+	}
+	if c.LiveWindow, err = parseInboxLiveWindow(values[inboxLiveWindow]); err != nil {
 		return c, err
 	}
 	if v := values[inboxSince]; v != "" {
@@ -225,6 +253,13 @@ func (st *store) markInboxSeen(device, handle string, at time.Time) error {
 // isNew is false when the SMS was already known under another handle
 // (renumbering, other phone): only the handle is added (research R4).
 func (st *store) insertReceived(device, handle, sender string, at time.Time, text string) (id int64, isNew bool, err error) {
+	return st.saveReceived(device, handle, sender, at, text, false)
+}
+
+// saveReceived is insertReceived; a late SMS (older than inbox.live_window)
+// is stored without sms_received nor mesh forwarding, only the mesh STOP
+// protection (031).
+func (st *store) saveReceived(device, handle, sender string, at time.Time, text string, late bool) (id int64, isNew bool, err error) {
 	_, err = st.change(func(tx *sql.Tx, rec func(event)) error {
 		country, err := getSetting(tx, "country")
 		if err != nil {
@@ -244,8 +279,10 @@ func (st *store) insertReceived(device, handle, sender string, at time.Time, tex
 				isStopRequest(text)).Scan(&id); err != nil {
 				return err
 			}
-			rec(event{Event: "sms_received", ID: id})
-			if err := meshRoute(tx, rec, id, number, at, st.now(), text); err != nil {
+			if !late {
+				rec(event{Event: "sms_received", ID: id})
+			}
+			if err := meshRoute(tx, rec, id, number, at, st.now(), text, late); err != nil {
 				return err
 			}
 		case err != nil:
@@ -277,6 +314,8 @@ type inboxFilter struct {
 	Unread, Stop     bool
 	Limit, Offset    int   // Limit 0: no limit
 	AfterID          int64 // only the SMS saved after this one (inbox fetch --watch)
+	// Live keeps the SMS announced by sms_received: not the late ones (031).
+	Live bool
 }
 
 func (f inboxFilter) where() (string, []any) {
@@ -309,6 +348,10 @@ func (f inboxFilter) where() (string, []any) {
 	}
 	if f.AfterID > 0 {
 		conds, args = append(conds, `id > ?`), append(args, f.AfterID)
+	}
+	if f.Live {
+		conds, args = append(conds, `id IN (SELECT inbox_id FROM event WHERE name = 'sms_received' AND inbox_id > ?)`),
+			append(args, f.AfterID)
 	}
 	if len(conds) == 0 {
 		return "", nil

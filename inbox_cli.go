@@ -18,7 +18,8 @@ func newInboxCmd(a *app) *cobra.Command {
 			"base locale. Rien n'est jamais modifié ni effacé sur le téléphone.\n\n" +
 			"La réception est désactivée par défaut : bsms config set inbox.enabled true. Seuls\n" +
 			"les SMS reçus après l'activation sont relevés. Réglages : inbox.interval (60s par\n" +
-			"défaut), inbox.retention (illimitée par défaut, 0).\n\n" +
+			"défaut), inbox.retention (illimitée par défaut, 0), inbox.live_window (24h par défaut :\n" +
+			"un SMS plus ancien à sa relève est rangé sans rien déclencher).\n\n" +
 			"bsms inbox fetch relève sans serve, une fois ou en continu avec --watch.\n" +
 			"bsms inbox list ne marque rien comme lu ; bsms inbox show marque lu. Un SMS « STOP »\n" +
 			"est signalé (⚑) ; bsms inbox stop l'applique au contact.",

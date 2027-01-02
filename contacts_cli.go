@@ -691,6 +691,9 @@ func newConfigCmd(a *app) *cobra.Command {
 			"point de départ : seuls les SMS reçus ensuite sont relevés (bsms inbox fetch --since\n" +
 			"remonte plus loin). inbox.interval : délai entre deux relèves, de 10s à 1h, 60s par\n" +
 			"défaut. inbox.retention : conservation des SMS reçus, illimitée par défaut (0).\n" +
+			"inbox.live_window : un nouveau SMS reçu plus de 24h (défaut) avant sa relève (rattrapage\n" +
+			"après un long arrêt) est rangé sans rien déclencher (ni sms_received, ni transfert mesh,\n" +
+			"ni inbox.file) ; un seul événement inbox_late les résume. De 1h à 365d, 0 = toujours.\n" +
 			"inbox.file : fichier JSON Lines (chemin absolu, ~ accepté) où chaque relève ajoute une\n" +
 			"ligne par nouveau SMS reçu, l'objet de bsms inbox list --json, pour tail -F | jq ; vide\n" +
 			"par défaut (désactivé). Fichier 0600, jamais masqué, jamais purgé par bsms.\n\n" +
@@ -718,6 +721,7 @@ func newConfigCmd(a *app) *cobra.Command {
 			"  bsms config set retention 90d\n" +
 			"  bsms config set inbox.enabled true\n" +
 			"  bsms config set inbox.file ~/.local/share/bsms/inbox.jsonl\n" +
+			"  bsms config set inbox.live_window 3d\n" +
 			"  bsms config set network.interval 10m\n" +
 			"  bsms config set phone.number +687000009\n" +
 			"  bsms config set console.notify off\n" +
@@ -735,6 +739,7 @@ func newConfigCmd(a *app) *cobra.Command {
 			"send.interval\tpause entre deux envois", "inbox.enabled\trelève des SMS reçus",
 			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus",
 			"inbox.file\tfichier JSON Lines des SMS reçus",
+			"inbox.live_window\tâge au-delà duquel un SMS relevé ne déclenche rien",
 			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
 			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur",
 			"phone.reconnect\treconnexion du téléphone par bsms serve", "backup.keep\tsauvegardes gardées",

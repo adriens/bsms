@@ -255,6 +255,13 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 		}
 		if in.Enabled {
 			inbox = dot(counts, "relève toutes les "+in.Interval)
+			switch in.LiveWindow {
+			case "":
+			case "0":
+				inbox = dot(inbox, "déclenchement toujours")
+			default:
+				inbox = dot(inbox, "fenêtre de déclenchement "+in.LiveWindow)
+			}
 		} else {
 			inbox = dot(counts, "relève désactivée (bsms config set inbox.enabled true)")
 		}

@@ -111,8 +111,10 @@ type inboxInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Interval string `json:"interval,omitempty"`
 	File     string `json:"file,omitempty"` // inbox.file, ~ for the home directory
-	Total    int    `json:"total"`
-	Unread   int    `json:"unread"`
+	// LiveWindow is inbox.live_window as set; empty for the default (24h).
+	LiveWindow string `json:"live_window,omitempty"`
+	Total      int    `json:"total"`
+	Unread     int    `json:"unread"`
 }
 
 type serveInfo struct {
@@ -613,6 +615,7 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 			if in.Interval, _ = getSetting(tx, "inbox.interval"); in.Interval == "" {
 				in.Interval = "60s"
 			}
+			in.LiveWindow, _ = getSetting(tx, inboxLiveWindow)
 		}
 		if file, _ := getSetting(tx, inboxFileS); file != "" {
 			in.File = homeless(file)

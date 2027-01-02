@@ -18,6 +18,7 @@ type memMessage struct {
 type mailbox struct {
 	msgs []memMessage
 	next uint64
+	sent bool // the sent folder: handles apart from the inbox's
 }
 
 var errNoMessage = errors.New("message absent du téléphone")
@@ -25,7 +26,11 @@ var errNoMessage = errors.New("message absent du téléphone")
 // add puts an unread SMS in the inbox and returns its handle.
 func (b *mailbox) add(sender string, at time.Time, typ, text string) string {
 	b.next++
-	h := fmt.Sprintf("%016X", 1<<54+b.next)
+	base := uint64(1 << 54)
+	if b.sent {
+		base = 1 << 53
+	}
+	h := fmt.Sprintf("%016X", base+b.next)
 	b.msgs = append(b.msgs, memMessage{inboxEntry{Handle: h, Sender: sender, Received: at, Type: typ}, text})
 	return h
 }

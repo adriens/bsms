@@ -90,21 +90,33 @@ func finishedFlags(cmd *cobra.Command, states []string, state *string, limit *in
 
 func newQueueHistoryCmd(a *app) *cobra.Command {
 	var (
-		state string
-		limit int
+		state  string
+		limit  int
+		origin string
 	)
 	cmd := &cobra.Command{
-		Use:     "history",
-		Short:   "Liste les SMS terminés, du plus récent au plus ancien",
-		Example: "  bsms queue history\n  bsms queue history --state sent --limit 5",
+		Use:   "history",
+		Short: "Liste les SMS terminés, du plus récent au plus ancien",
+		Long: "Liste les SMS terminés de la file, du plus récent au plus ancien.\n\n" +
+			"--origin phone liste les SMS envoyés depuis le téléphone lui-même (relevés par\n" +
+			"bsms serve, bsms inbox fetch ou importés par bsms import phone) ; --origin all\n" +
+			"mêle les deux, avec une colonne ORIGINE.",
+		Example: "  bsms queue history\n  bsms queue history --state sent --limit 5\n  bsms queue history --origin all",
 		Args:    usageArgs(cobra.NoArgs),
 	}
 	check := finishedFlags(cmd, finalStates, &state, &limit)
+	cmd.Flags().StringVar(&origin, "origin", originBsms, "origine des SMS : bsms, phone ou all")
 	cmd.RunE = func(*cobra.Command, []string) error {
 		if err := check(); err != nil {
 			return err
 		}
+		if !slices.Contains([]string{originBsms, originPhone, "all"}, origin) {
+			return usagef("origine invalide : %q (bsms, phone, all)", origin)
+		}
 		return a.withStore(func(st *store) error {
+			if origin != originBsms {
+				return a.mixedHistory(st, origin, state, limit)
+			}
 			list, err := st.history(state, limit)
 			if err != nil {
 				return err

@@ -36,6 +36,7 @@ type fakePhone struct {
 
 	// inbox is the phone's inbox; inboxErr fails Inbox, messageErr Message.
 	inbox      mailbox
+	outbox     mailbox // the sent folder (032)
 	inboxErr   error
 	messageErr error
 	// readOnGet marks a message read when it is downloaded, like some
@@ -77,6 +78,24 @@ func (f *fakePhone) receive(sender string, at time.Time, text string) string {
 	return f.inbox.add(sender, at, "sms-gsm", text)
 }
 
+// sentFromPhone puts an SMS typed on the fake phone in its sent folder;
+// to may hold several recipients separated by ";".
+func (f *fakePhone) sentFromPhone(to string, at time.Time, text string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outbox.sent = true
+	return f.outbox.add(to, at, "sms-gsm", text)
+}
+
+func (s *fakeSession) Sent(_ context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	if s.f.inboxErr != nil {
+		return nil, s.f.inboxErr
+	}
+	return s.f.outbox.list(since, until, max), nil
+}
+
 func (s *fakeSession) Inbox(_ context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
@@ -101,6 +120,9 @@ func (s *fakeSession) Message(_ context.Context, handle string, wasUnread bool) 
 		return "", false, s.f.messageErr
 	}
 	m := s.f.inbox.find(handle)
+	if m == nil {
+		m = s.f.outbox.find(handle)
+	}
 	if m == nil {
 		return "", false, errNoMessage
 	}

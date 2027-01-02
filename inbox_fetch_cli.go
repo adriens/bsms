@@ -119,9 +119,11 @@ func (a *app) fetchOnce(ctx context.Context, f fetcher) error {
 			New          int            `json:"new"`
 			Seen         int            `json:"seen"`
 			Late         int            `json:"late,omitempty"`
+			Sent         int            `json:"sent"`
+			Matched      int            `json:"matched"`
 			StoppedEarly bool           `json:"stopped_early"`
 			Mesh         *meshFetchJSON `json:"mesh,omitempty"`
-		}{res.New, res.Seen, res.Late, res.StoppedEarly, mesh})
+		}{res.New, res.Seen, res.Late, res.Sent, res.Matched, res.StoppedEarly, mesh})
 	}
 	printHuman(a.stdout, fetchSummary(res))
 	return nil
@@ -186,6 +188,9 @@ func fetchSummary(res fetchResult) string {
 	}
 	if res.Late > 0 {
 		s += fmt.Sprintf(", dont %d anciens rangés sans rien déclencher", res.Late)
+	}
+	if res.Sent > 0 {
+		s += fmt.Sprintf(" ; %s depuis le téléphone", plural(res.Sent, "envoyé"))
 	}
 	if res.StoppedEarly {
 		s += " ; relève partielle : relance bsms inbox fetch pour la suite"

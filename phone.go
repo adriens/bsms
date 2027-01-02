@@ -30,7 +30,10 @@ type session interface {
 	// changing them (research R1). Android lists at most the 100 most recent
 	// and ignores the offsets past them: callers page by date with until.
 	Inbox(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error)
-	// Message returns the text of a message of the inbox. If it was unread
+	// Sent lists the sent folder the same way (032): Sender holds the
+	// recipients, separated by ";" or ",", and Received the sending date.
+	Sent(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error)
+	// Message returns the text of a message of the inbox or the sent folder. If it was unread
 	// and the download marked it read, it is set unread again and restored
 	// is true (research R2).
 	Message(ctx context.Context, handle string, wasUnread bool) (text string, restored bool, err error)

@@ -28,14 +28,15 @@ const (
 	attrPriority = "bsms.sms.priority"
 	attrPhase    = "bsms.sender.phase"
 
-	metricFinished = "bsms.sms.finished"
-	metricQueued   = "bsms.sms.queued"
-	metricDLQ      = "bsms.sms.dlq"
-	metricRetryIn  = "bsms.sender.retry_in"
-	metricReceived = "bsms.inbox.received"
-	metricSender   = "bsms.sender.state"
-	metricSignal   = "bsms.phone.signal"
-	metricBattery  = "bsms.phone.battery"
+	metricFinished  = "bsms.sms.finished"
+	metricQueued    = "bsms.sms.queued"
+	metricDLQ       = "bsms.sms.dlq"
+	metricRetryIn   = "bsms.sender.retry_in"
+	metricReceived  = "bsms.inbox.received"
+	metricPhoneSent = "bsms.phone.sent"
+	metricSender    = "bsms.sender.state"
+	metricSignal    = "bsms.phone.signal"
+	metricBattery   = "bsms.phone.battery"
 
 	metricBackupLast  = "bsms.backup.last_timestamp"
 	metricBackupFiles = "bsms.backup.files"
@@ -59,6 +60,7 @@ var metrics = []metric{
 	{metricSignal, "gauge", "{bar}", "force du signal mobile lue sur le téléphone, de 0 à 5 ; absente tant qu'elle n'est pas lue", nil},
 	{metricBattery, "gauge", "%", "charge de la batterie du téléphone ; absente tant qu'elle n'est pas lue", nil},
 	{metricReceived, "counter", "{sms}", "SMS reçus enregistrés dans la boîte de réception", nil},
+	{metricPhoneSent, "counter", "{sms}", "SMS envoyés depuis le téléphone lui-même, relevés par bsms", nil},
 	{metricBackupLast, "gauge", "s", "date Unix de la dernière sauvegarde du dossier des sauvegardes, 0 sans sauvegarde", nil},
 	{metricBackupFiles, "gauge", "{file}", "sauvegardes de la base dans le dossier des sauvegardes", nil},
 	{metricBackupKeep, "gauge", "{file}", "sauvegardes gardées par la rotation (backup.keep), 0 = toutes", nil},
@@ -132,8 +134,10 @@ func (st *store) totals() ([]metricPoint, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(points, func(p metricPoint) bool { return p.Metric == metricReceived }) {
-		points = append(points, metricPoint{Metric: metricReceived})
+	for _, m := range []string{metricReceived, metricPhoneSent} {
+		if !slices.ContainsFunc(points, func(p metricPoint) bool { return p.Metric == m }) {
+			points = append(points, metricPoint{Metric: m})
+		}
 	}
 	for _, s := range countedStates {
 		for _, p := range []priority{low, high, urgent} {

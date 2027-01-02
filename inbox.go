@@ -260,6 +260,13 @@ func (st *store) insertReceived(device, handle, sender string, at time.Time, tex
 // is stored without sms_received nor mesh forwarding, only the mesh STOP
 // protection (031).
 func (st *store) saveReceived(device, handle, sender string, at time.Time, text string, late bool) (id int64, isNew bool, err error) {
+	return st.storeReceived(device, handle, sender, at, text, late, false)
+}
+
+// storeReceived is saveReceived; an imported SMS (bsms import phone, 032)
+// is stored read, marked imported, without any event nor mesh route: a STOP
+// is marked, never applied (research R4).
+func (st *store) storeReceived(device, handle, sender string, at time.Time, text string, late, imported bool) (id int64, isNew bool, err error) {
 	_, err = st.change(func(tx *sql.Tx, rec func(event)) error {
 		country, err := getSetting(tx, "country")
 		if err != nil {
@@ -273,6 +280,15 @@ func (st *store) saveReceived(device, handle, sender string, at time.Time, text 
 			var number any
 			if n := senderNumber(sender, country); n != nil {
 				number = *n
+			}
+			if imported {
+				now := ts(st.now())
+				if err := tx.QueryRow(`INSERT INTO inbox (sender, number, received_at, fetched_at, text, fingerprint,
+					stop_request, read_at, imported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id`,
+					sender, number, ts(at), now, text, fp, isStopRequest(text), now).Scan(&id); err != nil {
+					return err
+				}
+				break
 			}
 			if err := tx.QueryRow(`INSERT INTO inbox (sender, number, received_at, fetched_at, text, fingerprint, stop_request)
 				VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`, sender, number, ts(at), ts(st.now()), text, fp,

@@ -8,9 +8,10 @@
 
 ## `bsms about`
 
-- JSON : `inbox.live_window` (chaîne, ex. `"72h0m0s"` ou `"0s"`) présent seulement si réglé
-  et différent du défaut.
-- Humain : « fenêtre <durée> » ajouté à la ligne « reçus » dans ce cas.
+- JSON : `inbox.live_window` (valeur telle que réglée, ex. `"3d"` ou `"0"`) présent seulement
+  si la réception est active et le réglage posé (absent = défaut 24h).
+- Humain : « fenêtre de déclenchement <valeur> » (ou « déclenchement toujours » pour 0) ajouté
+  à la ligne des SMS reçus dans ce cas.
 
 ## Journal
 

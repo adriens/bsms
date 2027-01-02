@@ -1,0 +1,51 @@
+version: 1
+type: metrics_view
+display_name: Réseau du téléphone
+description: "Relevés du téléphone : signal, batterie, service, itinérance."
+model: network
+timeseries: ts
+smallest_time_grain: minute
+first_day_of_week: 1
+
+dimensions:
+  - name: operator
+    display_name: Opérateur
+    column: operator
+  - name: name
+    display_name: Relevé
+    column: name
+
+measures:
+  - name: readings
+    display_name: Relevés
+    expression: COUNT(*)
+    format_preset: humanize
+  - name: signal_avg
+    display_name: Signal moyen (0-5)
+    expression: AVG(signal)
+    format_d3: ",.1f"
+    valid_percent_of_total: false
+  - name: signal_min
+    display_name: Signal minimum
+    expression: MIN(signal)
+    valid_percent_of_total: false
+  - name: battery_avg
+    display_name: Batterie moyenne (%)
+    expression: AVG(battery)
+    format_d3: ",.0f"
+    valid_percent_of_total: false
+  - name: battery_min
+    display_name: Batterie minimum (%)
+    expression: MIN(battery)
+    valid_percent_of_total: false
+  - name: no_service
+    display_name: Relevés sans service
+    expression: COUNT(*) FILTER (WHERE NOT service)
+    format_preset: humanize
+  - name: roaming
+    display_name: Relevés en itinérance
+    expression: COUNT(*) FILTER (WHERE roaming)
+    format_preset: humanize
+
+explore:
+  display_name: Réseau — exploration

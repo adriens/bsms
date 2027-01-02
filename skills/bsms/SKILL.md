@@ -1,6 +1,6 @@
 ---
 name: bsms
-description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, diagnostiquer bsms, ou répondre à une question sur l'historique (qui, combien, quand) en SQL.
+description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, diagnostiquer bsms, ou répondre à une question sur l'historique (qui, combien, quand) avec Rill ou en SQL.
 ---
 
 # bsms : SMS depuis Linux
@@ -111,9 +111,22 @@ while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do
 ## Reporting : questions sur l'historique
 
 Pour toute question d'historique (« à qui ai-je le plus écrit en 2026 ? », « combien de
-SMS par mois ? », « quels avertissements cette semaine ? ») : **une seule requête SQL**,
-en lecture seule, sur les **vues de reporting**. Jamais de script ni de code. Ne montrer
-que des agrégats (règle 3).
+SMS par mois ? », « quels avertissements cette semaine ? »), jamais de script ni de code,
+et seulement des agrégats (règle 3). Dans cet ordre :
+
+1. **Rill d'abord** : si les outils du MCP `rill-developer` sont disponibles,
+   `list_metrics_views` puis `get_metrics_view` et `query_metrics_view` (toujours avec un
+   `time_range`). Vues métier : `messages` (SMS, envois, latence, segments), `events`
+   (journal), `network` (signal, batterie), `mesh`, `contacts` ; leurs `ai_instructions`
+   disent comment les lire.
+2. **Rill installé mais arrêté** (`command -v rill`) : lancer `bsms rill --no-open` en
+   arrière-plan (prêt en une dizaine de secondes sur http://localhost:9009), puis le MCP,
+   qui se déclare ainsi :
+   `{"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}`.
+   Si l'agent ne peut pas le charger dans la session, répondre avec l'étape 3.
+3. **Rill absent** : proposer une fois `brew install rilldata/tap/rill` (tableau de bord et
+   MCP), et répondre tout de suite par **une seule requête SQL**, en lecture seule, sur les
+   **vues de reporting** :
 
 ```bash
 sqlite3 -readonly "$(bsms about --json | jq -r .database.path)" "<requête>"   # brew install sqlite si absent
@@ -171,13 +184,10 @@ SELECT direction, mode, state, count(*) AS paquets, count(DISTINCT batch) AS mes
 SELECT group_name, members, opted_out FROM dim_group;
 ```
 
-**Tableau de bord interactif : Rill** (recommandé, à proposer à l'utilisateur) :
-`brew install rilldata/tap/rill`, puis `rill start --no-open --pull-env=false <projet>`
-(http://localhost:9009). Son MCP, servi par `rill start`, se déclare ainsi :
-`{"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}`.
-Rill et DuckDB lisent la base avec `ATTACH '<base>' AS bsms (TYPE sqlite, READ_ONLY)` ;
-pour `fact_message` et `fact_mesh`, passer par `sqlite_query('bsms', 'SELECT … FROM fact_message')`
-(colonnes rendues en texte : les convertir).
+**Tableau de bord pour l'utilisateur** : `bsms rill` ouvre Rill dans le navigateur
+(tableau de bord « activité » et explorations, données relues chaque minute ; Ctrl+C pour
+arrêter). Avec DuckDB, lire les vues par `sqlite_scan('<base>', 'fact_message')` :
+`ATTACH … (TYPE sqlite)` échoue sur `fact_message` et `fact_mesh`.
 
 ## Contacts et groupes
 

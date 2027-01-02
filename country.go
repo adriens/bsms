@@ -67,9 +67,9 @@ func dialCode(iso2 string) string {
 // countryOfMCC gives the calling code of a mobile country code, "" if unknown.
 func countryOfMCC(mcc string) string { return dialCode(mccCountries[mcc]) }
 
-// zoneCountry gives the ISO country of the local time zone, "" if unknown
-// (UTC, no zone.tab): TZ, then /etc/localtime, then /etc/timezone.
-func zoneCountry() string {
+// localZone gives the IANA name of the local time zone, "" if unknown: TZ,
+// then /etc/localtime, then /etc/timezone.
+func localZone() string {
 	zone := strings.TrimPrefix(os.Getenv("TZ"), ":")
 	if zone == "" {
 		if target, err := os.Readlink("/etc/localtime"); err == nil {
@@ -81,10 +81,17 @@ func zoneCountry() string {
 			zone = strings.TrimSpace(string(b))
 		}
 	}
-	dir := cmpOr(os.Getenv("ZONEINFO"), "/usr/share/zoneinfo")
 	if _, after, ok := strings.Cut(zone, "zoneinfo/"); ok {
 		zone = after
 	}
+	return zone
+}
+
+// zoneCountry gives the ISO country of the local time zone, "" if unknown
+// (UTC, no zone.tab).
+func zoneCountry() string {
+	zone := localZone()
+	dir := cmpOr(os.Getenv("ZONEINFO"), "/usr/share/zoneinfo")
 	f, err := os.Open(filepath.Join(dir, "zone.tab"))
 	if err != nil {
 		return ""

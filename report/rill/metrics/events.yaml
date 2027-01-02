@@ -1,0 +1,73 @@
+version: 1
+type: metrics_view
+display_name: Journal
+description: "Journal d'événements de bsms (les logs) : envois, relèves, connexions, erreurs."
+model: events
+timeseries: ts
+smallest_time_grain: minute
+first_day_of_week: 1
+
+ai_instructions: |
+  Un événement par ligne ; level vaut info, warn ou error. Pour « des erreurs
+  ou avertissements ? », filtrer level <> 'info' et grouper par name et cause.
+
+dimensions:
+  - name: level
+    display_name: Niveau
+    column: level
+  - name: name
+    display_name: Événement
+    column: name
+  - name: source
+    display_name: Source
+    column: source
+  - name: cause
+    display_name: Cause
+    column: cause
+  - name: queue
+    display_name: File
+    column: queue
+  - name: state
+    display_name: État
+    column: state
+  - name: priority
+    display_name: Priorité
+    column: priority
+  - name: channel
+    display_name: Canal mesh
+    column: channel
+  - name: node
+    display_name: Nœud mesh
+    column: node
+  - name: weekday
+    display_name: Jour (local)
+    column: weekday
+  - name: hour
+    display_name: Heure (locale)
+    column: hour
+
+measures:
+  - name: events
+    display_name: Événements
+    expression: COUNT(*)
+    format_preset: humanize
+  - name: warnings
+    display_name: Avertissements
+    expression: COUNT(*) FILTER (WHERE level = 'warn')
+    format_preset: humanize
+  - name: errors
+    display_name: Erreurs
+    expression: COUNT(*) FILTER (WHERE level = 'error')
+    format_preset: humanize
+  - name: problem_rate
+    display_name: Part d'avertissements et erreurs
+    expression: COUNT(*) FILTER (WHERE level <> 'info') / NULLIF(COUNT(*), 0)
+    format_preset: percentage
+    valid_percent_of_total: false
+  - name: items
+    display_name: Éléments traités
+    expression: SUM(items)
+    format_preset: humanize
+
+explore:
+  display_name: Journal — exploration

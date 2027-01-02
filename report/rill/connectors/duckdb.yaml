@@ -1,0 +1,9 @@
+type: connector
+driver: duckdb
+managed: true
+
+# Colonnes SQLite lues en texte (les modèles retypent) : évite les BLOB.
+init_sql: |
+  LOAD sqlite;
+  SET GLOBAL sqlite_all_varchar = true;
+

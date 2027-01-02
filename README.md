@@ -716,14 +716,28 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
     "SELECT d.name, count(*) sms FROM fact_message m JOIN dim_correspondent d USING (correspondent_key)
      WHERE m.direction = 'out' AND m.at_utc >= '2026-01-01' AND m.at_utc < '2027-01-01'
      GROUP BY m.correspondent_key ORDER BY sms DESC LIMIT 1"
-  # Analyse lourde : DuckDB sur une copie
-  bsms backup ~/rapports/
-  duckdb -c "ATTACH '$(ls -t ~/rapports/bsms-*.db | head -1)' AS b (TYPE sqlite, READ_ONLY);
-             SELECT * FROM sqlite_query('b', 'SELECT direction, count(*) FROM fact_message GROUP BY 1')"
+  # DuckDB : sqlite_scan lit toutes les vues, en lecture seule
+  duckdb -c "SELECT direction, count(*) FROM sqlite_scan('$HOME/.config/bsms/bsms.db', 'fact_message') GROUP BY 1"
   ```
 
-  DuckDB ne relit pas `fact_message` ni `fact_mesh` par `FROM b.vue` : passez
-  par `sqlite_query`, qui fait exécuter la requête par SQLite.
+  DuckDB ne relit pas `fact_message` ni `fact_mesh` par `ATTACH … (TYPE sqlite)` :
+  passez par `sqlite_scan`.
+
+- **Tableaux de bord : `bsms rill`** ouvre [Rill](https://www.rilldata.com/)
+  sur ces vues (`brew install rilldata/tap/rill`) : tableau de bord « activité »
+  (volumes, heures × jours, correspondants, envois, journal, réseau, mesh) et
+  explorations par vue. Le projet est écrit dans `~/.local/share/bsms/rill` ;
+  Rill copie les vues dans sa propre base DuckDB et les relit chaque minute tant
+  qu'il tourne, sans gêner bsms. Son serveur MCP répond aux agents IA en
+  langage naturel (« combien de SMS par mois ? ») :
+
+  ```bash
+  bsms rill              # http://localhost:9009, Ctrl+C pour arrêter
+  bsms rill --no-open    # sans navigateur, pour un agent
+  # .mcp.json de l'agent :
+  # {"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}
+  ```
+
 - Pas de fichier de configuration : réglages dans la base (`bsms config`),
   options et variables d'environnement (`BSMS_DEVICE`, `BSMS_DB`,
   `BSMS_RETENTION`).

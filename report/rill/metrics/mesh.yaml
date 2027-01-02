@@ -1,0 +1,62 @@
+version: 1
+type: metrics_view
+display_name: Meshtastic
+description: "Paquets Meshtastic reçus et envoyés par le pont bsms."
+model: mesh
+timeseries: ts
+smallest_time_grain: minute
+first_day_of_week: 1
+
+ai_instructions: |
+  Un message long part en plusieurs paquets de même batch : compter les
+  messages avec la mesure messages, pas packets.
+
+dimensions:
+  - name: direction
+    display_name: Sens
+    column: direction
+  - name: mode
+    display_name: Mode
+    column: mode
+  - name: channel
+    display_name: Canal
+    column: channel
+  - name: node
+    display_name: Nœud
+    column: node
+  - name: state
+    display_name: État
+    column: state
+  - name: origin
+    display_name: Origine
+    column: origin
+  - name: cause
+    display_name: Cause
+    column: cause
+
+measures:
+  - name: packets
+    display_name: Paquets
+    expression: COUNT(*)
+    format_preset: humanize
+  - name: messages
+    display_name: Messages
+    expression: COUNT(DISTINCT batch)
+    format_preset: humanize
+    valid_percent_of_total: false
+  - name: acked
+    display_name: Accusés
+    expression: COUNT(*) FILTER (WHERE acked)
+    format_preset: humanize
+  - name: replies
+    display_name: Réponses
+    expression: COUNT(*) FILTER (WHERE is_reply)
+    format_preset: humanize
+  - name: nodes
+    display_name: Nœuds distincts
+    expression: COUNT(DISTINCT node)
+    format_preset: humanize
+    valid_percent_of_total: false
+
+explore:
+  display_name: Meshtastic — exploration

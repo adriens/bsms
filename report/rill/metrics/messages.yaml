@@ -1,0 +1,132 @@
+version: 1
+type: metrics_view
+display_name: SMS
+description: "SMS reçus et envoyés par bsms, avec leur correspondant."
+model: messages
+timeseries: ts
+smallest_time_grain: hour
+first_day_of_week: 1
+
+ai_instructions: |
+  « envoyé » ne compte que les SMS envoyés par bsms, pas ceux tapés sur le
+  téléphone : le préciser dans les réponses sur les envois. Ne jamais citer de
+  texte de SMS (la base ne l'expose pas). Les heures et jours (weekday, hour)
+  sont locaux ; le temps (ts) est en UTC.
+
+dimensions:
+  - name: direction
+    display_name: Sens
+    column: direction
+  - name: correspondent
+    display_name: Correspondant
+    column: correspondent
+    description: Nom du contact, expéditeur alphanumérique ou numéro.
+  - name: kind
+    display_name: Type de correspondant
+    column: kind
+  - name: organization
+    display_name: Organisation
+    column: organization
+  - name: groups
+    display_name: Groupe du contact
+    column: groups
+    unnest: true
+  - name: state
+    display_name: État
+    column: state
+  - name: priority
+    display_name: Priorité
+    column: priority
+  - name: origin
+    display_name: Origine
+    column: origin
+    description: cli, api, mesh, rejeu (envois) ou téléphone (reçus).
+  - name: queue
+    display_name: File
+    column: queue
+  - name: group_name
+    display_name: Envoi de groupe
+    column: group_name
+  - name: encoding
+    display_name: Encodage
+    column: encoding
+  - name: cause
+    display_name: Cause d'échec
+    column: cause
+  - name: weekday
+    display_name: Jour (local)
+    column: weekday
+  - name: hour
+    display_name: Heure (locale)
+    column: hour
+
+measures:
+  - name: sms
+    display_name: SMS
+    expression: COUNT(*)
+    format_preset: humanize
+  - name: sms_in
+    display_name: Reçus
+    expression: COUNT(*) FILTER (WHERE direction = 'reçu')
+    format_preset: humanize
+  - name: sms_out
+    display_name: Envoyés
+    expression: COUNT(*) FILTER (WHERE direction = 'envoyé')
+    format_preset: humanize
+  - name: correspondents
+    display_name: Correspondants
+    expression: COUNT(DISTINCT correspondent)
+    format_preset: humanize
+    valid_percent_of_total: false
+  - name: segments
+    display_name: Segments facturés
+    expression: SUM(segments)
+    format_preset: humanize
+  - name: failures
+    display_name: Échecs
+    expression: COUNT(*) FILTER (WHERE finished AND NOT sent_ok)
+    format_preset: humanize
+  - name: success_rate
+    display_name: Taux de réussite
+    description: Envoyés avec succès sur envois terminés (hors annulés).
+    expression: COUNT(*) FILTER (WHERE sent_ok) / NULLIF(COUNT(*) FILTER (WHERE finished), 0)
+    format_preset: percentage
+    valid_percent_of_total: false
+  - name: latency_median
+    display_name: Délai d'envoi médian (s)
+    description: De la mise en file à la réponse du téléphone.
+    expression: MEDIAN(latency_s)
+    format_d3: ",.1f"
+    valid_percent_of_total: false
+  - name: latency_p95
+    display_name: Délai d'envoi p95 (s)
+    expression: QUANTILE_CONT(latency_s, 0.95)
+    format_d3: ",.1f"
+    valid_percent_of_total: false
+  - name: attempts_avg
+    display_name: Tentatives par envoi
+    expression: AVG(attempts)
+    format_d3: ",.2f"
+    valid_percent_of_total: false
+  - name: fetch_delay_median
+    display_name: Délai de relève médian (s)
+    description: De la réception par le téléphone à la relève par bsms.
+    expression: MEDIAN(fetch_delay_s)
+    format_d3: ",.0f"
+    valid_percent_of_total: false
+  - name: unread
+    display_name: Non lus
+    expression: COUNT(*) FILTER (WHERE direction = 'reçu' AND NOT is_read)
+    format_preset: humanize
+  - name: stop_requests
+    display_name: Demandes STOP
+    expression: COUNT(*) FILTER (WHERE stop_request)
+    format_preset: humanize
+  - name: chars_avg
+    display_name: Longueur moyenne (caractères)
+    expression: AVG(chars)
+    format_d3: ",.0f"
+    valid_percent_of_total: false
+
+explore:
+  display_name: SMS — exploration

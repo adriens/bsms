@@ -296,8 +296,10 @@ func (st *store) activity(period string, now time.Time, loc *time.Location) (act
 	// The figures cover the same time as the bars: from the start of the
 	// first one to now; the previous period has the same length.
 	bs := buckets(period, now.In(loc))
-	a := activity{Period: period, From: bs[0].Start, To: now, RetainedSince: now.Add(-st.retention),
-		Finished: map[string]int{}, Buckets: bs}
+	a := activity{Period: period, From: bs[0].Start, To: now, Finished: map[string]int{}, Buckets: bs}
+	if st.retention > 0 {
+		a.RetainedSince = now.Add(-st.retention)
+	}
 	prevFrom := a.From.Add(-a.To.Sub(a.From))
 	if !prevFrom.Before(a.RetainedSince) {
 		a.Previous = map[string]int{}

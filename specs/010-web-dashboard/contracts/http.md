@@ -47,6 +47,7 @@ dépôt. La zone d'état se recharge par `GET /?part=status` toutes les 2 s (htm
 
 - `sender.phase` : `connecting`, `sending`, `pausing`, `waiting`, `retrying`, `stopping` ou `disabled`.
 - `delta` vaut `null` quand la période précédente dépasse la conservation.
+- `retained_since` : date de la plus ancienne donnée gardée, `null` quand la conservation est illimitée (par défaut).
 - Aucun numéro, alias, nom, texte ni identifiant de message client.
 
 ## `GET /dashboard/live`

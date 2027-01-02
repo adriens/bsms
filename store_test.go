@@ -572,6 +572,26 @@ func TestRetentionSetting(t *testing.T) {
 	if kept(b, 0) {
 		t.Error("conservé au-delà des 2 jours du réglage")
 	}
+	// BSMS_RETENTION=0 keeps everything despite the setting.
+	c := sent()
+	e.clock.add(72 * time.Hour)
+	if !kept(c, keepForever) {
+		t.Error("BSMS_RETENTION=0 : purgé")
+	}
+	// Without the setting, as with 0, nothing is ever erased.
+	for _, set := range []func() error{
+		func() error { return st.unsetSetting("retention") },
+		func() error { return st.setSetting("retention", "0") },
+	} {
+		if err := set(); err != nil {
+			t.Fatal(err)
+		}
+		d := sent()
+		e.clock.add(10 * 365 * 24 * time.Hour)
+		if !kept(d, 0) || !kept(c, 0) {
+			t.Error("purgé sans limite de conservation")
+		}
+	}
 }
 
 // Migration 4: name becomes display_name, the new fields start empty, and

@@ -27,8 +27,8 @@ func newQueueCmd(a *app) *cobra.Command {
 			"en remet un en file.\n\n" +
 			"bsms queue cancel annule un SMS en attente en gardant une trace (état annulé) ;\n" +
 			"bsms queue delete et bsms queue purge suppriment définitivement. Les SMS terminés\n" +
-			"sont de toute façon purgés après le délai de conservation : bsms config set retention\n" +
-			"(30 jours par défaut).",
+			"sont gardés sans limite, sauf délai de conservation : bsms config set retention 90d\n" +
+			"(0 = illimitée, par défaut).",
 		Example: `  bsms send --queue --priority urgent +687000001 "Alerte"
   bsms queue list
   bsms queue poll

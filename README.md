@@ -653,18 +653,41 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
   à partir d'un SMS effacé, ainsi que les contacts, groupes et réglages.
 - `delete` traite chaque numéro : un numéro introuvable est signalé comme avec
   `queue cancel`, les autres sont effacés, et le code de sortie vaut 1.
-- La purge automatique des SMS terminés (réglage `retention`) est inchangée.
+- La purge automatique des SMS terminés (si le réglage `retention` est défini) est inchangée.
 
 ### Base de données
 
 - SQLite dans `~/.config/bsms/bsms.db` (dossier `0700`, fichiers `0600`) ;
   autre chemin : `BSMS_DB=/chemin/bsms.db`. Elle contient les numéros et les
   textes : ne la partagez pas.
-- Les SMS terminés (envoyés, rejetés, expirés…) et le journal d'événements sont
-  supprimés après 30 jours :
-  `bsms config set retention 7d` (ou `72h`, `90d`) ; `bsms config unset
-  retention` revient aux 30 jours. La variable `BSMS_RETENTION`, si elle est
-  définie, prend le dessus (`bsms config get` le signale).
+- **Tout est gardé sans limite par défaut** : SMS terminés (envoyés, rejetés,
+  expirés…), messages Meshtastic, journal d'événements et SMS reçus. Pour
+  effacer au-delà d'une durée : `bsms config set retention 90d` (ou `72h`) pour
+  les SMS terminés, le Meshtastic et le journal, `bsms config set
+  inbox.retention 90d` pour les reçus ; `0` ou `bsms config unset` revient à
+  « illimitée ». La variable `BSMS_RETENTION`, si elle est définie (`0`
+  compris), prend le dessus (`bsms config get` le signale).
+- **Volume** : environ 200 000 lignes par an à 100 SMS par jour, quelques
+  dizaines de Mo sur des années. La supervision (`/metrics`, tableau de bord,
+  flux d'événements, console) ne lit que le présent et la période affichée,
+  par index : elle ne ralentit pas quand l'historique grandit.
+- **Rapports** : la base se lit pendant que `serve` tourne, sans le gêner
+  (mode WAL), à deux conditions : **en lecture seule**, et pour des requêtes
+  **courtes** (quelques secondes). Une lecture qui dure empêche SQLite de
+  reverser le fichier `-wal` dans la base, qui grossit jusqu'à la fin de la
+  lecture. Pour une analyse longue, une session DuckDB ou un carnet ouvert
+  longtemps, ou un rapport à partager, travaillez sur une copie faite par
+  `bsms backup`. N'écrivez jamais dans la base avec un autre outil.
+
+  ```bash
+  sqlite3 -readonly ~/.config/bsms/bsms.db \
+    "SELECT strftime('%Y-%m', finished_at) mois, state, count(*)
+     FROM sms GROUP BY 1, 2 ORDER BY 1"
+  # Analyse lourde : DuckDB sur une copie
+  bsms backup ~/rapports/
+  duckdb -c "ATTACH '$(ls -t ~/rapports/bsms-*.db | head -1)' AS b (TYPE sqlite, READ_ONLY);
+             SELECT state, count(*) FROM b.sms GROUP BY state"
+  ```
 - Pas de fichier de configuration : réglages dans la base (`bsms config`),
   options et variables d'environnement (`BSMS_DEVICE`, `BSMS_DB`,
   `BSMS_RETENTION`).
@@ -854,7 +877,7 @@ envoyés. La réception est **désactivée par défaut** :
 ```bash
 bsms config set inbox.enabled true  # seuls les SMS reçus après l'activation sont relevés
 bsms inbox fetch                    # relève une fois, sans serve
-bsms inbox fetch --since 7d         # rattrape aussi les 7 derniers jours (au plus inbox.retention)
+bsms inbox fetch --since 7d         # rattrape aussi les 7 derniers jours (au plus inbox.retention si elle est réglée)
 bsms inbox fetch --watch            # relève en continu, un nouveau SMS par ligne, jusqu'à Ctrl-C
 bsms inbox list --unread            # liste sans marquer lu (--from, --since, --until, --stop, --limit)
 bsms inbox show 7                   # texte complet, marque lu
@@ -874,10 +897,10 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   « ARRÊT », « DÉSABONNER » ou « UNSUBSCRIBE » (casse, accents et ponctuation
   ignorés) est marqué `⚑` ; rien n'est appliqué sans `bsms inbox stop`, et le
   contact passe alors en refus des SMS.
-- **Conservation** : `inbox.retention` (30d par défaut) ; au-delà, les SMS reçus
-  sont effacés de la base à l'ouverture et par `serve` après chaque relève
-  (événement `inbox_pruned` dans son journal, avec le nombre seulement). Il n'y
-  a pas de table d'archive : `bsms config set inbox.retention 0` garde tout, et
+- **Conservation** : illimitée par défaut. Avec `bsms config set
+  inbox.retention 90d`, les SMS reçus plus anciens sont effacés de la base à
+  l'ouverture et par `serve` après chaque relève (événement `inbox_pruned` dans
+  son journal, avec le nombre seulement). Il n'y a pas de table d'archive :
   l'export passe par `bsms inbox list --json` ou `GET /inbox`. Un SMS effacé
   n'est jamais relevé à nouveau.
 - **API** : `GET /inbox` (`from`, `since`, `until`, `unread`, `stop`, `limit`,
@@ -1151,8 +1174,8 @@ bsms events --name sent --json       # {"events":[…],"total":n}
   ```
 - **Console** : onglet `7` (`:events`, `:journal`), les 200 derniers ; `Entrée`
   ouvre le SMS concerné dans la file, l'historique, la DLQ ou les reçus.
-- **Conservation** : celle des SMS terminés (réglage `retention`, 30 jours) ;
-  `serve` nettoie toutes les heures et consigne `history_pruned` (nombre de SMS
+- **Conservation** : celle des SMS terminés (réglage `retention`, illimitée par
+  défaut) ; quand elle est réglée, `serve` nettoie toutes les heures et consigne `history_pruned` (nombre de SMS
   et d'événements effacés). Les événements partent toujours par le début : la
   suite des `seq` reste continue, même si l'horloge a reculé.
 
@@ -1289,7 +1312,8 @@ curl -s -u "bsms:$P" -H 'Accept: application/json' 'http://127.0.0.1:8080/dashbo
 ```
 
 `delta` vaut `null` quand la période précédente dépasse la conservation
-(réglage `retention`).
+(réglage `retention`) ; `retained_since` donne alors la date de la plus
+ancienne donnée gardée, et vaut `null` sans limite de conservation.
 
 Les chiffres suivent des mesures nommées selon les conventions
 OpenTelemetry, prêtes pour un futur export :

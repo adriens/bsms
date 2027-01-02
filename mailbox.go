@@ -30,23 +30,23 @@ func (b *mailbox) add(sender string, at time.Time, typ, text string) string {
 	return h
 }
 
-// list returns the messages received since since, the most recent first
-// like the phones, max from offset; at is truncated to the second as in
-// MAP.
-func (b *mailbox) list(since time.Time, offset, max int) []inboxEntry {
+// mailboxListMax is the most messages an Android phone lists at once.
+const mailboxListMax = 100
+
+// list returns the most recent messages received from since to until (both
+// included, zero: no bound), the most recent first, at most max and never
+// more than an Android phone; at is truncated to the second as in MAP.
+func (b *mailbox) list(since, until time.Time, max int) []inboxEntry {
 	var all []inboxEntry
 	for _, m := range b.msgs {
 		e := m.inboxEntry
 		e.Received = e.Received.Truncate(time.Second)
-		if !e.Received.Before(since.Truncate(time.Second)) {
+		if !e.Received.Before(since.Truncate(time.Second)) && (until.IsZero() || !e.Received.After(until)) {
 			all = append(all, e)
 		}
 	}
 	slices.SortStableFunc(all, func(x, y inboxEntry) int { return y.Received.Compare(x.Received) })
-	if offset >= len(all) {
-		return nil
-	}
-	return all[offset:min(offset+max, len(all))]
+	return all[:min(max, mailboxListMax, len(all))]
 }
 
 func (b *mailbox) find(handle string) *memMessage {

@@ -121,16 +121,33 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 	defer s.Close()
 	stepf(f.verbose, "session MAP ouverte (relève)")
 
+	// Pages by date: Android lists only the 100 most recent messages and
+	// ignores the offsets past them. Each page ends at the oldest message
+	// of the previous one, included, so that messages of the same second
+	// are not lost; the handles already listed are skipped.
 	var entries []inboxEntry
-	for offset := 0; offset < inboxMaxSeen; offset += inboxPage {
+	listed := map[string]bool{}
+	var until time.Time
+	for len(entries) < inboxMaxSeen {
 		stepCtx, cancel := context.WithTimeout(ctx, f.step)
-		page, err := s.Inbox(stepCtx, since, offset, inboxPage)
+		page, err := s.Inbox(stepCtx, since, until, inboxPage)
 		cancel()
 		if err != nil {
 			return res, err
 		}
-		entries = append(entries, page...)
-		if len(page) < inboxPage {
+		added := 0
+		for _, e := range page {
+			if listed[e.Handle] {
+				continue
+			}
+			listed[e.Handle] = true
+			entries = append(entries, e)
+			added++
+			if until.IsZero() || e.Received.Before(until) {
+				until = e.Received
+			}
+		}
+		if added == 0 || len(page) < inboxPage {
 			break
 		}
 	}

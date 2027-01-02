@@ -235,7 +235,7 @@ func (a *app) compatSession(ctx context.Context, addr string, r *compatReport) {
 		return
 	}
 	check.Result, r.Facts.Folders = compatOK, folders
-	entries, err := s.Inbox(ctx, time.Time{}, 0, compatInboxMax)
+	entries, err := s.Inbox(ctx, time.Time{}, time.Time{}, compatInboxMax)
 	if err != nil {
 		inbox.Result, inbox.Reason = compatFailed, scrubAddresses(err.Error())
 		return

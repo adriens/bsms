@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,32 @@ func TestInboxFetchMesh(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || doc.Mesh.Pending != 1 ||
 		!strings.Contains(doc.Mesh.Error, "nœud injoignable") {
 		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+}
+
+// Android lists only the 100 most recent messages and ignores the offsets
+// past them: the fetch pages by date, even through messages of the same
+// second, and a long history takes several fetches of at most 200.
+func TestInboxFetchPagesByDate(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 0)
+	now := e.clock.now()
+	for i := range 250 {
+		// Three messages per second: the pages end in the middle of a second.
+		f.receive("+687000002", now.Add(-time.Duration(i/3)*time.Hour-time.Duration(i%3)*time.Millisecond),
+			fmt.Sprintf("message %d", i))
+	}
+	var doc struct {
+		New          int  `json:"new"`
+		Seen         int  `json:"seen"`
+		StoppedEarly bool `json:"stopped_early"`
+	}
+	for i, want := range []struct{ new, seen int }{{200, 201}, {50, 250}, {0, 250}} {
+		out := e.mustRun(f, nil, "inbox", "fetch", "--since", "30d", "--json")
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.New != want.new || doc.Seen != want.seen ||
+			doc.StoppedEarly != (want.new == 200) {
+			t.Fatalf("relève %d : %q", i+1, out)
+		}
 	}
 }

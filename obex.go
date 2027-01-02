@@ -300,7 +300,7 @@ func parseMAPTime(s string) (time.Time, error) {
 
 // Inbox lists the inbox (research R1): the listing never changes the read
 // state of the messages.
-func (s *mapSession) Inbox(ctx context.Context, since time.Time, offset, max int) ([]inboxEntry, error) {
+func (s *mapSession) Inbox(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
 	if !s.inInbox {
 		if err := s.call(ctx, "SetFolder", "inbox").Err; err != nil {
 			stepf(s.verbose, "dossier inbox : %v", err)
@@ -309,12 +309,14 @@ func (s *mapSession) Inbox(ctx context.Context, since time.Time, offset, max int
 		s.inInbox = true
 	}
 	filter := map[string]dbus.Variant{
-		"Offset":   dbus.MakeVariant(uint16(offset)),
 		"MaxCount": dbus.MakeVariant(uint16(max)),
 		"Fields":   dbus.MakeVariant([]string{"timestamp", "sender-address", "sender", "type", "read", "size"}),
 	}
 	if !since.IsZero() {
 		filter["PeriodBegin"] = dbus.MakeVariant(since.Local().Format(mapTimeLayout))
+	}
+	if !until.IsZero() {
+		filter["PeriodEnd"] = dbus.MakeVariant(until.Local().Format(mapTimeLayout))
 	}
 	var listing map[dbus.ObjectPath]map[string]dbus.Variant
 	if err := s.call(ctx, "ListMessages", "", filter).Store(&listing); err != nil {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -211,5 +213,102 @@ func TestInboxPurgeNotRefetched(t *testing.T) {
 	}
 	if len(f.changes) != 0 {
 		t.Errorf("téléphone modifié : %v", f.changes)
+	}
+}
+
+// 030: --follow shows the last SMS of the filter, the oldest first, then
+// each new one saved by another process, once, without marking them read.
+func TestInboxListFollow(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{}
+	e.mustRun(f, nil, "config", "set", "inbox.enabled", "true")
+	other := e.open()
+	other.bell = newJournalBell()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	run := *e
+	run.ctx = ctx
+	type result struct {
+		out, errOut string
+		code        int
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, errOut, code := run.run(f, nil, "inbox", "list", "--follow", "--from", "famille", "--limit", "2", "--json")
+		done <- result{out, errOut, code}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	now := other.now()
+	for i, sender := range []string{"+687000099", "+687000001"} {
+		if _, _, err := other.insertReceived(onePhone[0].Address, fmt.Sprint(10+i), sender, now, "nouveau "+sender); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(1500 * time.Millisecond)
+	cancel()
+	r := <-done
+	var ids []string
+	for line := range strings.Lines(r.out) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("ligne %q : %v", line, err)
+		}
+		ids = append(ids, fmt.Sprint(m["id"]))
+	}
+	if r.code != 0 || strings.Join(ids, ",") != "2,4,7" {
+		t.Errorf("--follow : code %d, %v\n%s", r.code, ids, r.out)
+	}
+	if !strings.Contains(r.errOut, "aucune relève en cours") {
+		t.Errorf("avertissement manquant : %q", r.errOut)
+	}
+	if n, _ := other.unreadReceived(); n != 7 {
+		t.Errorf("non lus %d, attendu 7", n)
+	}
+}
+
+func TestInboxListFollowChecks(t *testing.T) {
+	e := receivedBook(t)
+	f := &fakePhone{}
+	if _, errOut, code := e.run(f, nil, "inbox", "list", "--follow", "--until", "2027-01-01"); code != 2 ||
+		!strings.Contains(errOut, "--until et --follow sont incompatibles") {
+		t.Errorf("--until : code %d %q", code, errOut)
+	}
+	// Disabled reception, then a running inbox fetch --watch: the right warning, or none.
+	for _, c := range []struct {
+		watch bool
+		want  string
+	}{{false, inboxDisabledHint}, {true, ""}} {
+		if c.watch {
+			e.mustRun(f, nil, "config", "set", "inbox.enabled", "true")
+			release := holdWatchLock(e.open().path)
+			if release == nil {
+				t.Fatal("verrou de watch")
+			}
+			defer release()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		run := *e
+		run.ctx = ctx
+		_, errOut, code := run.run(f, nil, "inbox", "list", "--follow")
+		cancel()
+		if code != 0 || (c.want == "") != (strings.TrimSpace(errOut) == "") || !strings.Contains(errOut, c.want) {
+			t.Errorf("watch=%v : code %d %q", c.watch, code, errOut)
+		}
+	}
+}
+
+// 030: --timeout never ends a --follow (inbox list and events).
+func TestFollowIgnoresTimeout(t *testing.T) {
+	e := receivedBook(t)
+	for _, args := range [][]string{{"inbox", "list"}, {"events"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+		run := *e
+		run.ctx = ctx
+		began := time.Now()
+		_, errOut, code := run.run(&fakePhone{}, nil, append(args, "--follow", "--timeout", "100ms")...)
+		cancel()
+		if took := time.Since(began); code != 0 || took < 600*time.Millisecond {
+			t.Errorf("%v : code %d après %s %q", args, code, took, errOut)
+		}
 	}
 }

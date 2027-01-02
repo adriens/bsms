@@ -219,6 +219,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseInboxRetention(s)
 		return err
 	},
+	inboxFileS: func(s string) error {
+		_, err := expandInboxFile(s)
+		return err
+	},
 	networkEnabledS: func(s string) error {
 		_, err := parseNetworkEnabled(s)
 		return err
@@ -405,6 +409,12 @@ func (st *store) setSetting(name, value string) error {
 	}
 	if name == inboxEnabled {
 		return st.setInboxEnabled(value)
+	}
+	if name == inboxFileS {
+		var err error
+		if value, err = expandInboxFile(value); err != nil {
+			return err
+		}
 	}
 	if name == phoneNumberS {
 		// Stored like a contact number: international with the country code.

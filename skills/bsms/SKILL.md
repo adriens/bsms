@@ -147,11 +147,14 @@ Champs utiles d'un SMS : `id`, `number`, `alias`, `group`, `text`, `priority`, `
 bsms inbox fetch --json                     # relève les nouveaux SMS du téléphone
 bsms inbox list --json --unread             # {"sms":[…],"total":N,"unread":N}
 bsms inbox list --json --from rastadidi --since 7d
+bsms inbox list --follow --json             # une ligne JSON par SMS reçu, en direct, jusqu'à Ctrl-C
 bsms inbox show <id> --json --keep-unread
 ```
 
 Champs d'un SMS reçu : `id`, `received_at`, `from.sender`, `from.number`,
 `from.contact.alias`, `text`, `read`, `stop_request` (demande de désinscription).
+Si le réglage `inbox.file` est actif (`bsms config get inbox.file`), chaque nouveau SMS reçu y
+est aussi ajouté, une ligne JSON de ce format (`tail -F <fichier> | jq`).
 
 Importer l'historique (lus compris, sans doublon) : une relève s'arrête après 200 nouveaux
 SMS ou 60 s ; la relancer tant que `stopped_early` vaut `true` (reprise sans trou).

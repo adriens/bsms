@@ -110,6 +110,7 @@ type queueInfo struct {
 type inboxInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Interval string `json:"interval,omitempty"`
+	File     string `json:"file,omitempty"` // inbox.file, ~ for the home directory
 	Total    int    `json:"total"`
 	Unread   int    `json:"unread"`
 }
@@ -612,6 +613,9 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 			if in.Interval, _ = getSetting(tx, "inbox.interval"); in.Interval == "" {
 				in.Interval = "60s"
 			}
+		}
+		if file, _ := getSetting(tx, inboxFileS); file != "" {
+			in.File = homeless(file)
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(read_at IS NULL), 0) FROM inbox`).
 			Scan(&in.Total, &in.Unread); err != nil {

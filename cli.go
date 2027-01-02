@@ -149,7 +149,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 				a.verbose = stderr
 			}
 			a.phone = newPhone(a.verbose)
-			if cmd.Annotations[stepTimeout] == "" {
+			// --follow runs until Ctrl-C: --timeout never ends it.
+			if follow, _ := cmd.Flags().GetBool("follow"); cmd.Annotations[stepTimeout] == "" && !follow {
 				var ctx context.Context
 				ctx, cancel = context.WithTimeout(cmd.Context(), opts.timeout)
 				cmd.SetContext(ctx)

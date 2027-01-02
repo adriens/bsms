@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -217,6 +218,18 @@ func TestServeErrors(t *testing.T) {
 	for _, port := range []string{"-1", "65536"} {
 		if _, errOut, code := e.run(&fakePhone{}, nil, "serve", "--port", port); code != 2 {
 			t.Errorf("--port %s : %d %s", port, code, errOut)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"serve", "--console", "--json"}, "incompatibles"},
+		{[]string{"serve", "--console", "--verbose"}, "--verbose"},
+		{[]string{"serve", "--console"}, "terminal"},
+	} {
+		if out, errOut, code := e.run(&fakePhone{}, nil, c.args...); code != 2 || !strings.Contains(out+errOut, c.want) {
+			t.Errorf("%v : %d %s", c.args, code, out+errOut)
 		}
 	}
 	port, _ := startServe(t, e, &fakePhone{devices: onePhone}, "--no-poll")
@@ -664,5 +677,37 @@ func TestServeMeshReply(t *testing.T) {
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("aller et retour en %v", d)
+	}
+}
+
+// Under --console, serve writes nothing: the console owns the screen.
+func TestServeQuiet(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	var out, errOut bytes.Buffer
+	a := &app{opts: &options{mask: true}, lockDir: e.lockDir, stdout: &out, stderr: &errOut,
+		phone: &fakePhone{devices: onePhone}}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan []string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.serve(ctx, st, serveOptions{quiet: true, ready: func(urls []string) { ready <- urls }})
+	}()
+	select {
+	case urls := <-ready:
+		if code, _ := request(t, "GET", urls[0]+"/health", "", ""); code != 200 {
+			t.Errorf("/health : %d", code)
+		}
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve ne démarre pas")
+	}
+	cancel()
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if out.Len()+errOut.Len() != 0 {
+		t.Errorf("serve --console a écrit : %q %q", out.String(), errOut.String())
 	}
 }

@@ -27,8 +27,8 @@ type app struct {
 	demoDir        string    // folder of the demo database (011)
 	// demoSeen is set once the command opened a demo database: from then
 	// on, no session can be opened on a real phone (research R3).
-	demoSeen bool
-	demoNote string // first status line of the console under bsms demo --console
+	demoSeen    bool
+	consoleNote string // first status line of the console under serve/demo --console
 }
 
 // show is the display of the human output: masked with --mask (014).
@@ -246,7 +246,8 @@ func newSendCmd(a *app) *cobra.Command {
 	var (
 		dryRun, queued, force bool
 		noPoll, ignoreOptOut  bool
-		prio, ttl             string
+		inputSchema           bool
+		prio, ttl, inputJSON  string
 	)
 	opts, stdout, stderr := a.opts, a.stdout, a.stderr
 	cmd := &cobra.Command{
@@ -279,7 +280,26 @@ func newSendCmd(a *app) *cobra.Command {
 			"Forme courte : bsms send \"texte\" (un seul argument, au terminal, qui n'est ni un\n" +
 			"numéro ni un alias) t'envoie le SMS, au numéro phone.number (voir bsms config) ;\n" +
 			"une ligne « → à toi-même » le rappelle, sauf avec --json.\n" +
-			"Sans aucun argument (commande | bsms send), le texte lu sur le pipe t'est envoyé de même.",
+			"Sans aucun argument (commande | bsms send), le texte lu sur le pipe t'est envoyé de même.\n\n" +
+			"--input-json FICHIER (« - » : entrée standard) décrit les SMS en JSON : un objet, ou une\n" +
+			"liste d'objets. Champs :\n" +
+			"  text          obligatoire : le texte du SMS\n" +
+			"  to            numéro, contact ou groupe ; absent : à toi-même (phone.number)\n" +
+			"  priority      low (défaut), high ou urgent\n" +
+			"  ttl           30m, 2h, 3d ou échéance RFC 3339 (défaut 24h)\n" +
+			"  force         true : groupe sans confirmation (défaut false, obligatoire hors terminal)\n" +
+			"  ignoreOptOut  true : passe outre le refus des SMS (défaut false)\n" +
+			"  $schema       facultatif, ignoré (pour les éditeurs)\n" +
+			"Un champ inconnu est refusé. Tout est validé d'abord : au moindre SMS invalide, rien\n" +
+			"n'est mis en file (code 2) et l'erreur donne sa position, ex. sms[3].priority. Sinon\n" +
+			"tous les SMS sont mis en file, puis une seule passe part (--no-poll, --json valables).\n" +
+			"--input-json exclut destinataire et texte en arguments, ainsi que --priority, --ttl,\n" +
+			"--force et --ignore-opt-out (champs du JSON). Avec --dry-run, il vérifie tout (JSON,\n" +
+			"champs, contacts et groupes, refus des SMS, phone.number, priorité, échéance) et affiche\n" +
+			"ce qui partirait (destinataires, nombre de SMS et de segments), sans rien mettre en\n" +
+			"file ni contacter le téléphone : code 0 si tout est valide, 2 sinon.\n" +
+			"--input-json-schema écrit le schéma JSON (2020-12) de ce format, à citer dans\n" +
+			"\"$schema\" pour l'autocomplétion des éditeurs.",
 		Example: `  bsms send +687000001 "Bonjour"
   bsms send "Réunion à 14 h"                     # à toi-même (phone.number)
   bsms send +33639980001 "Bonjour de Nouméa"     # tout pays, au format international
@@ -293,11 +313,45 @@ func newSendCmd(a *app) *cobra.Command {
   bsms send +687000001 -- "-1 °C ce matin"        # « -- » : texte commençant par -
   bsms send --priority urgent --ttl 2h rastadidi "Alerte"
   bsms send --no-poll rastadidi "Plus tard"       # en file seulement
-  echo ok | bsms send --force famille`,
+  echo ok | bsms send --force famille
+  bsms send --input-json sms.json                 # un ou plusieurs SMS décrits en JSON
+  bsms send --input-json sms.json --dry-run       # valide tout, n'envoie rien
+  generer | bsms send --input-json -              # JSON lu sur l'entrée standard
+  bsms send --input-json-schema > sms.schema.json # schéma JSON pour les éditeurs
+  # sms.json, un objet :
+  #   {"to": "famille", "text": "Repas dimanche", "priority": "urgent", "ttl": "2h", "force": true}
+  # ou une liste (sans « to » : à toi-même) :
+  #   [{"to": "+687000001", "text": "Bonjour"}, {"to": "rastadidi", "text": "Salut", "priority": "high"},
+  #    {"text": "Note pour moi"}]`,
 		Args:              usageArgs(cobra.RangeArgs(0, 2)),
 		Annotations:       map[string]string{stepTimeout: "true"},
 		ValidArgsFunction: a.completeNames(true, true, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if inputSchema {
+				if len(args) > 0 || cmd.Flags().Changed("input-json") {
+					return usagef("--input-json-schema s'utilise seul")
+				}
+				_, err := stdout.Write(sendInputSchema)
+				return err
+			}
+			if cmd.Flags().Changed("input-json") {
+				if len(args) > 0 {
+					return usagef("--input-json exclut destinataire et texte en arguments : décris-les dans le JSON (to, text)")
+				}
+				for _, o := range [][2]string{{"priority", "priority"}, {"ttl", "ttl"}, {"force", "force"},
+					{"ignore-opt-out", "ignoreOptOut"}} {
+					if cmd.Flags().Changed(o[0]) {
+						return usagef("--input-json : --%s est sans effet, utilise le champ « %s » du JSON", o[0], o[1])
+					}
+				}
+				if inputJSON == "" {
+					return usagef("--input-json : fichier manquant (« - » pour l'entrée standard)")
+				}
+				if dryRun && (queued || noPoll) {
+					return usagef("--dry-run n'envoie rien : --queue et --no-poll sont sans effet")
+				}
+				return a.sendInputJSON(cmd.Context(), inputJSON, dryRun, noPoll)
+			}
 			if dryRun {
 				if queued {
 					return usagef("--queue et --dry-run sont incompatibles")
@@ -427,13 +481,15 @@ func newSendCmd(a *app) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.BoolVar(&dryRun, "dry-run", false, "affiche le bMessage (ou les destinataires d'un groupe) sans rien envoyer")
+	f.BoolVar(&dryRun, "dry-run", false, "affiche le bMessage (ou les destinataires d'un groupe, ou valide --input-json) sans rien envoyer")
 	f.BoolVar(&queued, "queue", false, "sans effet : tout envoi passe par la file (gardé pour compatibilité)")
 	f.BoolVar(&noPoll, "no-poll", false, "met seulement en file, sans traiter la file")
 	f.StringVar(&prio, "priority", "low", "priorité dans la file : low, high ou urgent (passe devant toute la file)")
 	f.StringVar(&ttl, "ttl", "", "durée de validité (30m, 2h, 3d) ou échéance RFC 3339 ; défaut 24h")
 	f.BoolVar(&force, "force", false, "envoie à un groupe sans demander confirmation")
 	f.BoolVar(&ignoreOptOut, "ignore-opt-out", false, "passe outre le refus des SMS des destinataires, pour cet envoi seulement")
+	f.StringVar(&inputJSON, "input-json", "", "SMS décrits en JSON (objet ou liste) : chemin d'un fichier, ou « - » pour l'entrée standard")
+	f.BoolVar(&inputSchema, "input-json-schema", false, "écrit le schéma JSON (2020-12) de --input-json sur stdout")
 	return cmd
 }
 

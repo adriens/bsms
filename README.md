@@ -303,6 +303,52 @@ bsms send "Réunion à 14 h"                # à toi-même (phone.number)
   le pipe (ex. `uptime | bsms send`) ; au terminal, `bsms send` seul explique
   qu'il manque le destinataire (code 2).
 
+- **Envoi décrit en JSON** (`--input-json`) : pratique pour les scripts et les
+  envois multiples. Le fichier (ou `-` pour l'entrée standard) contient un objet
+  ou une liste d'objets :
+
+  ```bash
+  bsms send --input-json sms.json
+  generer | bsms send --input-json -
+  bsms send --input-json sms.json --dry-run    # valide tout, n'envoie rien
+  bsms send --input-json-schema > sms.schema.json
+  ```
+
+  ```json
+  {"to": "famille", "text": "Repas dimanche", "priority": "urgent", "ttl": "2h", "force": true}
+  ```
+
+  ```json
+  [{"to": "+687000001", "text": "Bonjour"}, {"to": "rastadidi", "text": "Salut", "priority": "high"},
+   {"text": "Note pour moi"}]
+  ```
+
+  Champs, mêmes règles que les options : `text` (obligatoire) ; `to` (numéro,
+  contact ou groupe ; **absent : à toi-même**, `phone.number`, comme `bsms send
+  "texte"`) ; `priority` (`low` par défaut, `high`, `urgent`) ; `ttl` (`30m`,
+  `2h`, `3d` ou échéance RFC 3339 ; 24h par défaut) ; `force` (groupe sans
+  confirmation ; obligatoire hors terminal et avec `-`) ; `ignoreOptOut` ;
+  `$schema` (facultatif, ignoré). Un champ inconnu est refusé.
+  - **Tout ou rien** : tout est validé avant l'envoi ; à la moindre erreur, rien
+    n'est mis en file (code 2) et chaque erreur donne sa position
+    (`sms[3].priority : « urgente » inconnue (low, high, urgent)`). Sinon, tous
+    les SMS sont mis en file, puis une seule passe part (`--no-poll`, `--json`,
+    `--timeout` valables). Avec `--json`, une erreur donne
+    `{"valid":false,"errors":[…],"error":…,"code":2}`.
+  - `--input-json` exclut destinataire et texte en arguments, ainsi que
+    `--priority`, `--ttl`, `--force` et `--ignore-opt-out` (champs du JSON) :
+    erreur d'usage (code 2).
+  - `--dry-run` vérifie tout (JSON, champs, types, contacts et groupes, refus des
+    SMS, `phone.number` sans `to`, priorité, échéance) et affiche ce qui
+    partirait : destinataires résolus (membres des groupes), nombre de SMS et de
+    segments, priorité, échéance ; `--json` donne le même rapport
+    (`{"dry_run":true,"valid":true,"count":…,"segments":…,"sms":[…]}`). Code 0
+    si tout est valide, 2 sinon ; ni mise en file, ni contact avec le téléphone.
+  - `--input-json-schema` écrit le schéma (JSON Schema 2020-12) sur stdout. Cité
+    dans `"$schema"` d'un objet, il donne l'autocomplétion et les erreurs à la
+    frappe dans les éditeurs ; il valide la forme, l'existence des contacts se
+    vérifie avec `--dry-run`.
+
 - Options à n'importe quelle position. Plusieurs téléphones : `--device MAC` ou
   variable `BSMS_DEVICE`. Délai maximal : `--timeout` (30s par défaut).
 - Un texte de 2 ou 3 SMS est envoyé avec un avertissement ; au-delà de 3 SMS,
@@ -1015,6 +1061,7 @@ dès que possible.
 bsms serve                          # http://127.0.0.1:8080 et http://[::1]:8080
 bsms serve --port 9090 --json       # journal JSON Lines sur stdout
 bsms serve --no-poll                # API seule : les messages restent en file
+bsms serve --console               # console plein écran au lieu du journal ; q arrête serve
 bsms config get api.password        # mot de passe, généré au premier lancement
 ```
 

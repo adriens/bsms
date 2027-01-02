@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/adriens/bsms/main/send-input.schema.json",
+  "title": "bsms send --input-json",
+  "description": "Un SMS (objet) ou plusieurs (liste d'objets) à envoyer avec bsms send --input-json. Le schéma valide la forme ; l'existence des contacts et des groupes se vérifie avec bsms send --input-json FICHIER --dry-run.",
+  "oneOf": [
+    { "$ref": "#/$defs/sms" },
+    {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/sms" }
+    }
+  ],
+  "$defs": {
+    "sms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "Schéma de ce fichier, pour les éditeurs ; ignoré par bsms."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Numéro, alias d'un contact ou d'un groupe du carnet. Absent : le SMS t'est envoyé (phone.number, voir bsms config).",
+          "examples": ["+687000001", "rastadidi", "famille"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Texte du SMS (3 SMS au plus)."
+        },
+        "priority": {
+          "enum": ["low", "high", "urgent"],
+          "default": "low",
+          "description": "Priorité dans la file : urgent passe devant toute la file."
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "default": "24h",
+          "description": "Durée de validité (30m, 2h, 3d) ou échéance RFC 3339, dans le futur.",
+          "examples": ["30m", "2h", "3d", "2026-12-31T18:00:00+11:00"]
+        },
+        "force": {
+          "type": "boolean",
+          "default": false,
+          "description": "Envoie à un groupe sans demander confirmation (obligatoire hors terminal)."
+        },
+        "ignoreOptOut": {
+          "type": "boolean",
+          "default": false,
+          "description": "Passe outre le refus des SMS des destinataires, pour cet envoi seulement."
+        }
+      }
+    }
+  }
+}

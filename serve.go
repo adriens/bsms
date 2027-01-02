@@ -155,7 +155,7 @@ func listenLoopback(port int, warn func(string)) ([]net.Listener, int, error) {
 
 func newServeCmd(a *app) *cobra.Command {
 	var port int
-	var noPoll bool
+	var noPoll, console bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Sert l'API HTTP locale (compatible SMS Gateway) et envoie la file en continu",
@@ -178,8 +178,11 @@ func newServeCmd(a *app) *cobra.Command {
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
-			"Codes : 0 arrêt par Ctrl-C/SIGTERM, 1 port occupé ou serve déjà actif, 2 usage.",
-		Example: "  bsms serve\n  bsms serve --port 9090 --json\n  bsms serve --no-poll\n" +
+			"--console ouvre la console plein écran (bsms console) au lieu du journal, avec serve\n" +
+			"en arrière-plan : le journal d'événements est la vue 7 ; quitter la console arrête serve.\n" +
+			"Codes : 0 arrêt par Ctrl-C/SIGTERM ou sortie de la console, 1 port occupé ou serve déjà\n" +
+			"actif, 2 usage.",
+		Example: "  bsms serve\n  bsms serve --console\n  bsms serve --port 9090 --json\n  bsms serve --no-poll\n" +
 			"  http -a bsms:MOT_DE_PASSE POST :8080/messages textMessage[text]=Bonjour phoneNumbers[]=+687000001",
 		Args:        usageArgs(cobra.NoArgs),
 		Annotations: map[string]string{stepTimeout: "true"},
@@ -187,13 +190,30 @@ func newServeCmd(a *app) *cobra.Command {
 			if port < 0 || port > 65535 {
 				return usagef("--port invalide : %d (de 0 à 65535)", port)
 			}
+			if console {
+				if err := a.consoleUsage(); err != nil {
+					return err
+				}
+			}
 			return a.withStore(func(st *store) error {
-				return a.serve(cmd.Context(), st, serveOptions{port: port, poll: !noPoll})
+				o := serveOptions{port: port, poll: !noPoll, quiet: console}
+				if !console {
+					return a.serve(cmd.Context(), st, o)
+				}
+				user, _, _, err := st.apiCredentials()
+				if err != nil {
+					return err
+				}
+				return a.serveConsole(cmd.Context(), st, o, time.Now, func(urls []string) string {
+					return fmt.Sprintf("serve : tableau de bord %s/dashboard · identifiants %s / bsms config get api.password",
+						urls[0], user)
+				})
 			})
 		},
 	}
 	cmd.Flags().IntVar(&port, "port", 8080, "port d'écoute (0 : port libre au hasard)")
 	cmd.Flags().BoolVar(&noPoll, "no-poll", false, "n'envoie pas la file : l'API ne fait que mettre en file")
+	cmd.Flags().BoolVar(&console, "console", false, "ouvre la console plein écran au lieu du journal")
 	return cmd
 }
 
@@ -205,6 +225,7 @@ type serveOptions struct {
 	port  int
 	poll  bool
 	demo  *demoOptions
+	quiet bool                // --console: no log, it would break the screen
 	ready func(urls []string) // called once serve listens
 }
 
@@ -237,10 +258,10 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	if demo != nil {
 		logs.prefix = demoLogPrefix
 		jsonLine = func(v any) { printJSONLine(stdout, simulated(v)) }
-		if demo.quiet {
-			logs = newLogSink(io.Discard, false)
-			jsonLine = func(any) {}
-		}
+	}
+	if o.quiet {
+		logs = newLogSink(io.Discard, false)
+		jsonLine = func(any) {}
 	}
 	warn := func(s string) { logs.warn(s) }
 	listeners, port, err := listenLoopback(port, warn)
@@ -332,7 +353,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	} else {
 		logs.serveBanner(urls, user, st.queue, poll)
 	}
-	if a.opts.mask {
+	if a.opts.mask && !o.quiet {
 		fmt.Fprintln(a.stderr, "bsms: affichage masqué : pages web masquées, API complète")
 	}
 

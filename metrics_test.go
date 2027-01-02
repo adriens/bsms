@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +183,92 @@ func TestActivityPerformance(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("deux tableaux de bord en %v, attendu < 1 s chacun", d)
+	}
+}
+
+// #81: /metrics publishes the measures in the Prometheus text format,
+// without a password; the totals survive the purges.
+func TestMetricsEndpoint(t *testing.T) {
+	at := newAPITest(t)
+	st := at.st
+	now := st.now()
+	finishedAt(t, st, stateSent, urgent, now.Add(-time.Hour))
+	finishedAt(t, st, stateSent, urgent, now.Add(-time.Minute))
+	finishedAt(t, st, stateRejected, low, now.Add(-time.Minute))
+	enqueue(t, st, "+687000001", high)
+	if _, err := st.db.Exec(`INSERT INTO inbox (sender, received_at, fetched_at, text, fingerprint)
+		VALUES ('+687000002', ?, ?, 'texte reçu', 'f1')`, ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+	// The purge of the history leaves the totals alone.
+	if _, err := st.db.Exec(`DELETE FROM sms WHERE state = 'sent'`); err != nil {
+		t.Fatal(err)
+	}
+	at.api.tracker = &statusTracker{}
+	at.api.tracker.set(liveStatus{Phase: phaseRetrying, RetryAt: now.Add(90 * time.Second)})
+
+	code, _, w := at.do("GET", "/metrics", nil, func(r *http.Request) { r.Header.Del("Authorization") })
+	body := w.Body.String()
+	if code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain; version=0.0.4") {
+		t.Fatalf("%d %v\n%s", code, w.Header(), body)
+	}
+	for _, want := range []string{
+		"# TYPE bsms_sms_finished_total counter\n",
+		`bsms_sms_finished_total{bsms_queue="default",bsms_sms_priority="urgent",bsms_sms_state="sent"} 2` + "\n",
+		`bsms_sms_finished_total{bsms_queue="default",bsms_sms_priority="low",bsms_sms_state="rejected"} 1` + "\n",
+		`bsms_sms_finished_total{bsms_queue="default",bsms_sms_priority="low",bsms_sms_state="expired"} 0` + "\n",
+		`bsms_sms_queued{bsms_queue="default",bsms_sms_priority="high",bsms_sms_state="pending"} 1` + "\n",
+		`bsms_sms_queued{bsms_queue="default",bsms_sms_priority="low",bsms_sms_state="sending"} 0` + "\n",
+		`bsms_sms_dlq{bsms_queue="default",bsms_sms_state="rejected"} 1` + "\n",
+		"# TYPE bsms_sender_retry_in_seconds gauge\n",
+		`bsms_sender_retry_in_seconds{bsms_queue="default"} 90` + "\n",
+		"# TYPE bsms_inbox_received_total counter\nbsms_inbox_received_total 1\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sans %q :\n%s", want, body)
+		}
+	}
+	// Every line is a comment or "name{labels} value", nothing personal.
+	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
+		if !strings.HasPrefix(line, "# ") && !strings.HasPrefix(line, "bsms_") {
+			t.Errorf("ligne invalide %q", line)
+		}
+	}
+	if strings.Contains(body, "687") || strings.Contains(body, "texte") {
+		t.Errorf("donnée personnelle :\n%s", body)
+	}
+}
+
+// The migration takes over the SMS already finished and received.
+func TestMigrationMetricTotals(t *testing.T) {
+	e := newTestEnv(t)
+	all := migrations
+	t.Cleanup(func() { migrations = all })
+	migrations = all[:len(all)-1]
+	st := e.open()
+	now := e.clock.now()
+	finishedAt(t, st, stateExpired, high, now.Add(-time.Hour))
+	if _, err := st.db.Exec(`INSERT INTO inbox (sender, received_at, fetched_at, text, fingerprint)
+		VALUES ('+687000002', ?, ?, 'texte reçu', 'f1')`, ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	migrations = all
+	st = e.open()
+	points, err := st.totals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := sumPoints(points, metricFinished, map[string]string{attrState: stateExpired, attrPriority: "high"}); n != 1 {
+		t.Errorf("expirés : %d", n)
+	}
+	if n := sumPoints(points, metricReceived, nil); n != 1 {
+		t.Errorf("reçus : %d", n)
+	}
+	// A new end is counted once, whatever the process.
+	finishedAt(t, st, stateSent, low, now)
+	points, _ = st.totals()
+	if n := sumPoints(points, metricFinished, nil); n != 2 {
+		t.Errorf("total : %d", n)
 	}
 }

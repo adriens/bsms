@@ -124,6 +124,7 @@ type passSummary struct {
 	connectErr error      // the phone could not be reached
 	failed     *queuedSMS // SMS charged with the connection failure
 	busy       bool       // the transfer lock was not obtained within lockWait
+	yielded    bool       // stopped between two SMS for an overdue fetch
 }
 
 // err maps the summary to the exit code of queue poll (research R8).
@@ -188,8 +189,9 @@ type pass struct {
 	// sleep waits between two SMS (setting send.interval); default sleepCtx.
 	sleep func(context.Context, time.Duration) error
 	// inbox, if set, fetches the received SMS when the queue is empty
-	// (serve, research R6).
-	inbox func(context.Context)
+	// (serve, research R6), or when inboxDue tells it waited too long.
+	inbox    func(context.Context)
+	inboxDue func() bool
 	// retryIn is the delay before the next try after a connection failure,
 	// recorded with it; set by watch, empty for a single pass.
 	retryIn time.Duration
@@ -317,6 +319,11 @@ func (ps pass) run(ctx context.Context) (passSummary, error) {
 	}
 	done := 0
 	for ctx.Err() == nil {
+		if done > 0 && ps.inboxDue != nil && ps.inboxDue() {
+			// A queue that never empties must not starve the reception (#168).
+			sum.yielded = true
+			break
+		}
 		if done > 0 && interval > 0 {
 			if err := ps.pause(ctx, interval, done, start); err != nil {
 				return sum, err
@@ -464,11 +471,15 @@ func (ps pass) watch(ctx context.Context, sleep func(context.Context, time.Durat
 				idleSince, busy = time.Now(), false
 			}
 			show(liveStatus{Phase: phaseWaiting, Since: idleSince})
-			if ps.inbox != nil && sum.Pending == 0 && !sum.busy {
+			idle := sum.Pending == 0 && !sum.busy
+			if ps.inbox != nil && (idle || (ps.inboxDue != nil && ps.inboxDue())) {
 				ps.inbox(ctx)
 				if ctx.Err() != nil {
 					return stopped()
 				}
+			}
+			if sum.yielded {
+				wait = minDuration
 			}
 		}
 		for waited := minDuration; waited < wait; {

@@ -377,13 +377,14 @@ func TestServeInboxDisabled(t *testing.T) {
 	}
 }
 
-// The queue goes first: the fetch waits until the queue is empty.
-func TestServeSendsBeforeFetch(t *testing.T) {
+// #168: started with SMS waiting (a PC switched on now and then), serve
+// fetches after the first SMS sent, not once the whole queue is empty.
+func TestServeFetchesAtStart(t *testing.T) {
 	e := newTestEnv(t)
 	f := &fakePhone{devices: onePhone}
-	enableInbox(t, e, f, 1)
+	enableInbox(t, e, f, 2)
 	st := e.open()
-	for range 2 {
+	for range 3 {
 		enqueue(t, st, "+687000002", low)
 	}
 	var listedAtSend []int
@@ -392,11 +393,53 @@ func TestServeSendsBeforeFetch(t *testing.T) {
 		return nil
 	}
 	startServe(t, e, f)
-	waitFor(t, "relève", func() bool { return e.receivedCount(t) == 1 })
+	waitFor(t, "relève et envois", func() bool { return e.receivedCount(t) == 2 && f.sentCount() == 3 })
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.sent) != 2 || fmt.Sprint(listedAtSend) != "[0 0]" {
-		t.Errorf("envois %v, listages au moment des envois %v", f.sent, listedAtSend)
+	if fmt.Sprint(listedAtSend) != "[0 1 1]" {
+		t.Errorf("listages au moment des envois %v", listedAtSend)
+	}
+}
+
+// #168: a queue that never empties does not starve the reception: once
+// inbox.interval elapsed, the fetch goes between two SMS, then the sending
+// resumes; the SMS already fetched are not fetched again.
+func TestServeFetchesDespiteBusyQueue(t *testing.T) {
+	e := newTestEnv(t)
+	f := &fakePhone{devices: onePhone}
+	enableInbox(t, e, f, 1)
+	st := e.open()
+	enqueue(t, st, "+687000002", low)
+	refill := e.open()
+	var mu sync.Mutex
+	sent := 0
+	f.onSend = func(context.Context, string, string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if sent++; sent < 2000 {
+			enqueue(t, refill, "+687000002", low)
+		}
+		return nil
+	}
+	var pendingAtGet []int
+	f.onMessage = func() {
+		pending, _, _ := st.countActive()
+		pendingAtGet = append(pendingAtGet, pending)
+	}
+	startServe(t, e, f)
+	waitFor(t, "relève au démarrage", func() bool { return e.receivedCount(t) == 1 })
+	for i := 2; i <= 3; i++ {
+		f.receive("+687000003", e.clock.now(), fmt.Sprint("Rattrapage ", i))
+		before := f.sentCount()
+		e.clock.add(time.Hour)
+		waitFor(t, "relève malgré la file", func() bool { return e.receivedCount(t) == i })
+		waitFor(t, "reprise des envois", func() bool { return f.sentCount() > before+1 })
+	}
+	f.mu.Lock()
+	gets := len(f.gets)
+	f.mu.Unlock()
+	if gets != 3 || slices.Contains(pendingAtGet, 0) {
+		t.Errorf("%d téléchargements, file au moment des relèves %v", gets, pendingAtGet)
 	}
 }
 

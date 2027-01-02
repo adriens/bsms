@@ -956,7 +956,12 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
 
 - **`bsms serve` relève tout seul** toutes les `inbox.interval` (60s par défaut),
   **même avec `--no-poll`**, entre deux SMS envoyés : l'envoi et la relève ne se
-  gênent jamais. Pendant qu'un `serve` tourne, `bsms inbox fetch` est refusé
+  gênent jamais. Une file qui ne se vide pas ne bloque pas la relève : passé
+  `inbox.interval`, elle passe entre deux SMS, puis l'envoi reprend.
+- **Rattrapage automatique** : au démarrage de `serve` (PC allumé de temps en
+  temps, service relancé) et au retour du téléphone, la relève part tout de
+  suite, même avec des envois en attente, et reprend tout ce qui est arrivé
+  pendant la coupure, sans doublon. Pendant qu'un `serve` tourne, `bsms inbox fetch` est refusé
   (code 1) : `bsms inbox list` lit ce qu'il a relevé.
 - **Historique** : `bsms inbox fetch --since 365d` importe toute l'année, lus
   compris et sans doublon. Android ne liste que les 100 messages les plus

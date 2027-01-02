@@ -32,11 +32,14 @@ type store struct {
 	path      string         // database file, next to which serve keeps its lock
 	schema    int            // schema version after migration
 	upgrade   *upgradeReport // duplicates merged by this opening, if any (026)
-	demo      bool           // demo database: no real SMS (011, setting demo)
-	source    string         // origin of the events recorded (research R5)
-	bell      *journalBell
-	observe   func(event) // if set, gets each event once committed
-	addEvent  *sql.Stmt   // insertion of an event, parsed once (SC-005)
+	// versionBackup is the copy made because a new version of bsms opened
+	// the database (029), logged once the store is open.
+	versionBackup *backupResult
+	demo          bool   // demo database: no real SMS (011, setting demo)
+	source        string // origin of the events recorded (research R5)
+	bell          *journalBell
+	observe       func(event) // if set, gets each event once committed
+	addEvent      *sql.Stmt   // insertion of an event, parsed once (SC-005)
 }
 
 // errNoStore: the database does not exist, and must not be created.
@@ -253,6 +256,9 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 		bell: newJournalBell()}
 	if err := st.migrate(); err != nil {
 		db.Close()
+		if errors.As(err, new(openError)) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("base de la file illisible : %w", err)
 	}
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
@@ -289,6 +295,12 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 			return nil, fmt.Errorf("base de la file illisible : %w", err)
 		}
 	}
+	if r := st.versionBackup; r != nil && st.addEvent != nil {
+		if _, err := st.record(event{Event: "backup_done", Cause: filepath.Base(r.File), Count: int(r.Size)}); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if err := st.cleanup(); err != nil {
 		db.Close()
 		return nil, err
@@ -299,11 +311,24 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 func (st *store) Close() error { return st.db.Close() }
 
 func (st *store) migrate() error {
+	from, release, err := st.lockVersionChange()
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		defer release()
+	}
 	backup, err := st.backupBeforeMerge()
 	if err != nil {
 		return err
 	}
-	if backup == "" {
+	switch {
+	case backup != "":
+	case release != nil:
+		if err := st.backupBeforeVersion(from); err != nil {
+			return err
+		}
+	default:
 		if err := st.backupBeforeMigration(); err != nil {
 			return err
 		}
@@ -340,6 +365,9 @@ func (st *store) migrate() error {
 		}
 	}
 	if _, err := tx.Exec(`UPDATE schema_version SET version = ?`, len(migrations)); err != nil {
+		return err
+	}
+	if err := st.recordVersion(tx); err != nil {
 		return err
 	}
 	st.schema = len(migrations)

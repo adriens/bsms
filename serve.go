@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -25,6 +26,14 @@ const servePoll = 500 * time.Millisecond
 // cleanupEvery is how often serve erases the finished SMS and the events
 // older than the retention (research R8); a variable for the tests.
 var cleanupEvery = time.Hour
+
+// backupCheckEvery is how often serve checks whether a backup is due
+// (029); the tests shorten it.
+var backupCheckEvery = time.Minute
+
+// scheduledBackups turns the copies of backup.schedule on; off in the tests
+// but theirs, so that serve does not copy each test database.
+var scheduledBackups = true
 
 // serveState is the content of <db>.serve.lock while bsms serve runs.
 type serveState struct {
@@ -445,6 +454,47 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 				if err := served.cleanup(); err != nil {
 					logs.warn("nettoyage de l'historique : " + scrubNumbers(err.Error()))
 				}
+			}
+		}
+	}()
+
+	backupEvery := backupCheckEvery
+	go func() {
+		var failed time.Time // slot of the last failure: one event per slot
+		check := func() {
+			if served.demo || !scheduledBackups {
+				return
+			}
+			slot, due, err := served.backupDue(served.now())
+			if err == nil && !due {
+				return
+			}
+			var r backupResult
+			if err == nil {
+				r, err = served.scheduledBackup()
+			}
+			if err != nil {
+				if !slot.Equal(failed) {
+					failed = slot
+					if _, rerr := served.record(event{Event: "backup_failed", Cause: homeless(err.Error())}); rerr != nil {
+						logs.warn("sauvegarde programmée : " + scrubNumbers(err.Error()))
+					}
+				}
+				return
+			}
+			if _, err := served.record(event{Event: "backup_done", Cause: filepath.Base(r.File), Count: int(r.Size)}); err != nil {
+				logs.warn("journal : " + scrubNumbers(err.Error()))
+			}
+		}
+		check()
+		t := time.NewTicker(backupEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-t.C:
+				check()
 			}
 		}
 	}()

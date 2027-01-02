@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -19,11 +20,51 @@ import (
 // backupKeepS is the number of copies kept in the backup folder (#94).
 const (
 	backupKeepS       = "backup.keep"
-	defaultBackupKeep = 10
+	defaultBackupKeep = 56 // 7 days with a copy every 3 hours (029)
 	maxBackupKeep     = 1000
 )
 
-// parseBackupKeep reads backup.keep: 1 to 1000, 0 keeps them all, 10 by
+// Tags of the names of the dated copies (029 research R7). The copies of
+// version and before migration have their own rotation: the
+// protectedBackupKeep latest.
+const (
+	tagAuto             = "auto"
+	tagBeforeMigration  = "avant-migration"
+	tagBeforeRestore    = "avant-restauration"
+	tagVersion          = "version-"
+	protectedBackupKeep = 5
+)
+
+// versionTag names the copy made when bsms passes from the version from to
+// to: version-0-42-0-vers-0-43-0, version-inconnue-vers-… if from is empty.
+func versionTag(from, to string) string {
+	return tagVersion + tagPart(from) + "-vers-" + tagPart(to)
+}
+
+func tagPart(v string) string {
+	if v == "" {
+		return "inconnue"
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(v))
+}
+
+// protectedBackup tells whether the dated copy name of the database stem is
+// a copy of version or before migration, out of the backup.keep rotation.
+func protectedBackup(stem, name string) bool {
+	tag := strings.TrimPrefix(strings.TrimSuffix(name, ".db"), stem+"-")
+	if len(tag) < len("20060102-150405-") {
+		return false
+	}
+	tag = tag[len("20060102-150405-"):]
+	return strings.HasPrefix(tag, tagVersion) || strings.HasPrefix(tag, tagBeforeMigration)
+}
+
+// parseBackupKeep reads backup.keep: 1 to 1000, 0 keeps them all, 56 by
 // default.
 func parseBackupKeep(s string) (int, error) {
 	if s == "" {
@@ -47,6 +88,22 @@ func backupDir() (string, error) {
 		return "", fmt.Errorf("dossier des sauvegardes : %w", err)
 	}
 	return filepath.Join(home, ".local", "share", "bsms", "backups"), nil
+}
+
+// readyBackupDir creates the backup folder if needed, readable by its owner
+// only.
+func readyBackupDir() (string, error) {
+	dir, err := backupDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("dossier des sauvegardes : %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("dossier des sauvegardes : %w", err)
+	}
+	return dir, nil
 }
 
 // backupStem is the start of the names of the backups of the database at
@@ -122,15 +179,9 @@ func (st *store) backup(dest, tag string) (backupResult, error) {
 	r := backupResult{Removed: []string{}}
 	rotate := dest == ""
 	if rotate {
-		dir, err := backupDir()
+		dir, err := readyBackupDir()
 		if err != nil {
 			return r, err
-		}
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return r, fmt.Errorf("dossier des sauvegardes : %w", err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return r, fmt.Errorf("dossier des sauvegardes : %w", err)
 		}
 		dest = dir
 	}
@@ -157,7 +208,9 @@ func (st *store) backup(dest, tag string) (backupResult, error) {
 }
 
 // rotateBackups removes the oldest dated copies of this database from dir
-// beyond backup.keep; it returns their names.
+// beyond backup.keep, and the copies of version or before migration beyond
+// the protectedBackupKeep latest; it returns their names. backup.keep at 0
+// keeps them all.
 func (st *store) rotateBackups(dir string) ([]string, error) {
 	removed := []string{}
 	v, err := getSetting(st.db, backupKeepS)
@@ -172,7 +225,16 @@ func (st *store) rotateBackups(dir string) ([]string, error) {
 	if err != nil {
 		return removed, err
 	}
-	for _, name := range names[:max(len(names)-keep, 0)] {
+	var ordinary, protected []string
+	for _, name := range names {
+		if protectedBackup(backupStem(st.path), name) {
+			protected = append(protected, name)
+		} else {
+			ordinary = append(ordinary, name)
+		}
+	}
+	old := slices.Concat(ordinary[:max(len(ordinary)-keep, 0)], protected[:max(len(protected)-protectedBackupKeep, 0)])
+	for _, name := range old {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			return removed, fmt.Errorf("rotation des sauvegardes : %w", err)
 		}
@@ -219,10 +281,180 @@ func (st *store) backupBeforeMigration() error {
 	if demo, _ := getSetting(st.db, demoSetting); demo == "1" {
 		return nil
 	}
-	if _, err := st.backup("", "avant-migration"); err != nil {
+	if _, err := st.backup("", tagBeforeMigration); err != nil {
 		return fmt.Errorf("sauvegarde avant la mise à jour du schéma %d : %w ; la base n'a pas été modifiée", version, err)
 	}
 	return nil
+}
+
+// versionSetting records in the database the version of bsms that opened
+// it last (029 research R4); internal, out of knownSettings.
+const versionSetting = "bsms.version"
+
+// versionLockTimeout bounds the wait of a process while another one copies
+// and migrates the database for a new version.
+var versionLockTimeout = 30 * time.Second
+
+// openError is an error of openStore shown as is, without the prefix of
+// an unreadable database.
+type openError struct{ error }
+
+func (e openError) Unwrap() error { return e.error }
+
+// runningVersion is the version recorded in the databases, "" for a
+// development build, which never records nor compares.
+func runningVersion() string {
+	if v := currentBuild().Version; v != "dev" {
+		return v
+	}
+	return ""
+}
+
+// lockVersionChange tells whether this version of bsms opens an existing
+// database for the first time. If so, it returns the recorded version ("" if
+// unknown) and holds the version lock of the database until release, so that
+// a single process copies and migrates (research R5).
+func (st *store) lockVersionChange() (from string, release func(), err error) {
+	cur := runningVersion()
+	if cur == "" {
+		return "", nil, nil
+	}
+	var schema int
+	if err := st.db.QueryRow(`SELECT version FROM schema_version`).Scan(&schema); err != nil || schema == 0 {
+		return "", nil, nil // new database
+	}
+	if demo, _ := getSetting(st.db, demoSetting); demo == "1" {
+		return "", nil, nil
+	}
+	recorded := func() string {
+		v, _ := getSetting(st.db, versionSetting) // no table setting: unknown
+		return v
+	}
+	if recorded() == cur {
+		return "", nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), versionLockTimeout)
+	defer cancel()
+	// Next to the database, like its -wal and -shm: the backup folder may be
+	// the very thing that fails.
+	release, err = acquireLock(ctx, filepath.Dir(st.path), filepath.Base(st.path)+"-version.lock", "verrou de la mise à jour",
+		errors.New("une autre commande bsms sauvegarde la base pour la nouvelle version ; relancez dans un instant"))
+	if err != nil {
+		return "", nil, openError{err}
+	}
+	if from = recorded(); from == cur { // another process did it meanwhile
+		release()
+		return "", nil, nil
+	}
+	return from, release, nil
+}
+
+// backupBeforeVersion copies the database before this version of bsms
+// writes to it; the copy replaces the one before migration (research R6).
+func (st *store) backupBeforeVersion(from string) error {
+	cur := runningVersion()
+	r, err := st.backup("", versionTag(from, cur))
+	if err != nil {
+		return openError{fmt.Errorf("sauvegarde de la base avant de passer à bsms %s impossible : %w ; la base n'a "+
+			"pas été modifiée. Libérez de la place ou vérifiez les droits du dossier des sauvegardes "+
+			"(~/.local/share/bsms/backups, ou $XDG_DATA_HOME/bsms/backups), puis relancez", cur, err)}
+	}
+	st.versionBackup = &r
+	return nil
+}
+
+// recordVersion records the running version in the transaction of the
+// migration; nothing for a development build or a demo database.
+func (st *store) recordVersion(tx *sql.Tx) error {
+	cur := runningVersion()
+	if cur == "" {
+		return nil
+	}
+	var demo string
+	err := tx.QueryRow(`SELECT value FROM setting WHERE name = ?`, demoSetting).Scan(&demo)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "no such table"):
+		return nil // schema older than the settings: tests of the migrations
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return err
+	case demo == "1":
+		return nil
+	}
+	var recorded string
+	if err := tx.QueryRow(`SELECT value FROM setting WHERE name = ?`, versionSetting).Scan(&recorded); err == nil && recorded == cur {
+		return nil
+	}
+	_, err = tx.Exec(`INSERT INTO setting (name, value) VALUES (?, ?)
+		ON CONFLICT (name) DO UPDATE SET value = excluded.value`, versionSetting, cur)
+	return err
+}
+
+// backupDue tells whether a slot of backup.schedule has passed since the
+// latest copy of the database, of any kind, or the slot it is due for
+// (research R2): the same rule makes the regular copies, catches up after a
+// stop or a sleep, and follows a change of the setting.
+func (st *store) backupDue(now time.Time) (slot time.Time, due bool, err error) {
+	v, err := getSetting(st.db, backupScheduleS)
+	if err != nil {
+		return slot, false, err
+	}
+	sc, err := parseSchedule(v)
+	if err != nil {
+		return slot, false, err
+	}
+	if slot, due = sc.prev(now); !due {
+		return slot, false, nil
+	}
+	dir, err := backupDir()
+	if err != nil {
+		return slot, false, err
+	}
+	names, err := listBackups(dir, st.path)
+	if err != nil || len(names) == 0 {
+		return slot, err == nil, err
+	}
+	stem := backupStem(st.path)
+	last := names[len(names)-1]
+	at, err := time.ParseInLocation("20060102-150405", last[len(stem)+1:len(stem)+16], now.Location())
+	if err != nil {
+		return slot, false, err
+	}
+	return slot, at.Before(slot), nil
+}
+
+// scheduledBackup copies the database into a dated -auto file through a
+// connection of its own, read-only, so that the queue keeps sending meanwhile
+// (research R3), then rotates the copies.
+func (st *store) scheduledBackup() (backupResult, error) {
+	r := backupResult{Removed: []string{}}
+	dir, err := readyBackupDir()
+	if err != nil {
+		return r, err
+	}
+	if r.File, err = createDatedBackup(dir, backupStem(st.path), st.now(), tagAuto); err != nil {
+		return r, err
+	}
+	dsn := "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(st.path) +
+		"?mode=ro&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		os.Remove(r.File)
+		return r, fmt.Errorf("copie de la base : %w", err)
+	}
+	defer db.Close()
+	if r.Size, err = vacuumInto(db, r.File); err != nil {
+		return r, err
+	}
+	r.Removed, err = st.rotateBackups(dir)
+	return r, err
+}
+
+// homeless hides the home folder in a message of the journal (II).
+func homeless(s string) string {
+	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
+		s = strings.ReplaceAll(s, home, "~")
+	}
+	return s
 }
 
 // humanSize is a file size in o, Kio or Mio.
@@ -329,7 +561,7 @@ func (a *app) restore(file string) (restoreResult, error) {
 			os.Remove(staging)
 			return r, fmt.Errorf("base actuelle illisible (%w) : déplacez-la, avec ses fichiers -wal et -shm, puis relancez bsms restore", err)
 		}
-		b, err := st.backup("", "avant-restauration")
+		b, err := st.backup("", tagBeforeRestore)
 		st.Close()
 		if err != nil {
 			os.Remove(staging)
@@ -359,16 +591,22 @@ func newBackupCmd(a *app) *cobra.Command {
 		Long: "Copie la base (contacts, historique, files, journal, réglages) avec VACUUM INTO : une\n" +
 			"copie cohérente, même quand bsms serve écrit.\n\n" +
 			"Sans argument, la copie va dans ~/.local/share/bsms/backups/ ($XDG_DATA_HOME/bsms/backups),\n" +
-			"nommée bsms-AAAAMMJJ-HHMMSS.db ; seules les backup.keep dernières y sont gardées (10 par\n" +
-			"défaut, 0 = toutes : bsms config set backup.keep 30). Avec un dossier, la copie datée y va,\n" +
-			"sans rotation ; avec un fichier, il ne doit pas exister.\n\n" +
-			"La base est aussi copiée dans ce dossier avant chaque mise à jour de son schéma.\n" +
+			"nommée bsms-AAAAMMJJ-HHMMSS.db. Avec un dossier, la copie datée y va, sans rotation ; avec\n" +
+			"un fichier, il ne doit pas exister.\n\n" +
+			"bsms serve copie aussi la base dans ce dossier toutes les 3 h (…-auto.db ; calendrier cron\n" +
+			"backup.schedule, off pour couper), et rattrape une copie manquée après un arrêt ou une\n" +
+			"veille. La première ouverture par une nouvelle version de bsms la copie avant d'y écrire\n" +
+			"(…-version-0-42-0-vers-0-43-0.db), comme avant une mise à jour du schéma\n" +
+			"(…-avant-migration.db).\n\n" +
+			"Rotation : le dossier garde les backup.keep dernières copies (56 par défaut, 0 = toutes),\n" +
+			"et à part les 5 dernières copies de version ou d'avant migration.\n" +
 			"Fichiers en 0600, dossier en 0700 : ils contiennent des données personnelles.\n" +
 			"Restaurer : bsms restore <fichier>.",
 		Example: "  bsms backup\n" +
 			"  bsms backup ~/cle-usb/bsms.db\n" +
 			"  bsms backup --json   # {\"file\":\"…\",\"size\":…,\"removed\":[…]}\n" +
-			"  bsms config set backup.keep 30",
+			"  bsms config set backup.keep 100\n" +
+			"  bsms config set backup.schedule \"0 2 * * *\"   # chaque jour à 2 h",
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			st, err := a.openStore(false)

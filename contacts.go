@@ -193,6 +193,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseBackupKeep(s)
 		return err
 	},
+	backupScheduleS: func(s string) error {
+		_, err := parseSchedule(s)
+		return err
+	},
 	"send.interval": func(s string) error {
 		_, err := parseSendInterval(s)
 		return err

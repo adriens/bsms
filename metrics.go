@@ -1,6 +1,13 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
 
 // metric is one measure of bsms, named after the OpenTelemetry conventions so
 // that a future export publishes it as is (contracts/metrics.md). Its
@@ -22,6 +29,7 @@ const (
 	metricQueued   = "bsms.sms.queued"
 	metricDLQ      = "bsms.sms.dlq"
 	metricRetryIn  = "bsms.sender.retry_in"
+	metricReceived = "bsms.inbox.received"
 )
 
 // metrics is the single list of the measures of bsms.
@@ -34,6 +42,184 @@ var metrics = []metric{
 		[]string{attrQueue, attrState}},
 	{metricRetryIn, "gauge", "s", "délai avant le prochain essai de connexion au téléphone, 0 sinon",
 		[]string{attrQueue}},
+	{metricReceived, "counter", "{sms}", "SMS reçus enregistrés dans la boîte de réception", nil},
+}
+
+// metricsMigration keeps the totals of the counters in the database: a
+// trigger adds one at each end of an SMS or reception, whatever the process,
+// and the purges leave the totals alone, so that /metrics never goes down.
+const metricsMigration = `
+CREATE TABLE metric_total (
+	metric   TEXT NOT NULL,
+	queue    TEXT NOT NULL DEFAULT '',
+	state    TEXT NOT NULL DEFAULT '',
+	priority TEXT NOT NULL DEFAULT '',
+	value    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (metric, queue, state, priority)
+) WITHOUT ROWID;
+INSERT INTO metric_total (metric, queue, state, priority, value)
+SELECT 'bsms.sms.finished', queue, state, CASE priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END, count(*)
+FROM sms WHERE state IN ('sent', 'rejected', 'unknown', 'expired') GROUP BY 1, 2, 3, 4;
+INSERT INTO metric_total (metric, value) SELECT 'bsms.inbox.received', count(*) FROM inbox;
+CREATE TRIGGER sms_finished_total AFTER UPDATE OF state ON sms
+	WHEN NEW.state IN ('sent', 'rejected', 'unknown', 'expired') AND NEW.state IS NOT OLD.state
+BEGIN
+	INSERT OR IGNORE INTO metric_total (metric, queue, state, priority) VALUES ('bsms.sms.finished', NEW.queue, NEW.state,
+		CASE NEW.priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END);
+	UPDATE metric_total SET value = value + 1 WHERE metric = 'bsms.sms.finished' AND queue = NEW.queue
+		AND state = NEW.state AND priority = CASE NEW.priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END;
+END;
+CREATE TRIGGER sms_finished_total_insert AFTER INSERT ON sms
+	WHEN NEW.state IN ('sent', 'rejected', 'unknown', 'expired')
+BEGIN
+	INSERT OR IGNORE INTO metric_total (metric, queue, state, priority) VALUES ('bsms.sms.finished', NEW.queue, NEW.state,
+		CASE NEW.priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END);
+	UPDATE metric_total SET value = value + 1 WHERE metric = 'bsms.sms.finished' AND queue = NEW.queue
+		AND state = NEW.state AND priority = CASE NEW.priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END;
+END;
+CREATE TRIGGER inbox_received_total AFTER INSERT ON inbox
+BEGIN
+	INSERT OR IGNORE INTO metric_total (metric) VALUES ('bsms.inbox.received');
+	UPDATE metric_total SET value = value + 1 WHERE metric = 'bsms.inbox.received' AND queue = '';
+END;
+`
+
+// totals returns the counters kept by metricsMigration; every state and
+// priority of the queue is there, at 0 if need be, so that a rate starts
+// from the first SMS.
+func (st *store) totals() ([]metricPoint, error) {
+	seen := map[[3]string]bool{}
+	var points []metricPoint
+	rows, err := st.db.Query(`SELECT metric, queue, state, priority, value FROM metric_total ORDER BY 1, 2, 3, 4`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, queue, state, prio string
+		var n int
+		if err := rows.Scan(&name, &queue, &state, &prio, &n); err != nil {
+			return nil, err
+		}
+		p := metricPoint{Metric: name, Value: n}
+		if name == metricFinished {
+			p.Attributes = map[string]string{attrQueue: queue, attrState: state, attrPriority: prio}
+			seen[[3]string{queue, state, prio}] = true
+		}
+		points = append(points, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(points, func(p metricPoint) bool { return p.Metric == metricReceived }) {
+		points = append(points, metricPoint{Metric: metricReceived})
+	}
+	for _, s := range countedStates {
+		for _, p := range []priority{low, high, urgent} {
+			if !seen[[3]string{st.queue, s, p.String()}] {
+				points = append(points, metricPoint{metricFinished,
+					map[string]string{attrQueue: st.queue, attrState: s, attrPriority: p.String()}, 0})
+			}
+		}
+	}
+	return points, nil
+}
+
+// promName is the Prometheus name of a measure, as the OpenTelemetry
+// exporters write it: dots to underscores, the unit in seconds, _total for a
+// counter.
+func promName(m metric) string {
+	n := strings.ReplaceAll(m.Name, ".", "_")
+	if m.Unit == "s" {
+		n += "_seconds"
+	}
+	if m.Kind == "counter" {
+		n += "_total"
+	}
+	return n
+}
+
+// writePrometheus writes the points in the Prometheus text format, measure
+// by measure in the order of metrics, labels sorted.
+func writePrometheus(w io.Writer, points []metricPoint) {
+	help := strings.NewReplacer(`\`, `\\`, "\n", `\n`)
+	value := strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
+	for _, m := range metrics {
+		name := promName(m)
+		var lines []string
+		for _, p := range points {
+			if p.Metric != m.Name {
+				continue
+			}
+			keys := make([]string, 0, len(p.Attributes))
+			for k := range p.Attributes {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			labels := make([]string, len(keys))
+			for i, k := range keys {
+				labels[i] = fmt.Sprintf(`%s="%s"`, strings.ReplaceAll(k, ".", "_"), value.Replace(p.Attributes[k]))
+			}
+			l := name
+			if len(labels) > 0 {
+				l += "{" + strings.Join(labels, ",") + "}"
+			}
+			lines = append(lines, fmt.Sprintf("%s %d", l, p.Value))
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		slices.Sort(lines)
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", name, help.Replace(m.Description), name, m.Kind)
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+	}
+}
+
+// metricPoints reads every measure now: the totals, the active SMS, the DLQ
+// and the delay before the next connection try.
+func (s *apiServer) metricPoints(now time.Time) ([]metricPoint, error) {
+	points, err := s.st.totals()
+	if err != nil {
+		return nil, err
+	}
+	queued, err := s.st.queuedCounts()
+	if err != nil {
+		return nil, err
+	}
+	for _, st := range []string{statePending, stateSending} {
+		for _, p := range []priority{low, high, urgent} {
+			a := map[string]string{attrQueue: s.st.queue, attrState: st, attrPriority: p.String()}
+			if sumPoints(queued, metricQueued, a) == 0 {
+				queued = append(queued, metricPoint{metricQueued, a, 0})
+			}
+		}
+	}
+	points = append(points, queued...)
+	dlq, err := s.st.dlqTotals()
+	if err != nil {
+		return nil, err
+	}
+	for _, st := range []string{stateRejected, stateUnknown, stateExpired} {
+		points = append(points, metricPoint{metricDLQ, map[string]string{attrQueue: s.st.queue, attrState: st}, dlq[st]})
+	}
+	retry := 0
+	if at := s.serviceState().RetryAt; at != nil && at.After(now) {
+		retry = int(at.Sub(now).Round(time.Second) / time.Second)
+	}
+	return append(points, metricPoint{metricRetryIn, map[string]string{attrQueue: s.st.queue}, retry}), nil
+}
+
+func (s *apiServer) metrics(w http.ResponseWriter, _ *http.Request) {
+	points, err := s.metricPoints(s.st.now())
+	if err != nil {
+		apiError(w, http.StatusServiceUnavailable, "base illisible", nil)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	writePrometheus(w, points)
 }
 
 // metricPoint is one value of a measure for a set of attributes.

@@ -1164,7 +1164,8 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
   en-tête `Host` vérifié ; authentification Basic (utilisateur `bsms` par
   défaut ; `bsms config set api.user|api.password`, puis relancer `serve`).
 - **Documentation** : `/docs` (Swagger UI embarqué, sans CDN), spécification
-  OpenAPI 3.1 sur `/openapi.json`, santé sur `/health` (sans authentification).
+  OpenAPI 3.1 sur `/openapi.json`, santé sur `/health` et mesures Prometheus
+  sur `/metrics` (sans authentification, voir « Supervision »).
 - **Routes** : `POST /messages`, `GET /messages[?state=Pending&limit=50&offset=0]`,
   `GET /messages/{id}`, `DELETE /messages/{id}` (annule les SMS encore en
   attente) ; `POST /message` et `GET /message/{id}` pour les anciens clients ;
@@ -1210,6 +1211,43 @@ Hors terminal interactif (script, cron, service), httpie lit l'entrée standard
 et refuse de l'associer aux champs `clé=valeur` : ajoutez `--ignore-stdin`
 (`http --ignore-stdin -a "bsms:$P" POST …`).
 
+### Supervision (`/metrics`)
+
+`GET /metrics` publie les mesures au format texte Prometheus, sans
+authentification (serve n'écoute qu'en local) et sans aucune donnée
+personnelle : Prometheus, VictoriaMetrics ou Grafana les lisent directement.
+
+| Mesure Prometheus | Type | Sens |
+|-------------------|------|------|
+| `bsms_sms_finished_total` | compteur | SMS terminés, par file, état et priorité |
+| `bsms_inbox_received_total` | compteur | SMS reçus enregistrés |
+| `bsms_sms_queued` | jauge | SMS en attente ou en cours d'envoi |
+| `bsms_sms_dlq` | jauge | SMS en DLQ, par état |
+| `bsms_sender_retry_in_seconds` | jauge | délai avant le prochain essai de connexion au téléphone (0 : connecté) |
+
+Les compteurs sont tenus dans la base par des triggers SQLite : ils comptent
+les SMS de tous les processus (`serve`, `bsms send`, API) et ne baissent ni
+après une purge ni après un redémarrage, donc `rate()` et `increase()` restent
+justes.
+
+Essai avec VictoriaMetrics (un seul binaire) :
+
+```bash
+cat > scrape.yml <<'YML'
+scrape_configs:
+  - job_name: bsms
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+YML
+victoria-metrics-prod -promscrape.config=scrape.yml
+# http://127.0.0.1:8428/vmui : sum by (bsms_sms_state) (increase(bsms_sms_finished_total[1h]))
+```
+
+Alertes utiles : `bsms_sender_retry_in_seconds > 0` pendant 10 min (téléphone
+injoignable), `increase(bsms_sms_finished_total{bsms_sms_state!="sent"}[1h]) > 0`,
+`sum(bsms_sms_queued) > 50`.
+
 ### Accueil et tableau de bord
 
 Ouvrez `http://127.0.0.1:8080/` dans un navigateur :
@@ -1251,6 +1289,10 @@ OpenTelemetry, prêtes pour un futur export :
 | `bsms.sms.queued` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state`, `bsms.sms.priority` | SMS en attente ou en cours d'envoi |
 | `bsms.sms.dlq` | jauge | `{sms}` | `bsms.queue`, `bsms.sms.state` | SMS en DLQ |
 | `bsms.sender.retry_in` | jauge | `s` | `bsms.queue` | délai avant le prochain essai de connexion |
+| `bsms.inbox.received` | compteur | `{sms}` | — | SMS reçus enregistrés |
+
+`/metrics` publie ces mesures sous leur nom Prometheus (points remplacés par
+`_`, `_seconds`, `_total` pour un compteur).
 
 Les pages utilisent [htmx](https://htmx.org) 2.0.11 (licence 0BSD), embarqué
 dans `web/ui/`.

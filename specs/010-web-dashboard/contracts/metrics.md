@@ -20,6 +20,15 @@ et ne portent jamais de numéro, d'alias, de nom, de texte ni d'identifiant clie
 | `bsms.sms.queued` | gauge | `{sms}` | queue, state, priority | SMS actifs maintenant (`pending`, `sending`) |
 | `bsms.sms.dlq` | gauge | `{sms}` | queue, state | SMS en DLQ maintenant (`rejected`, `unknown`, `expired`) |
 | `bsms.sender.retry_in` | gauge | `s` | queue | délai avant le prochain essai de connexion, 0 sinon |
+| `bsms.inbox.received` | counter | `{sms}` | — | SMS reçus enregistrés (#81) |
+
+## Export Prometheus (`GET /metrics`, #81)
+
+Nom Prometheus = nom OTel avec `.` → `_`, suffixe `_seconds` pour l'unité `s`, `_total` pour
+un compteur ; attributs → labels (`bsms_queue`, `bsms_sms_state`, `bsms_sms_priority`).
+Les compteurs viennent de la table `metric_total`, tenue par des triggers SQLite (fin d'un SMS,
+réception) : monotones malgré les purges et les redémarrages. Toutes les combinaisons état ×
+priorité de la file sont publiées, à 0 au besoin.
 
 ## Correspondance avec le tableau de bord
 

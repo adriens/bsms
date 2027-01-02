@@ -207,7 +207,7 @@ ALTER TABLE event ADD COLUMN network TEXT;
 DROP INDEX IF EXISTS contact_number;
 CREATE UNIQUE INDEX contact_number ON contact (number);
 CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON contact (lower(email)) WHERE email IS NOT NULL;
-`, meshMigration, meshReplyMigration}
+`, meshMigration, meshReplyMigration, metricsMigration}
 
 // backfillEvents records one outcome event per finished SMS without one, in
 // the order they finished (research R9): once in migration 6, and after the

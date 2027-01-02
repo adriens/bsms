@@ -66,6 +66,7 @@ var apiRoutes = []apiRoute{
 	{"GET", "/mesh/trusted", true, true, (*apiServer).getMeshTrusted},
 	{"GET", "/mesh/replies", true, true, (*apiServer).getMeshReplies},
 	{"GET", "/health", false, true, (*apiServer).health},
+	{"GET", "/metrics", false, true, (*apiServer).metrics},
 	{"GET", "/openapi.json", false, false, (*apiServer).openAPI},
 	{"GET", "/docs", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)

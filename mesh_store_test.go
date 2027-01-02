@@ -245,7 +245,7 @@ func TestMeshReplyMigration(t *testing.T) {
 	migrations = all
 
 	st = e.open()
-	if st.schema != meshReplySchema {
+	if st.schema != len(migrations) {
 		t.Fatalf("schéma %d", st.schema)
 	}
 	list, err := queryMeshMessages(st.db, `ORDER BY id`)

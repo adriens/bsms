@@ -110,23 +110,18 @@ while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do
 
 ## Reporting : questions sur l'historique
 
-Pour toute question d'historique (« à qui ai-je le plus écrit en 2026 ? », « combien de
-SMS par mois ? », « quels avertissements cette semaine ? »), jamais de script ni de code,
-et seulement des agrégats (règle 3). Dans cet ordre :
+Pour toute question d'historique ou d'analyse (« à qui ai-je le plus écrit en 2026 ? »,
+« combien de SMS par mois ? », « quels avertissements cette semaine ? »), jamais de script
+ni de code, et seulement des agrégats (règle 3) :
 
-1. **Rill d'abord** : si les outils du MCP `rill-developer` sont disponibles,
-   `list_metrics_views` puis `get_metrics_view` et `query_metrics_view` (toujours avec un
-   `time_range`). Vues métier : `messages` (SMS, envois, latence, segments), `events`
-   (journal), `network` (signal, batterie), `mesh`, `contacts` ; leurs `ai_instructions`
-   disent comment les lire.
-2. **Rill installé mais arrêté** (`command -v rill`) : lancer `bsms rill --no-open` en
-   arrière-plan (prêt en une dizaine de secondes sur http://localhost:9009), puis le MCP,
-   qui se déclare ainsi :
-   `{"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}`.
-   Si l'agent ne peut pas le charger dans la session, répondre avec l'étape 3.
-3. **Rill absent** : proposer une fois `brew install rilldata/tap/rill` (tableau de bord et
-   MCP), et répondre tout de suite par **une seule requête SQL**, en lecture seule, sur les
-   **vues de reporting** :
+1. **MCP Rill chargé** (outils `rill-developer`) : `list_metrics_views`, puis
+   `get_metrics_view` et `query_metrics_view` (toujours avec un `time_range`). Vues métier :
+   `messages` (SMS, envois, latence, segments), `events` (journal), `network` (signal,
+   batterie), `mesh`, `contacts` ; leurs `ai_instructions` disent comment les lire.
+2. **Sinon** : répondre tout de suite par **une seule requête SQL**, en lecture seule, sur les
+   **vues de reporting** (ci-dessous), puis **proposer une fois Rill** (tableaux de bord dans
+   le navigateur et MCP pour les questions suivantes en langage naturel). Ne le lancer que si
+   l'utilisateur accepte (voir « Rill » en fin de section).
 
 ```bash
 sqlite3 -readonly "$(bsms about --json | jq -r .database.path)" "<requête>"   # brew install sqlite si absent
@@ -184,10 +179,27 @@ SELECT direction, mode, state, count(*) AS paquets, count(DISTINCT batch) AS mes
 SELECT group_name, members, opted_out FROM dim_group;
 ```
 
-**Tableau de bord pour l'utilisateur** : `bsms rill` ouvre Rill dans le navigateur
-(tableau de bord « activité » et explorations, données relues chaque minute ; Ctrl+C pour
-arrêter). Avec DuckDB, lire les vues par `sqlite_scan('<base>', 'fact_message')` :
+Avec DuckDB, lire les vues par `sqlite_scan('<base>', 'fact_message')` :
 `ATTACH … (TYPE sqlite)` échoue sur `fact_message` et `fact_mesh`.
+
+### Rill (sur accord de l'utilisateur)
+
+Le projet Rill (tableau de bord « activité », explorations, MCP) est installé avec cette
+skill, dans son dossier `rill/` (par ex. `~/.claude/skills/bsms/rill`). Rill n'est pas fourni
+avec bsms : `brew install rilldata/tap/rill` s'il manque (`command -v rill`). Lancement :
+
+```bash
+R=~/.claude/skills/bsms/rill   # dossier rill/ de cette skill
+printf 'bsms_db="%s"\nbsms_tz="%s"\n' "$(bsms about --json | jq -r .database.path)" \
+  "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)" > "$R/.env"
+AWS_EC2_METADATA_DISABLED=true rill start --pull-env=false "$R"   # --no-open pour un agent ; en arrière-plan
+```
+
+Sans `AWS_EC2_METADATA_DISABLED=true`, Rill bloque de longues secondes par modèle. Prêt en une
+dizaine de secondes sur http://localhost:9009 ; Rill copie les vues dans sa propre base
+DuckDB et les relit chaque minute, sans gêner bsms. Son MCP se déclare ainsi :
+`{"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}` ;
+si l'agent ne peut pas le charger dans la session, continuer en SQL.
 
 ## Contacts et groupes
 

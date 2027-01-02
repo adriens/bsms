@@ -12,6 +12,6 @@ models:
     cron: '* * * * *'
     run_in_dev: true
 
-# Réglages dans .env, écrit par bsms rill (jamais versionné) :
+# Réglages dans .env, écrit par l'agent avant rill start (voir la skill) :
 #   bsms_db : chemin de la base bsms
 #   bsms_tz : fuseau pour les heures et jours locaux (ex. Pacific/Noumea)

@@ -38,3 +38,10 @@ var uiFS = func() fs.FS {
 //
 //go:embed skills/bsms/SKILL.md
 var skillMD []byte
+
+// skillRillFS is the Rill project shipped with the skill (skills/bsms/rill):
+// models, metrics views and dashboard over the reporting views. The agent
+// writes its .env and starts Rill on it; Rill's tmp/ stays out.
+//
+//go:embed skills/bsms/rill
+var skillRillFS embed.FS

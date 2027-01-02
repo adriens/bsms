@@ -292,6 +292,12 @@ func aboutRows(s snapshot, d display, now time.Time, paint func(lipgloss.Style, 
 				journal = dot(journal, last)
 			}
 		}
+		if j.File != "" {
+			journal = dot(journal, "fichier "+j.File)
+		}
+		if j.FileError != "" {
+			journal = dot(journal, "en échec : "+j.FileError)
+		}
 	}
 	rows = append(rows,
 		aboutRow{"file", dbRow(s.Queue.ok, s.Queue.reason, queue)},

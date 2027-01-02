@@ -227,6 +227,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := expandInboxFile(s)
 		return err
 	},
+	eventsFileS: func(s string) error {
+		_, err := expandEventsFile(s)
+		return err
+	},
 	networkEnabledS: func(s string) error {
 		_, err := parseNetworkEnabled(s)
 		return err
@@ -418,11 +422,12 @@ func (st *store) setSetting(name, value string) error {
 	if name == inboxEnabled {
 		return st.setInboxEnabled(value)
 	}
-	if name == inboxFileS {
+	if name == inboxFileS || name == eventsFileS {
 		var err error
-		if value, err = expandInboxFile(value); err != nil {
+		if value, err = expandEventsFileOrInbox(name, value); err != nil {
 			return err
 		}
+		return st.setFileSetting(name, value)
 	}
 	if name == phoneNumberS {
 		// Stored like a contact number: international with the country code.
@@ -445,6 +450,9 @@ func (st *store) unsetSetting(name string) error {
 	}
 	if isMeshState(name) {
 		return knownSettings[name]("")
+	}
+	if name == eventsFileS {
+		return st.setFileSetting(name, "")
 	}
 	_, err := st.db.Exec(`DELETE FROM setting WHERE name = ?`, name)
 	return err

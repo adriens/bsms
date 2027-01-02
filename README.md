@@ -1329,6 +1329,41 @@ bsms events --name sent --json       # {"events":[…],"total":n}
   défaut) ; quand elle est réglée, `serve` nettoie toutes les heures et consigne `history_pruned` (nombre de SMS
   et d'événements effacés). Les événements partent toujours par le début : la
   suite des `seq` reste continue, même si l'horloge a reculé.
+- **Fichier JSON Lines** (désactivé par défaut) : chaque événement produit après
+  l'activation est ajouté au fichier, une ligne par événement, l'objet de
+  `bsms events --json`, par tous les processus (CLI, `serve`, API, console) :
+
+  ```bash
+  bsms config set events.file ~/.local/share/bsms/events.jsonl   # à partir de maintenant
+  tail -F ~/.local/share/bsms/events.jsonl | jq -c 'select(.level != "info")'
+  bsms config set events.file ""                                 # désactive (le fichier reste)
+  ```
+
+  Chaque événement y figure **une seule fois, dans l'ordre des `seq`**, même
+  avec plusieurs processus ou après un arrêt brutal : la position atteinte est
+  gardée dans la base. Une écriture impossible (disque plein, droits) ne fait
+  jamais échouer l'action : stderr et événement `events_file_failed`, une fois
+  par série ; le fichier est complété dès que l'écriture remarche (par `serve`
+  en moins d'une minute, sinon à la commande suivante). Des événements effacés
+  par la conservation avant d'être écrits sont comptés par
+  `events_file_missed`. Fichier 0600, dossier 0700, sans donnée personnelle ;
+  différent d'`inbox.file`. bsms ne le réécrit jamais et n'a pas de rotation
+  intégrée : il rouvre le fichier à chaque écriture, donc suit logrotate, par
+  exemple en utilisateur, sans sudo (`logrotate -s ~/.local/state/logrotate.state
+  ~/.config/logrotate.conf` lancé par un timer systemd `--user`) :
+
+  ```text
+  ~/.local/share/bsms/events.jsonl {
+      weekly
+      rotate 8
+      compress
+      missingok
+      notifempty
+  }
+  ```
+
+  `bsms about` et `/health` (`events.file`, `events.file_error`) disent s'il est
+  actif et en échec.
 
 ## API HTTP locale (`bsms serve`)
 

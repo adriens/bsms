@@ -53,6 +53,7 @@ func (a *app) withStore(fn func(*store) error) error {
 	defer st.Close()
 	a.demoSeen = a.demoSeen || st.demo
 	a.announceUpgrade(st)
+	st.evFile.warn = a.stderr
 	return fn(st)
 }
 
@@ -69,6 +70,7 @@ func (a *app) withExistingStore(fn func(*store) error) error {
 	defer st.Close()
 	a.demoSeen = a.demoSeen || st.demo
 	a.announceUpgrade(st)
+	st.evFile.warn = a.stderr
 	return fn(st)
 }
 

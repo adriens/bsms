@@ -300,7 +300,7 @@ func TestAboutOldSchema(t *testing.T) {
 		`DROP VIEW dim_mesh_trust`, `DROP VIEW bridge_mesh_right`, `DROP VIEW agg_message_minute`, `DROP VIEW agg_queue_minute`, `DROP INDEX sms_minute`, `DROP INDEX sms_enqueued_minute`, `DROP INDEX sms_finished_minute`, `DROP INDEX sms_at`, `DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `DROP INDEX sms_mesh`,
 		`ALTER TABLE sms DROP COLUMN mesh_rx_id`, `DROP TABLE mesh_rx`, `DROP TABLE mesh_trust`, `DROP TABLE mesh_node`,
 		`DROP TRIGGER sms_finished_total`, `DROP TRIGGER sms_finished_total_insert`, `DROP TABLE phone_seen`,
-		`DROP TABLE phone_sent`, `DROP TABLE metric_total`,
+		`DROP TABLE phone_sent`, `DROP TABLE metric_total`, `DROP TABLE events_file`,
 		`UPDATE schema_version SET version = 4`} {
 		if _, err := st.db.Exec(q); err != nil {
 			t.Fatal(q, err)

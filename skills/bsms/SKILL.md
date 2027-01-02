@@ -60,6 +60,21 @@ bsms send --json +687000001 -- "-1 °C ce matin"      # texte commençant par -
 - Priorités : `low` (défaut), `high`, `urgent`. Validité : `--ttl` (défaut 24h).
 - Réponse : `{"queued":true,"sms":{"id":…,"state":"pending",…}}`, puis l'issue de la passe.
 
+Plusieurs SMS d'un coup, décrits en JSON (un objet ou une liste d'objets) :
+
+```bash
+bsms send --input-json sms.json --dry-run --json     # tout valider d'abord, rien n'est envoyé
+bsms send --input-json sms.json --json               # puis envoyer (après confirmation)
+bsms send --input-json-schema                        # schéma JSON du format
+```
+
+- Champs : `text` (obligatoire), `to` (absent : à soi-même), `priority`, `ttl`, `force`,
+  `ignoreOptOut` ; tout autre champ est refusé.
+- Tout ou rien : une entrée invalide et rien n'est mis en file (code 2) ; `errors` donne
+  chaque erreur avec sa position (`sms[3].priority : …`).
+- Le `--dry-run` liste les destinataires résolus de chaque entrée (`sms[].recipients`) :
+  les annoncer avant de confirmer. Pas de `"force": true` sans double confirmation.
+
 ## File d'attente
 
 ```bash

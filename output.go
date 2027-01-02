@@ -79,6 +79,13 @@ func errorHandler(opts *options, stdout, stderr io.Writer) fang.ErrorHandler {
 			}
 			return
 		}
+		var ie inputError
+		if errors.As(err, &ie) {
+			doc := maps.Clone(ie.doc)
+			doc["error"], doc["code"] = err.Error(), exitCode(err)
+			printJSON(stdout, doc)
+			return
+		}
 		var qe queuedPollError
 		if errors.As(err, &qe) {
 			doc := maps.Clone(qe.doc)

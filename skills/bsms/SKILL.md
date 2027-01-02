@@ -100,6 +100,44 @@ bsms inbox show <id> --json --keep-unread
 Champs d'un SMS reçu : `id`, `received_at`, `from.sender`, `from.number`,
 `from.contact.alias`, `text`, `read`, `stop_request` (demande de désinscription).
 
+Importer l'historique (lus compris, sans doublon) : une relève s'arrête après 200 nouveaux
+SMS ou 60 s ; la relancer tant que `stopped_early` vaut `true` (reprise sans trou).
+Refusé quand `bsms serve` tourne : demander à l'utilisateur de l'arrêter le temps de l'import.
+
+```bash
+while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do :; done
+```
+
+## Reporting avec DuckDB
+
+Pour des agrégats (volumes, correspondants, horaires), lire la base avec DuckDB, en
+lecture seule, sans copie (`brew install duckdb`). Chemin de la base :
+`bsms about --json | jq -r .database.path`. Dates en UTC (texte ISO 8601) : les convertir
+dans le fuseau de l'utilisateur. **Ne montrer que des agrégats** : ni texte de SMS, ni
+numéro hors carnet (règle 3).
+
+```sql
+INSTALL sqlite; LOAD sqlite;
+ATTACH '/chemin/bsms.db' AS bsms (TYPE sqlite, READ_ONLY);
+SET TimeZone = 'Pacific/Noumea';
+CREATE MACRO bts(s) AS strptime(left(s, 26), '%Y-%m-%dT%H:%M:%S.%f')::TIMESTAMP AT TIME ZONE 'UTC';
+-- SMS reçus par mois
+SELECT strftime(bts(received_at), '%Y-%m') AS mois, count(*) FROM bsms.inbox GROUP BY 1 ORDER BY 1;
+-- Reçus par jour de la semaine et tranche de 4 h
+PIVOT (SELECT isodow(bts(received_at)) AS jour, (hour(bts(received_at)) // 4 * 4) AS h FROM bsms.inbox)
+  ON h USING count(*) GROUP BY jour ORDER BY jour;
+-- Expéditeurs : carnet, inconnus, services (alphanumériques)
+SELECT CASE WHEN c.id IS NOT NULL THEN 'contact' WHEN NOT regexp_matches(i.sender, '^\+?[0-9]+$')
+  THEN 'service' ELSE 'inconnu' END AS type, count(*) AS sms, count(DISTINCT i.sender) AS expéditeurs
+FROM bsms.inbox i LEFT JOIN bsms.contact c ON c.number = coalesce(i.number, i.sender) GROUP BY 1;
+-- Envois : état, segments facturés, latence médiane
+SELECT state, count(*), sum(segments), median(epoch(bts(finished_at) - bts(enqueued_at)))
+FROM bsms.sms GROUP BY 1;
+```
+
+Tables utiles : `inbox` (reçus), `sms` (envoyés : `state`, `segments`, `alias`, `group_name`),
+`contact` (`alias`, `display_name`, `organization`), `event` (journal : `name`, `level`, `at`).
+
 ## Contacts et groupes
 
 ```bash

@@ -1,0 +1,17 @@
+compiler: rillv1
+display_name: bsms
+
+# Moteur d'analyse : DuckDB embarqué dans Rill. Les modèles copient les vues de
+# reporting de bsms (lecture seule, sans bloquer bsms) ; rill start rafraîchit
+# cette copie chaque minute tant qu'il tourne.
+olap_connector: duckdb
+
+models:
+  materialize: true
+  refresh:
+    cron: '* * * * *'
+    run_in_dev: true
+
+# Réglages dans .env, écrit par bsms rill (jamais versionné) :
+#   bsms_db : chemin de la base bsms
+#   bsms_tz : fuseau pour les heures et jours locaux (ex. Pacific/Noumea)

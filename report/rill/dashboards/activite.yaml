@@ -1,0 +1,195 @@
+type: canvas
+display_name: bsms — activité
+max_width: 1600
+
+filters:
+  enable: true
+  pinned:
+    - direction
+    - kind
+
+time_ranges:
+  - P7D
+  - P30D
+  - P90D
+  - P12M
+  - inf
+
+defaults:
+  time_range: P12M
+  comparison_mode: time
+
+rows:
+  - height: 180px
+    items:
+      - width: 12
+        kpi_grid:
+          metrics_view: messages
+          measures:
+            - sms_in
+            - sms_out
+            - correspondents
+            - success_rate
+            - latency_median
+            - stop_requests
+          comparison:
+            - percent_change
+          sparkline: bottom
+
+  - height: 380px
+    items:
+      - width: 8
+        stacked_bar:
+          metrics_view: messages
+          title: SMS par période
+          color:
+            field: direction
+            type: nominal
+            legendOrientation: top
+          x:
+            field: ts
+            type: temporal
+          y:
+            field: sms
+            type: quantitative
+            zeroBasedOrigin: true
+      - width: 4
+        donut_chart:
+          metrics_view: messages
+          title: Reçus par type de correspondant
+          dimension_filters: direction IN ('reçu')
+          innerRadius: 50
+          color:
+            field: kind
+            type: nominal
+            sort: -measure
+          measure:
+            field: sms
+            type: quantitative
+            showTotal: true
+
+  - height: 420px
+    items:
+      - width: 7
+        heatmap:
+          metrics_view: messages
+          title: Quand (heure locale)
+          color:
+            field: sms
+            type: quantitative
+          x:
+            field: hour
+            type: nominal
+            limit: 24
+            sort: x
+          y:
+            field: weekday
+            type: nominal
+            limit: 7
+            sort: y
+      - width: 5
+        leaderboard:
+          metrics_view: messages
+          title: Correspondants
+          dimensions:
+            - correspondent
+          measures:
+            - sms
+            - sms_in
+            - sms_out
+          num_rows: 10
+
+  - height: 340px
+    items:
+      - width: 6
+        stacked_bar:
+          metrics_view: messages
+          title: Envois par état
+          dimension_filters: direction IN ('envoyé')
+          color:
+            field: state
+            type: nominal
+            legendOrientation: top
+          x:
+            field: ts
+            type: temporal
+          y:
+            field: sms
+            type: quantitative
+            zeroBasedOrigin: true
+      - width: 6
+        bar_chart:
+          metrics_view: messages
+          title: Envois par origine
+          dimension_filters: direction IN ('envoyé')
+          color: primary
+          x:
+            field: origin
+            type: nominal
+            sort: -y
+          y:
+            field: sms
+            type: quantitative
+            zeroBasedOrigin: true
+
+  - height: 340px
+    items:
+      - width: 6
+        stacked_bar:
+          metrics_view: events
+          title: Journal — avertissements et erreurs
+          color:
+            field: rill_measures
+            type: value
+            legendOrientation: top
+          x:
+            field: ts
+            type: temporal
+          y:
+            field: warnings
+            fields:
+              - warnings
+              - errors
+            type: quantitative
+            zeroBasedOrigin: true
+      - width: 6
+        leaderboard:
+          metrics_view: events
+          title: Événements
+          dimensions:
+            - name
+          measures:
+            - events
+            - warnings
+          num_rows: 10
+
+  - height: 320px
+    items:
+      - width: 6
+        line_chart:
+          metrics_view: network
+          title: Signal et batterie
+          color:
+            field: rill_measures
+            type: value
+            legendOrientation: top
+          x:
+            field: ts
+            type: temporal
+          y:
+            field: signal_avg
+            fields:
+              - signal_avg
+              - battery_avg
+            type: quantitative
+      - width: 6
+        kpi_grid:
+          metrics_view: mesh
+          measures:
+            - messages
+            - packets
+            - nodes
+            - acked
+          comparison:
+            - percent_change
+          sparkline: none

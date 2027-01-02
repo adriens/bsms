@@ -1,0 +1,47 @@
+version: 1
+type: metrics_view
+display_name: Carnet d'adresses
+description: "Contacts du carnet, par organisation, langue, groupe et STOP."
+model: contacts
+timeseries: ts
+smallest_time_grain: day
+first_day_of_week: 1
+
+ai_instructions: |
+  ts est la date de création du contact. Pour « combien de contacts », ne pas
+  restreindre la période (tout l'historique).
+
+dimensions:
+  - name: organization
+    display_name: Organisation
+    column: organization
+  - name: title
+    display_name: Fonction
+    column: title
+  - name: language
+    display_name: Langue
+    column: language
+  - name: groups
+    display_name: Groupe
+    column: groups
+    unnest: true
+  - name: opt_out
+    display_name: STOP
+    expression: CASE WHEN opt_out THEN 'oui' ELSE 'non' END
+
+measures:
+  - name: contacts
+    display_name: Contacts
+    expression: COUNT(*)
+    format_preset: humanize
+  - name: opted_out
+    display_name: Contacts en STOP
+    expression: COUNT(*) FILTER (WHERE opt_out)
+    format_preset: humanize
+  - name: with_email
+    display_name: Avec e-mail
+    expression: COUNT(*) FILTER (WHERE has_email)
+    format_preset: humanize
+
+explore:
+  display_name: Carnet — exploration

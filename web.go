@@ -28,6 +28,11 @@ func parsePage(files ...string) *template.Template {
 			}
 			return fmt.Sprint(n)
 		},
+		"spark": sparkline,
+		"seq":   func(n int) []int { return make([]int, n) },
+		"add":   func(a, b int) int { return a + b },
+		"sub":   func(a, b int) int { return a - b },
+		"mul":   func(a, b int) int { return a * b },
 	}).ParseFS(uiFS, append([]string{"layout.html"}, files...)...))
 }
 
@@ -88,6 +93,8 @@ func fingerprint(html []byte) string {
 type pollZone struct {
 	ID, URL string
 	Body    template.HTML
+	Trigger string // hx-trigger; "" stops the refresh
+	Refresh string // data-refresh of the dashboard, "" elsewhere
 }
 
 // zone renders the body of a zone and wraps it; v is its fingerprint.
@@ -101,7 +108,7 @@ func zone(page, body, id, path string, query url.Values, data any) (pollZone, st
 		query = url.Values{}
 	}
 	query.Set("v", v)
-	return pollZone{id, path + "?" + query.Encode(), template.HTML(buf.String())}, v, nil
+	return pollZone{ID: id, URL: path + "?" + query.Encode(), Body: template.HTML(buf.String()), Trigger: "every 2s"}, v, nil
 }
 
 // serveFragment answers a poll: 204 without body when the client already
@@ -237,85 +244,81 @@ type feedItem struct {
 	Time, Level, Symbol, Label, SMS, Cause, Source string
 }
 
-// card is one of the figures of the dashboard; Text replaces Value.
-type card struct {
-	Label, Class string
-	Value        int
-	Delta        int
-	HasDelta     bool
-	Text         string
+type periodLink struct {
+	Value, Label, URL string
+	Current           bool
 }
 
-// bar is one bar of the histogram, in SVG units.
-type bar struct {
-	X, W                             float64
-	SentY, SentH, FailY, FailH       float64
-	ExpY, ExpH                       float64
-	Title, Tick                      string
-	Sent, Failed, Expired, TickShown int
+// Refresh modes of the dashboard (research R3, R13): live follows
+// /events/stream and asks every second, the others poll or stop.
+var refreshes = []struct{ Value, Label, Trigger, Status string }{
+	{"live", "direct", "bsms:refresh from:body, every 1s", "rafraîchi chaque seconde"},
+	{"30s", "30 s", "every 30s", "rafraîchi toutes les 30 s"},
+	{"1m", "1 min", "every 60s", "rafraîchi chaque minute"},
+	{"off", "arrêté", "", "arrêté"},
+}
+
+// parseRefresh returns the index of the refresh mode s, live when unknown.
+func parseRefresh(s string) int {
+	for i, r := range refreshes {
+		if r.Value == s {
+			return i
+		}
+	}
+	return 0
+}
+
+// queueTable is the head of the queue, in sending order.
+type queueTable struct {
+	Rows  []queueRow
+	Total int
 }
 
 type dashboardData struct {
 	Period    string
 	Periods   []periodLink
+	Refresh   string
+	Refreshes []periodLink
+	Status    string // text of #live-status without JavaScript
 	State     serviceState
 	Label     string
-	Cards     []card
-	Retention string // set when the previous period is past the retention
-	Rows      []queueRow
-	Total     int
-	Bars      []bar
-	Empty     bool // no activity in the period
+	Rows      []row // Envoi, File et événements, Réception, Téléphone, Stockage
+	Chart     timeSeries
+	Queue     queueTable
 	Feed      []feedItem
+	Retention string // set when the previous period is past the retention
 	Live      pollZone
 }
 
-// receivedCard counts the SMS received in the period, never who sent them
-// nor what (FR-012b).
-func receivedCard(a activity) card {
-	c := card{Label: "SMS reçus", Class: "received", Value: a.Received}
-	switch {
-	case !a.InboxEnabled:
-		c.Text = "réception désactivée"
-	case a.ReceivedDelta != nil:
-		c.Delta, c.HasDelta = *a.ReceivedDelta, true
+// Row returns the row id, for the templates that place them.
+func (d dashboardData) Row(id string) row {
+	for _, r := range d.Rows {
+		if r.ID == id {
+			return r
+		}
 	}
-	return c
+	return row{}
 }
 
-type periodLink struct {
-	Value, Label string
-	Current      bool
-}
-
-const (
-	chartW, chartH = 720.0, 160.0
-)
-
-func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, activity, error) {
+func (s *apiServer) dashboardData(period, refresh string, now time.Time) (dashboardData, activity, error) {
 	loc := s.location()
 	a, err := s.st.activity(period, now, loc)
 	if err != nil {
 		return dashboardData{}, a, err
 	}
-	d := dashboardData{Period: a.Period.Name, State: s.serviceState()}
+	r := refreshes[parseRefresh(refresh)]
+	d := dashboardData{Period: a.Period.Name, Refresh: r.Value, Status: r.Status, State: s.serviceState()}
 	d.Label = d.State.Label(time.Now())
-	for _, p := range []periodLink{{period24h, "24 heures", false}, {period7d, "7 jours", false}} {
-		p.Current = p.Value == a.Period.Name
-		d.Periods = append(d.Periods, p)
+	for _, p := range periods {
+		d.Periods = append(d.Periods, periodLink{p.Name, p.Label,
+			"/dashboard?" + url.Values{"period": {p.Name}, "refresh": {d.Refresh}}.Encode(), p.Name == d.Period})
 	}
-	finished := func(label, class, state string) card {
-		return card{label, class, a.Finished[state], a.Delta[state], a.Delta != nil, ""}
+	for _, m := range refreshes {
+		d.Refreshes = append(d.Refreshes, periodLink{m.Value, m.Label,
+			"/dashboard?" + url.Values{"period": {d.Period}, "refresh": {m.Value}}.Encode(), m.Value == d.Refresh})
 	}
-	d.Cards = []card{
-		finished("Envoyés", "sent", stateSent),
-		finished("Rejetés", "failed", stateRejected),
-		finished("Résultat inconnu", "failed", stateUnknown),
-		finished("Expirés", "expired", stateExpired),
-		{Label: "En file", Class: "queued", Value: a.Pending + a.Sending},
-		{Label: "En DLQ", Class: "dlq", Value: a.DLQ},
-		receivedCard(a),
-	}
+	d.Rows = append(activityRows(a), s.phoneRow(d.State, now), storageRow(s.st.storagePoints(), now))
+	d.Chart = activityChart(a, loc)
 	if a.Delta == nil {
 		d.Retention = a.RetainedSince.In(loc).Format("02/01/2006 15:04")
 	}
@@ -324,13 +327,12 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 	if err != nil {
 		return d, a, err
 	}
-	d.Total = total
+	d.Queue.Total = total
 	for i, m := range sms[:min(len(sms), maxQueueRows)] {
-		d.Rows = append(d.Rows, queueRow{i + 1, m.ID, m.Priority.String(), stateLabels[m.State],
+		d.Queue.Rows = append(d.Queue.Rows, queueRow{i + 1, m.ID, m.Priority.String(), stateLabels[m.State],
 			ageText(now.Sub(m.EnqueuedAt.Time)), m.Deadline.In(loc).Format("02/01 15:04")})
 	}
 
-	d.Bars, d.Empty = bars(a, loc)
 	feed, err := s.st.events(eventFilter{Limit: feedSize})
 	if err != nil {
 		return d, a, err
@@ -346,7 +348,7 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 		}
 		f.Time = e.Time.In(loc).Format("15:04:05")
 		if y, m, dd := e.Time.In(loc).Date(); time.Date(y, m, dd, 0, 0, 0, 0, loc) != startOfDay(now.In(loc)) {
-			f.Time = e.Time.In(loc).Format("02/01 15:04")
+			f.Time = e.Time.In(loc).Format("02/01 15:04:05")
 		}
 		f.SMS = eventSubject(e)
 		if e.RetryIn != "" {
@@ -376,55 +378,6 @@ func ageText(d time.Duration) string {
 }
 
 var weekdays = []string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."}
-
-// bars lays the histogram out: stacked bars scaled on the highest one.
-func bars(a activity, loc *time.Location) ([]bar, bool) {
-	top := 0
-	for _, b := range a.Buckets {
-		top = max(top, b.Sent+b.Failed()+b.Expired)
-	}
-	w := chartW / float64(len(a.Buckets))
-	scale := 0.0
-	if top > 0 {
-		scale = (chartH - 20) / float64(top)
-	}
-	bs := make([]bar, len(a.Buckets))
-	for i, b := range a.Buckets {
-		start := b.Start.In(loc)
-		x := bar{X: float64(i)*w + 1, W: w - 2, Sent: b.Sent, Failed: b.Failed(), Expired: b.Expired}
-		y := chartH - 20
-		x.SentH = float64(b.Sent) * scale
-		x.SentY = y - x.SentH
-		x.FailH = float64(b.Failed()) * scale
-		x.FailY = x.SentY - x.FailH
-		x.ExpH = float64(b.Expired) * scale
-		x.ExpY = x.FailY - x.ExpH
-		end := start.Add(a.Period.Step)
-		switch {
-		case a.Period.Step >= 6*time.Hour:
-			x.Tick = weekdays[start.Weekday()] + " " + start.Format("02")
-			x.Title = start.Format("02/01 15h") + "–" + end.Format("15h")
-			if start.Hour() < 6 {
-				x.TickShown = 1
-			}
-		case a.Period.Step == time.Hour:
-			x.Tick = start.Format("15") + "h"
-			x.Title = start.Format("02/01 15h") + "–" + end.Format("15h")
-			if start.Hour()%6 == 0 {
-				x.TickShown = 1
-			}
-		default:
-			x.Tick = start.Format("15:04")
-			x.Title = start.Format("02/01 15:04") + "–" + end.Format("15:04")
-			if i%(a.Period.Count/5) == 0 {
-				x.TickShown = 1
-			}
-		}
-		x.Title += fmt.Sprintf(" : %d envoyés, %d en échec, %d expirés", b.Sent, b.Failed(), b.Expired)
-		bs[i] = x
-	}
-	return bs, top == 0
-}
 
 // dashboardJSON is the summary of the dashboard for scripts (FR-017a).
 type dashboardJSON struct {
@@ -458,7 +411,8 @@ type senderJSON struct {
 func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Vary", "Accept")
 	now := s.st.now()
-	d, a, err := s.dashboardData(r.URL.Query().Get("period"), now)
+	q := r.URL.Query()
+	d, a, err := s.dashboardData(q.Get("period"), q.Get("refresh"), now)
 	if err != nil {
 		apiError(w, http.StatusServiceUnavailable, "base illisible", nil)
 		return
@@ -486,12 +440,16 @@ func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 	renderPage(w, http.StatusOK, "dashboard", "Tableau de bord · bsms", s.mode(), d)
 }
 
+// liveZone is #live, refreshed as d.Refresh says (contracts/http.md).
 func (s *apiServer) liveZone(d dashboardData) (pollZone, string, error) {
-	return zone("dashboard", "live", "live", "/dashboard/live", url.Values{"period": {d.Period}}, d)
+	z, v, err := zone("dashboard", "live", "live", "/dashboard/live", url.Values{"period": {d.Period}, "refresh": {d.Refresh}}, d)
+	z.Trigger, z.Refresh = refreshes[parseRefresh(d.Refresh)].Trigger, d.Refresh
+	return z, v, err
 }
 
 func (s *apiServer) dashboardLive(w http.ResponseWriter, r *http.Request) {
-	d, _, err := s.dashboardData(r.URL.Query().Get("period"), s.st.now())
+	q := r.URL.Query()
+	d, _, err := s.dashboardData(q.Get("period"), q.Get("refresh"), s.st.now())
 	if err != nil {
 		apiError(w, http.StatusServiceUnavailable, "base illisible", nil)
 		return

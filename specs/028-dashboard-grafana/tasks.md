@@ -37,9 +37,9 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [X] T042 Période `5m` dans `metrics.go` (data-model.md `period.Name`, `period.Step` = 1 s, `period.Count` = 300, `period.Label` « 5 min ») : intervalles lus dans `fact_message` groupée par `at_utc`, pas dans `agg_message_minute` ; `TestPeriods` à 6 valeurs et test série `5m` = `GROUP BY at_utc` sur données fictives dans `metrics_test.go` (research R13, SC-005)
 - [X] T008 [P] Tests de géométrie dans `charts_test.go` (nouveau) : polyline et aire d'une série, échelle `Max ≥ 1` et `Empty` (data-model.md `timeSeries.Max`), graduations locales (`timeSeries.Ticks`), zones de survol (`timeSeries.Hits`), sparkline 120×28, coordonnées arrondies
 - [X] T009 [P] Créer `charts.go` : fonctions pures `sparkline`, `timeSeries` (data-model.md `timeSeries.Series`, `timeSeries.Ticks`, `timeSeries.Hits`, `timeSeries.Max`) renvoyant des données pour les gabarits, sans HTML construit à la main ni `style=""` (research R1, contracts/http.md CSP) ; T008 vert
-- [ ] T010 [P] Thème sombre par défaut dans `web/ui/style.css` : variables CSS `[data-theme=dark]` (défaut, fond `#111217`, panneaux `#181b1f`) et `[data-theme=light]`, couleurs de séries (envoyés vert, échecs rouge, expirés ambre, file violet), grille de rangées, une colonne sous 700 px (FR-006), styles panneau/niveaux `ok`/`alert`/`off` (data-model.md `panel.Level`), bulle CSS d'infobulle (research R8)
-- [ ] T011 `web/ui/layout.html` : `<html data-theme="dark">`, en-tête commun (titre, emplacement des sélecteurs, voyant `#live-status`, lien « Supervision » vers la section du README — FR-021), bandeau SIMULATION et badge masqué conservés ; accueil et 404 utilisent ce layout (FR-005)
-- [ ] T012 Types `panel` et `row` dans `web.go` (data-model.md `panel.ID`, `panel.Title`, `panel.Value`, `panel.Delta`, `panel.Spark`, `panel.Help`, `panel.Level`, `panel.Note`, `row`) et gabarit partiel de panneau dans `web/ui/live.html` : titre, ⓘ focalisable (`tabindex="0"`, `aria-describedby`, `title`), valeur, écart (« — » si `Delta` nil), sparkline, note
+- [x] T010 [P] Thème sombre par défaut dans `web/ui/style.css` : variables CSS `[data-theme=dark]` (défaut, fond `#111217`, panneaux `#181b1f`) et `[data-theme=light]`, couleurs de séries (envoyés vert, échecs rouge, expirés ambre, file violet), grille de rangées, une colonne sous 700 px (FR-006), styles panneau/niveaux `ok`/`alert`/`off` (data-model.md `panel.Level`), bulle CSS d'infobulle (research R8)
+- [x] T011 `web/ui/layout.html` : `<html data-theme="dark">`, en-tête commun (titre, emplacement des sélecteurs, voyant `#live-status`, lien « Supervision » vers la section du README — FR-021), bandeau SIMULATION et badge masqué conservés ; accueil et 404 utilisent ce layout (FR-005)
+- [x] T012 Types `panel` et `row` dans `web.go` (data-model.md `panel.ID`, `panel.Title`, `panel.Value`, `panel.Delta`, `panel.Spark`, `panel.Help`, `panel.Level`, `panel.Note`, `row`) et gabarit partiel de panneau dans `web/ui/live.html` : titre, ⓘ focalisable (`tabindex="0"`, `aria-describedby`, `title`), valeur, écart (« — » si `Delta` nil), sparkline, note
 
 **Checkpoint** : `go test ./...` vert ; la page actuelle s'affiche dans le nouveau layout sombre.
 
@@ -53,20 +53,20 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 ### Tests (US1)
 
-- [ ] T013 [P] [US1] Tests dans `web_test.go` : rangées et IDs dans l'ordre (data-model.md `row`, `panel.ID`), titres « Nom · P », textes d'infobulle mot pour mot (contracts/panels.md), `unknown` en `alert` dès 1 et `rejected` neutre (FR-009), `dlq` en alerte ≥ 1, « réception désactivée » en `off` (FR-011), « — » quand la période précédente précède l'historique
-- [ ] T014 [P] [US1] Test de cohérence dans `metrics_test.go` : pour les 6 périodes, mêmes SMS fictifs finis : panneaux = `finished` du JSON = requête SQL sur `fact_message` ; différence des compteurs `/metrics` avant/après = nombres affichés ; en attente et DLQ = `bsms queue` = `/metrics` (SC-005)
+- [x] T013 [P] [US1] Tests dans `web_test.go` : rangées et IDs dans l'ordre (data-model.md `row`, `panel.ID`), titres « Nom · P », textes d'infobulle mot pour mot (contracts/panels.md), `unknown` en `alert` dès 1 et `rejected` neutre (FR-009), `dlq` en alerte ≥ 1, « réception désactivée » en `off` (FR-011), « — » quand la période précédente précède l'historique
+- [x] T014 [P] [US1] Test de cohérence dans `metrics_test.go` : pour les 6 périodes, mêmes SMS fictifs finis : panneaux = `finished` du JSON = requête SQL sur `fact_message` ; différence des compteurs `/metrics` avant/après = nombres affichés ; en attente et DLQ = `bsms queue` = `/metrics` (SC-005)
 - [X] T015 [P] [US1] Test de courbe de la file dans `metrics_test.go` : SMS mis en file, envoyés, annulés et en DLQ à cheval sur les intervalles ; dernière valeur = `pending + sending` (data-model.md `bucket.Queued`, research R5, via `agg_queue_minute`)
-- [ ] T016 [P] [US1] Test du panneau Téléphone dans `web_test.go` : phases `live.go` → libellés (contracts/panels.md `sender`), signal 0–5 → 0–4 barres, batterie sous `network.battery_low` en alerte, « inconnu » si `network` nil, opérateur jamais présent dans le HTML (FR-012, FR-002)
+- [x] T016 [P] [US1] Test du panneau Téléphone dans `web_test.go` : phases `live.go` → libellés (contracts/panels.md `sender`), signal 0–5 → 0–4 barres, batterie sous `network.battery_low` en alerte, « inconnu » si `network` nil, opérateur jamais présent dans le HTML (FR-012, FR-002)
 
 ### Implementation (US1)
 
 - [X] T017 [US1] Reçus par intervalle dans `metrics.go` : même requête `agg_message_minute` (`direction = 'in'`) qui remplace `receivedActivity` sur `inbox`, reportée dans data-model.md `bucket.Received` (0 si réception coupée)
 - [X] T018 [US1] Courbe de la file dans `metrics.go` : deux requêtes sur `agg_queue_minute` (research R5) remplissant data-model.md `bucket.Queued` ; T015 vert
-- [ ] T019 [US1] Construire les rangées Envoi, File et événements (panneaux `queue`, `dlq` avec jauge), Réception dans `web.go` (`dashboardData` → `Rows`) avec `Help` de contracts/panels.md et niveaux ; T013, T014 verts
-- [ ] T020 [US1] Rangée Téléphone dans `web.go` : `serviceState` + `s.network.health()` (nil accepté) + `networkConfig().BatteryLow`, sans lire l'opérateur (research R9) ; T016 vert
-- [ ] T021 [US1] Gabarit `web/ui/live.html` : rangées titrées, panneaux via le partiel de T012, jauge file/DLQ en SVG, file (100 premiers + total) et 50 derniers événements dans le nouveau style (FR-020)
-- [ ] T022 [US1] Test du direct événementiel dans `web_test.go` : la file en cours et le journal récent listent chaque SMS et événement (ordre `seq`, heure à la seconde, jamais regroupés par minute) ; un SMS fini dans la minute en cours apparaît aussitôt dans la dernière minute des courbes ; JSON et API gardent le détail (FR-024, research R12)
-- [ ] T043 [US1] Jauges Téléphone dans `/metrics` (`metrics.go` et `specs/010-web-dashboard/contracts/metrics.md`) : `bsms.sender.state` (1 pour la phase courante), `bsms.phone.signal`, `bsms.phone.battery`, absentes si réseau inconnu, jamais l'opérateur ; test dans `metrics_test.go` : mêmes valeurs que la rangée Téléphone de la page (FR-025, research R13)
+- [x] T019 [US1] Construire les rangées Envoi, File et événements (panneaux `queue`, `dlq` avec jauge), Réception dans `web.go` (`dashboardData` → `Rows`) avec `Help` de contracts/panels.md et niveaux ; T013, T014 verts
+- [x] T020 [US1] Rangée Téléphone dans `web.go` : `serviceState` + `s.network.health()` (nil accepté) + `networkConfig().BatteryLow`, sans lire l'opérateur (research R9) ; T016 vert
+- [x] T021 [US1] Gabarit `web/ui/live.html` : rangées titrées, panneaux via le partiel de T012, jauge file/DLQ en SVG, file (100 premiers + total) et 50 derniers événements dans le nouveau style (FR-020)
+- [x] T022 [US1] Test du direct événementiel dans `web_test.go` : la file en cours et le journal récent listent chaque SMS et événement (ordre `seq`, heure à la seconde, jamais regroupés par minute) ; un SMS fini dans la minute en cours apparaît aussitôt dans la dernière minute des courbes ; JSON et API gardent le détail (FR-024, research R12)
+- [x] T043 [US1] Jauges Téléphone dans `/metrics` (`metrics.go` et `specs/010-web-dashboard/contracts/metrics.md`) : `bsms.sender.state` (1 pour la phase courante), `bsms.phone.signal`, `bsms.phone.battery`, absentes si réseau inconnu, jamais l'opérateur ; test dans `metrics_test.go` : mêmes valeurs que la rangée Téléphone de la page (FR-025, research R13)
 - [ ] T023 [US1] Test de confidentialité étendu dans `mask_test.go`/`web_test.go` : HTML, fragment et JSON sans numéro, alias, nom, texte, identifiant client, adresse BT ni opérateur sur données fictives connues (SC-006)
 
 **Checkpoint** : MVP livrable — panneaux complets en 24 h et 7 j.
@@ -79,10 +79,10 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 **Independent Test** : en démo, basculer les 6 périodes ; graphique, chiffres et URL suivent ; rechargement conservé.
 
-- [ ] T024 [P] [US2] Tests dans `web_test.go` : liens du sélecteur (6 périodes, `refresh` conservé), `?period=xyz` → 24 h, série temporelle présente avec légende, `<title>` d'intervalle « 14:05 — envoyés 3, échecs 0, expirés 1 », message « aucune activité sur la période », JSON compatible avec les 6 périodes (FR-022, contracts/http.md)
-- [ ] T025 [US2] Sélecteur de période dans `web/ui/dashboard.html` et `Periods` dans `web.go` (data-model.md `dashboardData`)
-- [ ] T026 [US2] Série temporelle dans `web/ui/live.html` à partir de `charts.go` : 3 courbes + aires (opacité 0,15), axes, graduations, rectangles de survol focalisables, tableau `sr-only` conservé (FR-015, FR-016, research R8)
-- [ ] T027 [US2] JSON du tableau de bord dans `web.go` : `period` = data-model.md `activity.Period` et `from` selon le type `period` (contracts/http.md) ; T024 vert
+- [x] T024 [P] [US2] Tests dans `web_test.go` : liens du sélecteur (6 périodes, `refresh` conservé), `?period=xyz` → 24 h, série temporelle présente avec légende, `<title>` d'intervalle « 14:05 — envoyés 3, échecs 0, expirés 1 », message « aucune activité sur la période », JSON compatible avec les 6 périodes (FR-022, contracts/http.md)
+- [x] T025 [US2] Sélecteur de période dans `web/ui/dashboard.html` et `Periods` dans `web.go` (data-model.md `dashboardData`)
+- [x] T026 [US2] Série temporelle dans `web/ui/live.html` à partir de `charts.go` : 3 courbes + aires (opacité 0,15), axes, graduations, rectangles de survol focalisables, tableau `sr-only` conservé (FR-015, FR-016, research R8)
+- [x] T027 [US2] JSON du tableau de bord dans `web.go` : `period` = data-model.md `activity.Period` et `from` selon le type `period` (contracts/http.md) ; T024 vert
 
 **Checkpoint** : US1 + US2 = tableau de bord statique complet.
 
@@ -94,12 +94,12 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 **Independent Test** : démo ouverte 1 min, changements en ≤ 3 s ; couper/relancer `serve`, voyant puis reprise seule.
 
-- [ ] T028 [P] [US3] Tests dans `web_test.go` : `refresh` → `hx-trigger` et `data-refresh` selon le tableau de contracts/http.md, valeur inconnue → `live`, empreinte du fragment incluant `period` et `refresh` (204 inchangé)
-- [ ] T029 [US3] Paramètre `refresh` et `Refreshes` (4 liens) dans `web.go` (data-model.md `dashboardData`) et sélecteur dans `web/ui/dashboard.html`
-- [ ] T030 [US3] Direct dans `web/ui/app.js` : `EventSource` si `data-refresh=live`, debounce 300 ms → `htmx.trigger(document.body, "bsms:refresh")`, `onopen` → « direct » + rafraîchissement immédiat, `onerror` → « reconnexion », autres modes → « arrêté » (data-model.md « Transitions du direct », research R10)
-- [ ] T044 [US3] Direct à la seconde dans `web/ui/app.js` et `web.go` : en `refresh=live`, fragment redemandé chaque seconde en plus du SSE (204 si empreinte inchangée) ; test dans `web_test.go` : `hx-trigger` « every 1s » en direct, SMS fini placé dans sa seconde de la série `5m` (FR-017, SC-003, research R13)
-- [ ] T045 [US3] Notifications du navigateur dans `web/ui/app.js` et `web/ui/layout.html` : bouton `#notify-toggle` → `Notification.requestPermission()`, choix dans `localStorage["bsms-notify"]` ; sur les messages SSE `sms_received`, `rejected`, `unknown`, `expired`, `connect_failed` (une fois par coupure), `phone_back`, `new Notification` si `document.hidden`, titres de la console (`bsms — Téléphone de retour`…), jamais de texte ni de numéro ; test dans `web_test.go` : bouton servi, script sans `eval` ni origine externe (FR-026, SC-006, SC-007)
-- [ ] T031 [US3] Voyant sans JS dans `web/ui/layout.html` : « rafraîchi toutes les 30 s » par défaut, remplacé par `app.js` (FR-019)
+- [x] T028 [P] [US3] Tests dans `web_test.go` : `refresh` → `hx-trigger` et `data-refresh` selon le tableau de contracts/http.md, valeur inconnue → `live`, empreinte du fragment incluant `period` et `refresh` (204 inchangé)
+- [x] T029 [US3] Paramètre `refresh` et `Refreshes` (4 liens) dans `web.go` (data-model.md `dashboardData`) et sélecteur dans `web/ui/dashboard.html`
+- [x] T030 [US3] Direct dans `web/ui/app.js` : `EventSource` si `data-refresh=live`, debounce 300 ms → `htmx.trigger(document.body, "bsms:refresh")`, `onopen` → « direct » + rafraîchissement immédiat, `onerror` → « reconnexion », autres modes → « arrêté » (data-model.md « Transitions du direct », research R10)
+- [x] T044 [US3] Direct à la seconde dans `web/ui/app.js` et `web.go` : en `refresh=live`, fragment redemandé chaque seconde en plus du SSE (204 si empreinte inchangée) ; test dans `web_test.go` : `hx-trigger` « every 1s » en direct, SMS fini placé dans sa seconde de la série `5m` (FR-017, SC-003, research R13)
+- [x] T045 [US3] Notifications du navigateur dans `web/ui/app.js` et `web/ui/layout.html` : bouton `#notify-toggle` → `Notification.requestPermission()`, choix dans `localStorage["bsms-notify"]` ; sur les messages SSE `sms_received`, `rejected`, `unknown`, `expired`, `connect_failed` (une fois par coupure), `phone_back`, `new Notification` si `document.hidden`, titres de la console (`bsms — Téléphone de retour`…), jamais de texte ni de numéro ; test dans `web_test.go` : bouton servi, script sans `eval` ni origine externe (FR-026, SC-006, SC-007)
+- [x] T031 [US3] Voyant sans JS dans `web/ui/layout.html` : « rafraîchi toutes les 30 s » par défaut, remplacé par `app.js` (FR-019)
 
 **Checkpoint** : direct vérifié en démo (quickstart scénarios 4 à 6).
 
@@ -111,8 +111,8 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 **Independent Test** : démo avec puis sans sauvegarde récente.
 
-- [ ] T032 [P] [US4] Tests dans `web_test.go` : panneaux `db`, `backups`, `backup-age` (contracts/panels.md), « aucune sauvegarde » en alerte avec « lancer bsms backup », alerte au-delà de 48 h, pas d'alerte à 3 h
-- [ ] T033 [US4] Rangée Stockage dans `web.go` depuis `storagePoints()` (research R9) et rendu dans `web/ui/live.html` ; T032 vert
+- [x] T032 [P] [US4] Tests dans `web_test.go` : panneaux `db`, `backups`, `backup-age` (contracts/panels.md), « aucune sauvegarde » en alerte avec « lancer bsms backup », alerte au-delà de 48 h, pas d'alerte à 3 h
+- [x] T033 [US4] Rangée Stockage dans `web.go` depuis `storagePoints()` (research R9) et rendu dans `web/ui/live.html` ; T032 vert
 
 ---
 
@@ -122,8 +122,8 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 **Independent Test** : basculer, recharger : conservé ; vider les données du site : sombre.
 
-- [ ] T034 [P] [US5] Créer `web/ui/theme.js` : lit `localStorage["bsms-theme"]`, pose `data-theme`, branche `#theme-toggle` (contracts/http.md « Thème ») ; vérifier qu'il est servi par `/ui/` (embed) dans `web_test.go`
-- [ ] T035 [US5] Charger `/ui/theme.js` sans `defer` avant la feuille de style et ajouter le bouton `#theme-toggle` dans `web/ui/layout.html` ; test : accueil, tableau de bord et 404 portent `data-theme="dark"` et le bouton (FR-005)
+- [x] T034 [P] [US5] Créer `web/ui/theme.js` : lit `localStorage["bsms-theme"]`, pose `data-theme`, branche `#theme-toggle` (contracts/http.md « Thème ») ; vérifier qu'il est servi par `/ui/` (embed) dans `web_test.go`
+- [x] T035 [US5] Charger `/ui/theme.js` sans `defer` avant la feuille de style et ajouter le bouton `#theme-toggle` dans `web/ui/layout.html` ; test : accueil, tableau de bord et 404 portent `data-theme="dark"` et le bouton (FR-005)
 
 ---
 

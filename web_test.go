@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -137,8 +139,8 @@ func TestWebDashboard(t *testing.T) {
 	if code != 200 || w.Header().Get("Vary") != "Accept" {
 		t.Fatalf("/dashboard → %d", code)
 	}
-	for _, want := range []string{"Envoyés", "Rejetés", "Résultat inconnu", "Expirés", "En file", "En DLQ",
-		"en attente de SMS", "3 au total", `<title>`, "envoyés, 1 en échec", `class="warn"`, "refusé"} {
+	for _, want := range []string{"Envoyés · 24 h", "Rejetés · 24 h", "Résultat inconnu · 24 h", "Expirés · 24 h", "File en attente", "DLQ",
+		"en attente de SMS", "3 au total", `<title>`, "envoyés 0, échecs 1, expirés 0", `class="warn"`, "refusé"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("tableau de bord sans %q", want)
 		}
@@ -194,7 +196,7 @@ func TestWebDashboardPeriods(t *testing.T) {
 	at := newWebTest(t)
 	_, _, w := at.do("GET", "/dashboard?period=7d", nil, htmlAccept)
 	body := w.Body.String()
-	if !strings.Contains(pollURL(t, body), "period=7d") || !strings.Contains(body, `aria-current="page" class="current">7 jours`) ||
+	if !strings.Contains(pollURL(t, body), "period=7d") || !strings.Contains(body, `aria-current="page" class="current">7 j<`) ||
 		!strings.Contains(body, "Aucune activité sur la période") || !strings.Contains(body, "File vide") {
 		t.Errorf("vue 7 jours :\n%s", body)
 	}
@@ -202,8 +204,8 @@ func TestWebDashboardPeriods(t *testing.T) {
 	if !strings.Contains(pollURL(t, w.Body.String()), "period=24h") {
 		t.Error("période inconnue non ramenée à 24h")
 	}
-	if n := strings.Count(w.Body.String(), `class="bar-sent"`); n != 24 {
-		t.Errorf("%d barres en 24h", n)
+	if n := strings.Count(w.Body.String(), `class="hit"`); n != 24 {
+		t.Errorf("%d intervalles en 24h", n)
 	}
 }
 
@@ -241,9 +243,9 @@ func TestWebSelfContained(t *testing.T) {
 // what (FR-012b).
 func TestWebReceivedCard(t *testing.T) {
 	at := newWebTest(t)
-	card := regexp.MustCompile(`<div class="card received">.*?</div>`)
+	card := regexp.MustCompile(`(?s)<div class="panel \w+" data-panel="received">.*?\n</div>`)
 	_, _, w := at.do("GET", "/dashboard", nil, htmlAccept)
-	if c := card.FindString(w.Body.String()); !strings.Contains(c, "SMS reçus") || !strings.Contains(c, "réception désactivée") {
+	if c := card.FindString(w.Body.String()); !strings.Contains(c, "Reçus · 24 h") || !strings.Contains(c, "réception désactivée") || !strings.Contains(c, `class="panel off"`) {
 		t.Errorf("carte désactivée : %q", c)
 	}
 	if err := at.st.setInboxEnabled("true"); err != nil {
@@ -267,7 +269,7 @@ func TestWebReceivedCard(t *testing.T) {
 		}
 	}
 	_, _, w = at.do("GET", "/dashboard", nil, htmlAccept)
-	if c := card.FindString(w.Body.String()); !strings.Contains(c, "<strong>3</strong>") || !strings.Contains(c, "▲ &#43;2") {
+	if c := card.FindString(w.Body.String()); !strings.Contains(c, `<strong class="value">3</strong>`) || !strings.Contains(c, "▲ &#43;2") || !strings.Contains(c, "<polyline") {
 		t.Errorf("carte : %q", c)
 	}
 	_, _, w = at.do("GET", "/dashboard", nil, func(r *http.Request) { r.Header.Set("Accept", "application/json") })
@@ -275,5 +277,251 @@ func TestWebReceivedCard(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || !doc.Received.Enabled || doc.Received.Count != 3 ||
 		doc.Received.Delta == nil || *doc.Received.Delta != 2 {
 		t.Errorf("JSON %s", w.Body.String())
+	}
+}
+
+// panelIDs lists the panels of the rows of d, row by row.
+func panelIDs(d dashboardData) []string {
+	var ids []string
+	for _, r := range d.Rows {
+		ids = append(ids, r.ID+":")
+		for _, p := range r.Panels {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+func findPanel(t *testing.T, d dashboardData, id string) panel {
+	t.Helper()
+	for _, r := range d.Rows {
+		for _, p := range r.Panels {
+			if p.ID == id {
+				return p
+			}
+		}
+	}
+	t.Fatalf("pas de panneau %q", id)
+	return panel{}
+}
+
+// The rows, their panels and their help, word for word from
+// contracts/panels.md (FR-008, FR-009, FR-011).
+func TestDashboardRows(t *testing.T) {
+	doc, err := os.ReadFile("specs/028-dashboard-grafana/contracts/panels.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, line := range strings.Split(string(doc), "\n") {
+		if m := regexp.MustCompile("^\\| `([a-z-]+)` \\|.*\\| ([^|]+) \\|$").FindStringSubmatch(line); m != nil {
+			want[m[1]] = strings.TrimSpace(m[2])
+		}
+	}
+	if len(want) != 14 || !maps.Equal(want, panelHelp) {
+		t.Errorf("infobulles différentes de contracts/panels.md :\n%v\n%v", want, panelHelp)
+	}
+
+	at := newWebTest(t)
+	now := at.st.now()
+	finishedAt(t, at.st, stateRejected, low, now.Add(-time.Hour))
+	d, _, err := at.api.dashboardData("24h", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(panelIDs(d), " "); got != "envoi: sent rejected unknown expired file: queue dlq reception: received "+
+		"telephone: sender signal battery roaming stockage: db backups backup-age" {
+		t.Errorf("rangées : %s", got)
+	}
+	if p := findPanel(t, d, "rejected"); p.Level != levelOK || p.Title != "Rejetés · 24 h" || p.Value != "1" || len(p.Spark) != 24 {
+		t.Errorf("rejetés neutres : %+v", p)
+	}
+	if p := findPanel(t, d, "dlq"); p.Level != levelAlert || p.Value != "1" || !p.Current {
+		t.Errorf("DLQ en alerte dès 1 : %+v", p)
+	}
+	if p := findPanel(t, d, "unknown"); p.Level != levelOK {
+		t.Errorf("inconnus à 0 : %+v", p)
+	}
+	finishedAt(t, at.st, stateUnknown, low, now.Add(-time.Minute))
+	d, _, _ = at.api.dashboardData("1h", "", now)
+	if p := findPanel(t, d, "unknown"); p.Level != levelAlert || p.Title != "Résultat inconnu · 1 h" {
+		t.Errorf("inconnus en alerte dès 1 : %+v", p)
+	}
+	if p := findPanel(t, d, "received"); p.Level != levelOff || p.Value != "réception désactivée" {
+		t.Errorf("réception coupée : %+v", p)
+	}
+
+	// The previous period is past the history: "—", never a false change.
+	at.st.retention = time.Hour
+	_, _, w := at.do("GET", "/dashboard?period=1h", nil, htmlAccept)
+	if body := w.Body.String(); !strings.Contains(body, `<span class="delta" title="période précédente hors de l'historique">—</span>`) ||
+		!strings.Contains(body, "Pas d'écart") {
+		t.Errorf("écart inconnu :\n%s", body)
+	}
+}
+
+// The Téléphone row: phases, signal, battery, roaming, and never the
+// operator (FR-012, FR-002); /metrics says the same (research R13).
+func TestDashboardPhone(t *testing.T) {
+	at := newWebTest(t)
+	now := at.st.now()
+	for phase, want := range map[livePhase]string{phaseConnecting: "actif", phaseSending: "actif", phasePausing: "en pause",
+		phaseWaiting: "en attente", phaseRetrying: "injoignable"} {
+		at.api.tracker.set(liveStatus{Phase: phase, RetryAt: now.Add(2 * time.Minute)})
+		p := findPanel(t, mustDashboard(t, at), "sender")
+		if p.Value != want || (phase == phaseRetrying) != (p.Level == levelAlert) {
+			t.Errorf("%s → %+v", phase, p)
+		}
+		if phase == phaseRetrying && p.Note != "nouvel essai dans 2m0s" {
+			t.Errorf("note %q", p.Note)
+		}
+	}
+	at.api.poll = false
+	if p := findPanel(t, mustDashboard(t, at), "sender"); p.Value != "désactivé" || p.Level != levelOff {
+		t.Errorf("désactivé : %+v", p)
+	}
+	d := mustDashboard(t, at)
+	for _, id := range []string{"signal", "battery", "roaming"} {
+		if p := findPanel(t, d, id); p.Value != unknownValue || p.Level != levelOff {
+			t.Errorf("%s sans relevé : %+v", id, p)
+		}
+	}
+
+	battery := 12
+	at.api.network = &networkLoop{st: at.st, reader: &scriptReader{},
+		state: &networkState{Service: true, Signal: 4, Roaming: true, Operator: "Démo Télécom", Battery: &battery, At: instant{now}}}
+	d = mustDashboard(t, at)
+	if p := findPanel(t, d, "signal"); p.Bars != 3 || p.Value != "3/4" || p.Note != "lu à 22:30" {
+		t.Errorf("signal : %+v", p)
+	}
+	if p := findPanel(t, d, "battery"); p.Value != "12 %" || p.Level != levelAlert {
+		t.Errorf("batterie sous le seuil : %+v", p)
+	}
+	if p := findPanel(t, d, "roaming"); p.Value != "oui" {
+		t.Errorf("itinérance : %+v", p)
+	}
+	battery = 80
+	if p := findPanel(t, mustDashboard(t, at), "battery"); p.Level != levelOK {
+		t.Errorf("batterie chargée : %+v", p)
+	}
+	_, _, w := at.do("GET", "/dashboard", nil, htmlAccept)
+	_, _, m := at.do("GET", "/metrics", nil)
+	if strings.Contains(w.Body.String(), "Démo") || strings.Contains(w.Body.String(), "Télécom") {
+		t.Error("opérateur dans la page")
+	}
+	for _, want := range []string{"bsms_phone_signal 4\n", "bsms_phone_battery_percent 80\n",
+		`bsms_sender_state{bsms_queue="default",bsms_sender_phase="off"} 1`} {
+		if !strings.Contains(m.Body.String(), want) {
+			t.Errorf("/metrics sans %q", want)
+		}
+	}
+}
+
+func mustDashboard(t *testing.T, at *apiTest) dashboardData {
+	t.Helper()
+	d, _, err := at.api.dashboardData("24h", "", at.st.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// The Stockage row and its backup alert (FR-013).
+func TestDashboardStorage(t *testing.T) {
+	now := time.Date(2026, 12, 30, 22, 30, 0, 0, time.UTC)
+	points := func(last time.Time) []metricPoint {
+		p := []metricPoint{{metricDBSize, nil, 1536}, {metricBackupFiles, nil, 0}, {metricBackupSize, nil, 0}}
+		if !last.IsZero() {
+			p = append(p, metricPoint{metricBackupLast, nil, int(last.Unix())},
+				metricPoint{metricBackupFiles, nil, 7}, metricPoint{metricBackupSize, nil, 3 << 20})
+		}
+		return p
+	}
+	r := storageRow(points(time.Time{}), now)
+	if r.Panels[0].Value != "1,5 Kio" || r.Panels[2].Value != "aucune sauvegarde" || r.Panels[2].Level != levelAlert ||
+		r.Panels[2].Note != "lancer bsms backup" {
+		t.Errorf("sans sauvegarde : %+v", r.Panels)
+	}
+	r = storageRow(points(now.Add(-3*time.Hour)), now)
+	if r.Panels[1].Value != "7 · 3,0 Mio" || r.Panels[2].Value != "il y a 3 h" || r.Panels[2].Level != levelOK {
+		t.Errorf("sauvegarde récente : %+v", r.Panels)
+	}
+	if r = storageRow(points(now.Add(-49*time.Hour)), now); r.Panels[2].Level != levelAlert {
+		t.Errorf("sauvegarde de 49 h : %+v", r.Panels[2])
+	}
+}
+
+// Periods and refresh modes in the URL, triggers of #live (contracts/http.md).
+func TestDashboardSelectors(t *testing.T) {
+	at := newWebTest(t)
+	finishedAt(t, at.st, stateSent, low, at.st.now().Add(-5*time.Minute))
+	_, _, w := at.do("GET", "/dashboard?period=1h&refresh=off", nil, htmlAccept)
+	body := w.Body.String()
+	for _, p := range []string{"5m", "15m", "1h", "6h", "24h", "7d"} {
+		if !strings.Contains(body, `href="/dashboard?period=`+p+`&amp;refresh=off"`) {
+			t.Errorf("lien %s sans refresh", p)
+		}
+	}
+	if !strings.Contains(body, `<a href="/dashboard?period=1h&amp;refresh=live">direct</a>`) ||
+		strings.Contains(body, "hx-trigger=\"every") || !strings.Contains(body, `data-refresh="off"`) ||
+		!strings.Contains(body, "22:25 — envoyés 1, échecs 0, expirés 0") || !strings.Contains(body, `<span class="text">arrêté</span>`) {
+		t.Errorf("1 h arrêté :\n%s", body)
+	}
+	for refresh, trigger := range map[string]string{"": "bsms:refresh from:body, every 1s", "xyz": "bsms:refresh from:body, every 1s",
+		"30s": "every 30s", "1m": "every 60s"} {
+		_, _, w := at.do("GET", "/dashboard?refresh="+refresh, nil, htmlAccept)
+		if !strings.Contains(w.Body.String(), `hx-trigger="`+trigger+`"`) {
+			t.Errorf("refresh=%q : sans %q", refresh, trigger)
+		}
+	}
+	_, _, w = at.do("GET", "/dashboard?period=5m", nil, htmlAccept)
+	poll := pollURL(t, w.Body.String())
+	if !strings.Contains(poll, "refresh=live") || !strings.Contains(poll, "period=5m") || strings.Count(w.Body.String(), `class="hit"`) != 300 {
+		t.Errorf("5 min : %s", poll)
+	}
+	if code, _, _ := at.do("GET", poll, nil, hxRequest); code != 204 {
+		t.Errorf("fragment 5 min inchangé → %d", code)
+	}
+	at.e.clock.add(time.Second)
+	if code, _, _ := at.do("GET", poll, nil, hxRequest); code != 200 {
+		t.Errorf("fragment 5 min une seconde plus tard → %d", code)
+	}
+	for _, p := range []string{"5m", "15m", "1h", "6h", "24h", "7d"} {
+		_, doc, _ := at.do("GET", "/dashboard?period="+p, nil, func(r *http.Request) { r.Header.Set("Accept", "application/json") })
+		if doc["period"] != p {
+			t.Errorf("JSON %s : %v", p, doc["period"])
+		}
+	}
+	_, _, w = at.do("GET", "/dashboard?period=5m", nil, htmlAccept)
+	if !strings.Contains(w.Body.String(), "Aucune activité sur la période") {
+		t.Error("5 min vide sans message")
+	}
+}
+
+// Theme, notifications and scripts on every page (FR-005, FR-026, SC-007).
+func TestDashboardThemeAndScripts(t *testing.T) {
+	at := newWebTest(t)
+	for _, path := range []string{"/", "/dashboard", "/nimporte"} {
+		_, _, w := at.do("GET", path, nil, htmlAccept)
+		body := w.Body.String()
+		if !strings.Contains(body, `<html lang="fr" data-theme="dark">`) || !strings.Contains(body, `id="theme-toggle"`) ||
+			!strings.Contains(body, `id="notify-toggle"`) ||
+			strings.Index(body, `src="/ui/theme.js"></script>`) > strings.Index(body, "style.css") {
+			t.Errorf("%s : thème ou bouton absent", path)
+		}
+	}
+	for _, f := range []string{"theme.js", "app.js"} {
+		code, _, w := at.do("GET", "/ui/"+f, nil, noAuth)
+		js := w.Body.String()
+		if code != 200 || strings.Contains(js, "eval(") || strings.Contains(js, "http://") || strings.Contains(js, "https://") ||
+			strings.Contains(js, "innerHTML") {
+			t.Errorf("/ui/%s → %d", f, code)
+		}
+	}
+	_, _, w := at.do("GET", "/ui/app.js", nil, noAuth)
+	for _, want := range []string{`new EventSource("/events/stream")`, "document.hidden", "requestPermission", "Téléphone de retour"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("app.js sans %q", want)
+		}
 	}
 }

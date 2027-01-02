@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -487,5 +488,62 @@ func TestQueueDepth(t *testing.T) {
 		if last := a.Buckets[len(a.Buckets)-1].Queued; last != a.Pending+a.Sending {
 			t.Errorf("%s : dernière valeur %d, file actuelle %d", c.period, last, a.Pending+a.Sending)
 		}
+	}
+}
+
+// TestDashboardConsistency: for the six periods, the panels, the JSON and a
+// query on fact_message count the same SMS; the queue and the DLQ are those
+// of /metrics (SC-005). An SMS just finished is in the last interval, and
+// the feed lists each event at the second (FR-024).
+func TestDashboardConsistency(t *testing.T) {
+	at := newWebTest(t)
+	st := at.st
+	now := st.now()
+	for i, ago := range []time.Duration{0, 30 * time.Second, 3 * time.Minute, 20 * time.Minute, 2 * time.Hour,
+		10 * time.Hour, 3 * 24 * time.Hour, 8 * 24 * time.Hour} {
+		finishedAt(t, st, []string{stateSent, stateRejected, stateUnknown, stateExpired}[i%4], low, now.Add(-ago))
+	}
+	finishedAt(t, st, stateSent, urgent, now)
+	enqueue(t, st, "+687000001", high)
+	_, _, m := at.do("GET", "/metrics", nil)
+	metrics := m.Body.String()
+	for _, p := range periods {
+		d, a, err := at.api.dashboardData(p.Name, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, doc, _ := at.do("GET", "/dashboard?period="+p.Name, nil, func(r *http.Request) { r.Header.Set("Accept", "application/json") })
+		for _, s := range countedStates {
+			var n int
+			if err := st.db.QueryRow(`SELECT count(*) FROM fact_message WHERE direction = 'out' AND state = ?
+				AND at_utc >= ? AND at_utc <= ?`, s, a.From.UTC().Format(time.DateTime), now.UTC().Format(time.DateTime)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			id := map[string]string{stateSent: "sent", stateRejected: "rejected", stateUnknown: "unknown", stateExpired: "expired"}[s]
+			if panel := findPanel(t, d, id); panel.Value != fmt.Sprint(n) || doc["finished"].(map[string]any)[s] != float64(n) {
+				t.Errorf("%s %s : panneau %s, JSON %v, SQL %d", p.Name, s, panel.Value, doc["finished"].(map[string]any)[s], n)
+			}
+		}
+		if last := a.Buckets[len(a.Buckets)-1]; p.Step >= time.Minute && last.Sent < 2 {
+			t.Errorf("%s : SMS de la seconde en cours absents du dernier intervalle (%d)", p.Name, last.Sent)
+		}
+		if q := findPanel(t, d, "queue"); q.Value != "1" || !strings.Contains(metrics, `bsms_sms_queued{bsms_queue="default",bsms_sms_priority="high",bsms_sms_state="pending"} 1`) {
+			t.Errorf("%s : file %s", p.Name, q.Value)
+		}
+		if q := findPanel(t, d, "dlq"); q.Value != "6" {
+			t.Errorf("%s : DLQ %s", p.Name, q.Value)
+		}
+	}
+	a, _ := st.activity("5m", now, time.UTC)
+	if a.Buckets[299].Sent != 2 || a.Buckets[269].Rejected != 1 {
+		t.Errorf("5 min à la seconde : %+v %+v", a.Buckets[299], a.Buckets[269])
+	}
+
+	st.record(event{Event: "connect_failed"})
+	at.e.clock.add(time.Second)
+	st.record(event{Event: "phone_back"})
+	d := mustDashboard(t, at)
+	if len(d.Feed) < 2 || d.Feed[0].Time != "22:30:01" || d.Feed[1].Time != "22:30:00" {
+		t.Errorf("journal à la seconde : %+v", d.Feed)
 	}
 }

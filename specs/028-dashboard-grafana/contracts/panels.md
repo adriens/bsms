@@ -42,10 +42,14 @@ Puis la file (100 premiers, ordre d'envoi réel, total) et les 50 derniers évé
 
 | ID | Titre | Valeur | Alerte | Infobulle |
 |---|---|---|---|---|
-| `sender` | Envoi | actif / en pause / en attente / injoignable / désactivé ; note « nouvel essai dans 2 min » | injoignable | État de l'envoi par `serve` : actif (connexion ou envoi en cours), en pause (délai entre deux envois), en attente (aucun SMS à envoyer), injoignable (Bluetooth coupé, hors de portée ; nouvel essai automatique), désactivé (`serve --no-poll`). Phases `live.go` : connecting/sending → actif, pausing → en pause, waiting → en attente, retrying → injoignable, disabled → désactivé. |
+| `sender` | Envoi | actif / en pause / en attente / injoignable / désactivé ; note « nouvel essai dans 2 min » | injoignable | État de l'envoi par `serve` : actif (connexion ou envoi en cours), en pause (délai entre deux envois), en attente (aucun SMS à envoyer), injoignable (Bluetooth coupé, hors de portée ; nouvel essai automatique), désactivé (`serve --no-poll`). |
 | `signal` | Signal | 0 à 4 barres, ou « inconnu » ; note « lu à 14:02 » | non | Force du signal mobile lue sur le téléphone (HFP), en 4 barres. « inconnu » si jamais lue ou lecture désactivée. |
 | `battery` | Batterie | « 78 % » ou « inconnu » | < `network.battery_low` | Charge du téléphone lue en Bluetooth. Alerte sous le seuil `network.battery_low`. |
 | `roaming` | Itinérance | oui / non / inconnu | non | Le téléphone est-il sur un réseau étranger (coûts d'envoi possibles). L'opérateur n'est jamais affiché. |
+
+Phases `live.go` → `sender` (et `bsms.sender.phase` de `/metrics`) : connecting/sending → actif (`active`),
+pausing → en pause (`paused`), waiting → en attente (`waiting`), retrying → injoignable
+(`unreachable`), disabled/stopping → désactivé (`off`).
 
 ## Rangée « Stockage » (valeurs actuelles)
 

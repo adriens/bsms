@@ -1,8 +1,14 @@
 {{define "content"}}
 <div class="head">
 <h1>Tableau de bord</h1>
-<nav class="periods" hx-boost="true" aria-label="Période">
-{{range .Data.Periods}}<a href="/dashboard?period={{.Value}}"{{if .Current}} aria-current="page" class="current"{{end}}>{{.Label}}</a>{{end}}
+<span id="live-status" class="live-status {{if eq .Data.Refresh "off"}}stopped{{else}}polling{{end}}" role="status"><span class="dot"></span><span class="text">{{.Data.Status}}</span></span>
+</div>
+<div class="selectors">
+<nav class="periods" aria-label="Période">
+{{range .Data.Periods}}<a href="{{.URL}}"{{if .Current}} aria-current="page" class="current"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+<nav class="periods refreshes" aria-label="Rafraîchissement">
+{{range .Data.Refreshes}}<a href="{{.URL}}"{{if .Current}} aria-current="page" class="current"{{end}}>{{.Label}}</a>{{end}}
 </nav>
 </div>
 {{template "zone" .Data.Live}}

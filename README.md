@@ -48,8 +48,15 @@ jamais modifiée ; une correction donne une nouvelle version. Chaque fichier a
 une attestation de provenance (SLSA) : il a été construit par le workflow de
 release de ce dépôt, à partir du tag.
 
+Depuis la v0.34.0, chaque archive a aussi son SBOM (SPDX,
+`bsms_X.Y.Z_linux_amd64.tar.gz.sbom.json` : la liste des modules Go du binaire),
+signé par le même workflow.
+
 ```bash
 gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms
+gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms \
+  --predicate-type https://spdx.dev/Document/v2.3     # SBOM signé
+govulncheck -mode=binary bsms                          # vulnérabilités connues du binaire
 ```
 
 ```bash
@@ -127,11 +134,26 @@ reconnaître le modem (pilotes `option` ou `cdc_acm`).
 |---|---|
 | Debian, Ubuntu | `sudo apt install bluez bluez-obexd` |
 | Fedora | `sudo dnf install bluez bluez-obexd` |
-| Arch | `sudo pacman -S bluez bluez-utils` (obexd est dans `bluez`) |
+| Arch, Manjaro, EndeavourOS | `sudo pacman -S bluez bluez-utils bluez-obex` (obexd est un paquet à part) |
+| SteamOS (Steam Deck) | système en lecture seule : obexd dans un conteneur [distrobox](https://distrobox.it) (voir ci-dessous) |
 | NixOS | `hardware.bluetooth.enable = true;` dans `configuration.nix` |
 
 Puis `sudo systemctl enable --now bluetooth`. Le service utilisateur `obex`
 démarre à la demande ; `systemctl --user status obex` permet de le vérifier.
+
+Sur le Steam Deck (mode Bureau), `pacman` demande de déverrouiller le système,
+ce que chaque mise à jour annule. Piste sans toucher au système, encore à
+valider (#92) : obexd dans un conteneur distrobox, qui partage la session D-Bus
+de l'hôte.
+
+```sh
+distrobox create -n obex -i archlinux
+distrobox enter obex -- sudo pacman -S --noconfirm bluez-obex
+distrobox enter obex -- /usr/lib/bluetooth/obexd -n &
+```
+
+Le Deck convient à un usage ponctuel ; comme passerelle permanente, la veille
+coupe le Bluetooth et `serve` (reprise au réveil).
 
 ### 2. Lancer l'assistant `bsms setup`
 
@@ -516,7 +538,9 @@ Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
 `bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
 `.deb`, `.rpm`, Arch, Nix et Homebrew installent déjà les scripts (avec Homebrew et zsh,
 ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
-`compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
+`compinit`). Si zsh ne complète pas une commande récente après une mise à jour
+(Tab ne fait qu'émettre un bip), son cache est périmé : `rm -f ~/.zcompdump*; exec zsh`.
+Les journaux (`--verbose`, `queue poll --watch`) n'affichent
 jamais d'alias ni de numéro.
 
 ## File d'attente
@@ -764,6 +788,7 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
 | `Suppr` (ou `Ctrl-D`) | effacer définitivement le SMS sélectionné, sauf en cours d'envoi |
 | `p` | lancer une passe d'envoi |
 | `7`, `:events` `:journal` | journal d'événements, en lecture seule (`Entrée` ouvre le SMS concerné) |
+| `n` | couper ou rétablir les notifications de bureau (le temps de la session) |
 | `?`, `q` / `Ctrl-C` / `:q` | aide, quitter |
 
 - Chaque action demande une confirmation (`o` : oui, toute autre touche : non) ;
@@ -774,6 +799,14 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
   passe et affiche sa progression dans le bandeau. `p` est refusé quand `serve`
   envoie ou qu'une passe tourne ; quitter pendant une passe demande confirmation.
   `--timeout` borne chaque étape de ces passes, pas la durée de la console.
+- **Notifications de bureau** (kitty, Ghostty, WezTerm, iTerm2… ; ignorées
+  ailleurs), seulement quand la console n'est pas au premier plan : SMS reçu
+  (« SMS reçu de maman », « 3 SMS reçus » pour une même relève), demande STOP,
+  SMS en échec (DLQ) et téléphone déconnecté (urgentes), téléphone de retour.
+  Jamais le texte du SMS : l'alias du contact, sinon le numéro masqué ; avec
+  `--mask` (ou `m`), le numéro masqué seulement. Pour les couper :
+  `bsms config set console.notify off` (`on` par défaut), ou `n` le temps
+  d'une session (démos).
 - Demande un terminal d'au moins 80×24 ; hors terminal (ou avec `--json`),
   utilisez `bsms queue list`, `history` ou `dlq` (code 2). `--verbose` est refusé.
 

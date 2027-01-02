@@ -50,10 +50,14 @@ func newTUICmd(a *app) *cobra.Command {
 			"Navigation : ↑/↓ (k/j), PgUp/PgDn, g/G, Entrée (détail), Échap (retour), / (filtre), ? (aide).\n" +
 			"File, avec confirmation : c annuler, o priorité, r rejouer (DLQ), Suppr (ou Ctrl-D)\n" +
 			"effacer définitivement, p lancer une passe, m masquer ou démasquer les contacts\n" +
-			"(comme --mask). q ou Ctrl-C quittent.\n" +
+			"(comme --mask), n couper ou rétablir les notifications de bureau. q ou Ctrl-C\n" +
+			"quittent.\n" +
 			"Carnet (4) : a ajouter, e modifier (formulaire, Ctrl-S enregistre), x refus des SMS,\n" +
 			"Suppr supprimer. Groupes (5) : a créer, e renommer, Suppr supprimer, Entrée membres\n" +
 			"(Espace coche ou décoche). Voir aussi bsms contact console.\n\n" +
+			"Notifications de bureau (terminaux façon kitty, Ghostty, WezTerm, iTerm2), seulement\n" +
+			"quand la console n'est pas au premier plan : SMS reçu, demande STOP, SMS en échec,\n" +
+			"téléphone déconnecté ou de retour ; jamais le texte des SMS. Réglage console.notify.\n\n" +
 			"Après un rejeu, si aucun bsms serve n'envoie la file, la console lance une passe.\n" +
 			"--timeout borne chaque étape de ces passes, pas la durée de la console.\n" +
 			"Demande un terminal ; hors terminal, utilise bsms queue list, history ou dlq.\n" +
@@ -208,6 +212,10 @@ type tuiModel struct {
 	action        *tuiAction
 	pass          tuiPass
 	quitting      bool
+
+	notify    bool  // desktop notifications (#107): console.notify, toggled with n
+	notifySeq int64 // last event of the journal looked at for them
+	phoneDown bool  // a disconnection was notified, its retries are not
 }
 
 func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string) (*tuiModel, error) {
@@ -222,6 +230,12 @@ func newTUIModel(a *app, st *store, ctx context.Context, s styles, start string)
 		return nil, err
 	}
 	m.header.serve, m.header.serveOK = readServeState(st.path)
+	if m.notify, err = st.consoleNotify(); err != nil {
+		return nil, err
+	}
+	if m.notifySeq, err = st.lastSeq(); err != nil {
+		return nil, err
+	}
 	return m, m.reload()
 }
 
@@ -358,19 +372,24 @@ func (v *tuiView) scroll(page int) {
 }
 
 // refresh reloads when another process changed the database or when serve
-// started or stopped.
-func (m *tuiModel) refresh() {
+// started or stopped, and returns the notifications of the new events.
+func (m *tuiModel) refresh() tea.Cmd {
 	version, err := m.st.dataVersion()
 	if err != nil {
 		m.status = "lecture de la base : " + err.Error()
-		return
+		return nil
 	}
 	s, ok := readServeState(m.st.path)
 	if version == m.version && s == m.header.serve && ok == m.header.serveOK {
-		return
+		return nil
 	}
+	changed := version != m.version
 	m.version, m.header.serve, m.header.serveOK = version, s, ok
 	m.reloadOrReport()
+	if !changed {
+		return nil
+	}
+	return m.notifyNew()
 }
 
 func (m *tuiModel) tick() tea.Cmd {
@@ -388,8 +407,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.styles = newStyles(msg.IsDark())
 		m.reloadOrReport()
 	case tuiTickMsg:
-		m.refresh()
-		return m, m.tick()
+		return m, tea.Batch(m.tick(), m.refresh())
 	case passStatusMsg:
 		// The pass writes through the console's own connection, which
 		// data_version does not see: claims and connection failures show here.
@@ -397,6 +415,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reloadOrReport()
 	case passEventMsg:
 		m.reloadOrReport()
+		return m, m.notifyNew()
 	case passDoneMsg:
 		return m, m.passDone(msg)
 	case tea.KeyPressMsg:
@@ -462,6 +481,9 @@ func (m *tuiModel) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "m":
 		m.toggleMask()
+		return nil
+	case "n":
+		m.toggleNotify()
 		return nil
 	}
 	switch {

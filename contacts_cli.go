@@ -674,7 +674,7 @@ func newGroupRmCmd(a *app) *cobra.Command {
 func newConfigCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Lit ou modifie les réglages (country, api.*, retention, send.interval, inbox.*, network.*, phone.number)",
+		Short: "Lit ou modifie les réglages (country, api.*, retention, send.interval, inbox.*, network.*, phone.number, console.notify)",
 		Long: "Lit ou modifie les réglages enregistrés dans la base.\n\n" +
 			"country : indicatif ajouté aux numéros locaux des contacts (ex. +687, +33) ; le premier 0\n" +
 			"d'un numéro local est retiré. Changer l'indicatif ne modifie pas les contacts existants.\n\n" +
@@ -700,7 +700,10 @@ func newConfigCmd(a *app) *cobra.Command {
 			"10 par défaut, 0 = toutes.\n\n" +
 			"phone.number : numéro du téléphone émetteur, enregistré comme celui d'un contact (country\n" +
 			"s'applique) ; bsms setup le demande s'il manque et s'en sert pour l'exemple final. Jamais\n" +
-			"dans le journal ni l'API ; masqué avec --mask.",
+			"dans le journal ni l'API ; masqué avec --mask.\n\n" +
+			"console.notify : notifications de bureau de bsms console (SMS reçu, demande STOP, SMS en\n" +
+			"échec, téléphone déconnecté ou de retour), on par défaut ; off les coupe. La touche n les\n" +
+			"coupe le temps d'une session.",
 		Example: "  bsms config set country +687\n" +
 			"  bsms config set country +33   # bsms contact add paul 0639980001 → +33639980001\n" +
 			"  bsms config set send.interval 2s\n" +
@@ -708,6 +711,7 @@ func newConfigCmd(a *app) *cobra.Command {
 			"  bsms config set inbox.enabled true\n" +
 			"  bsms config set network.interval 10m\n" +
 			"  bsms config set phone.number +687000009\n" +
+			"  bsms config set console.notify off\n" +
 			"  bsms config get\n  bsms config get api.password",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
@@ -722,7 +726,8 @@ func newConfigCmd(a *app) *cobra.Command {
 			"inbox.interval\tdélai entre deux relèves", "inbox.retention\tconservation des SMS reçus",
 			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
 			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur",
-			"phone.reconnect\treconnexion du téléphone par bsms serve", "backup.keep\tsauvegardes gardées par bsms backup"}, cobra.ShellCompDirectiveNoFileComp
+			"phone.reconnect\treconnexion du téléphone par bsms serve", "backup.keep\tsauvegardes gardées par bsms backup",
+			"console.notify\tnotifications de bureau de la console"}, cobra.ShellCompDirectiveNoFileComp
 	}
 	show := func(st *store, only string) error {
 		all, err := st.settings()

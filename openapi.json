@@ -653,6 +653,126 @@
         }
       }
     },
+    "/events/stream": {
+      "get": {
+        "summary": "Journal d'événements en direct (SSE)",
+        "operationId": "streamEvents",
+        "tags": [
+          "événements"
+        ],
+        "description": "Flux Server-Sent Events (`text/event-stream`) : un message par événement du journal, dès qu'il est consigné par n'importe quel processus (CLI, serve, API, console). `id` = `seq`, `data` = l'événement en JSON, comme dans `GET /events` ; mêmes filtres. Reprise sans trou ni doublon avec `Last-Event-ID` (automatique avec `EventSource`). Un message `event: missed` signale des événements effacés par la conservation depuis `after`. Commentaire `: ping` toutes les 15 s. Le flux se ferme à l'arrêt de serve. Ex. : `curl -N -u bsms:$P http://127.0.0.1:8080/events/stream`.",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Dernier `seq` reçu : le flux reprend juste après."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Reprise après ce `seq` (l'en-tête `Last-Event-ID` a priorité). Absent : seulement les nouveaux événements."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "sms",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "SMS envoyé concerné ou lié (`id` ou `ref`)."
+          },
+          {
+            "name": "received",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "SMS reçu concerné."
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EventLevel"
+            },
+            "description": "Niveau minimal."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Nom d'événement (répétable, voir EventName) ; un * final choisit une famille, ex. mesh_*.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/EventSource"
+              }
+            },
+            "description": "Origine (répétable).",
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Flux d'événements, sans fin.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "retry: 3000\n\nid: 42\ndata: {\"seq\":42,\"time\":\"2027-01-02T09:30:00+11:00\",\"event\":\"sent\",\"level\":\"info\",\"source\":\"serve\",\"queue\":\"default\",\"id\":7,\"priority\":\"low\"}\n\n: ping\n\n"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "421": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Santé du service",

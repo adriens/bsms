@@ -1138,6 +1138,17 @@ bsms events --name sent --json       # {"events":[…],"total":n}
   événements ont été effacés depuis. Filtres `since`, `until`, `sms`,
   `received`, `level`, `name`, `source` (répétables). `/health` donne
   `events.last_seq` comme point de départ.
+- **Flux en direct (SSE)** : `GET /events/stream` pousse chaque événement dès
+  qu'il est écrit (`id:` = `seq`, `data:` = l'événement JSON), avec les mêmes
+  filtres. Il commence après `Last-Event-ID` ou `?after=<seq>`, sinon
+  maintenant ; un commentaire `: ping` part toutes les 15 s ; `event: missed`
+  signale des événements effacés depuis le point de reprise. Le navigateur
+  (`EventSource`) se reconnecte seul et reprend sans perte.
+
+  ```bash
+  curl -N -u bsms:"$(bsms config get api.password)" \
+    'http://127.0.0.1:8080/events/stream?level=warn'
+  ```
 - **Console** : onglet `7` (`:events`, `:journal`), les 200 derniers ; `Entrée`
   ouvre le SMS concerné dans la file, l'historique, la DLQ ou les reçus.
 - **Conservation** : celle des SMS terminés (réglage `retention`, 30 jours) ;
@@ -1169,7 +1180,7 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
 - **Routes** : `POST /messages`, `GET /messages[?state=Pending&limit=50&offset=0]`,
   `GET /messages/{id}`, `DELETE /messages/{id}` (annule les SMS encore en
   attente) ; `POST /message` et `GET /message/{id}` pour les anciens clients ;
-  `GET /events` (journal d'événements, voir plus haut).
+  `GET /events` et `GET /events/stream` (journal d'événements, voir plus haut).
 - **Message** : `textMessage.text`, `phoneNumbers` (numéros, alias ou groupes du
   carnet, 100 au plus), `id` optionnel, `priority` (-128 à 127 ou
   `low`/`high`/`urgent`), `ttl` (secondes) ou `validUntil`. Les données, MMS,

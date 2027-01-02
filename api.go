@@ -35,6 +35,7 @@ type apiServer struct {
 	masked     bool           // masked pages (014); the API is never masked
 	inbox      *inboxLoop     // fetches of serve, for /health; may be nil
 	network    *networkLoop   // readings of the network, for /health; may be nil
+	closing    chan struct{}  // closed when serve stops, ending the streams; may be nil
 }
 
 func (s *apiServer) mode() pageMode { return pageMode{s.simulation, s.masked} }
@@ -59,6 +60,7 @@ var apiRoutes = []apiRoute{
 	{"GET", "/inbox", true, true, (*apiServer).listInbox},
 	{"GET", "/inbox/{id}", true, true, (*apiServer).getInbox},
 	{"GET", "/events", true, true, (*apiServer).listEvents},
+	{"GET", "/events/stream", true, true, (*apiServer).eventsStream},
 	{"GET", "/mesh", true, true, (*apiServer).getMesh},
 	{"GET", "/mesh/channels", true, true, (*apiServer).getMeshChannels},
 	{"GET", "/mesh/rights", true, true, (*apiServer).getMeshRights},
@@ -105,6 +107,9 @@ func (w *statusWriter) WriteHeader(code int) {
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController flush a stream.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {

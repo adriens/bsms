@@ -68,7 +68,7 @@ func (m *tuiModel) renderEventCells(v *tuiView) {
 			detail = append(detail, "nouvel essai dans "+e.RetryIn)
 		}
 		cells[i] = []string{when, levelColors[level].Render(strings.TrimSpace(levelNames[level])),
-			sourceLabel(e.Source), eventSymbol(e.Event) + " " + eventLabel(e.Event),
+			sourceLabel(e.Source), eventSymbol(e.Event) + " " + eventTitle(e.Event),
 			eventSubject(e), cleanText(strings.Join(detail, " · "), false)}
 	}
 	v.setCells(eventHeaders, cells)

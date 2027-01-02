@@ -162,7 +162,7 @@ func TestWebDashboard(t *testing.T) {
 	}
 	at.st.record(event{Event: "connect_failed", RetryIn: "2s"})
 	code, _, w = at.do("GET", poll, nil, hxRequest)
-	if code != 200 || !strings.Contains(w.Body.String(), "connexion impossible") {
+	if code != 200 || !strings.Contains(w.Body.String(), "Connexion impossible") {
 		t.Errorf("fragment après événement → %d", code)
 	}
 	for _, l := range at.logs {

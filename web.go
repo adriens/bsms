@@ -326,7 +326,7 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 		return d, a, err
 	}
 	for _, e := range feed {
-		f := feedItem{Level: eventLevelName(e.Event), Symbol: eventSymbol(e.Event), Label: eventLabel(e.Event),
+		f := feedItem{Level: eventLevelName(e.Event), Symbol: eventSymbol(e.Event), Label: eventTitle(e.Event),
 			Cause: e.Cause}
 		if s.masked {
 			f.Cause = scrubNumbers(f.Cause)

@@ -149,7 +149,7 @@ func (l *logSink) event(e event) {
 // the details line up, then SMS, cause and next try; then its origin, when
 // it is not self.
 func eventText(e event, st styles, self string) string {
-	label := eventSymbol(e.Event) + " " + eventLabel(e.Event)
+	label := eventSymbol(e.Event) + " " + eventTitle(e.Event)
 	label += strings.Repeat(" ", max(eventLabelWidth-ansi.StringWidth(label), 0))
 	switch e.Event {
 	case "sent", "phone_back", "network_back":
@@ -239,8 +239,8 @@ func isInboxEvent(name string) bool {
 
 var eventLabelWidth = func() int {
 	w := 0
-	for name, k := range eventKinds {
-		w = max(w, ansi.StringWidth(eventSymbol(name)+" "+k.Label))
+	for name := range eventKinds {
+		w = max(w, ansi.StringWidth(eventSymbol(name)+" "+eventTitle(name)))
 	}
 	return w
 }()

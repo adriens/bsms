@@ -440,7 +440,7 @@ func TestPollLive(t *testing.T) {
 	enqueue(t, st, "+687000001", low)
 	st.enqueue("+687000002", "secret", "gsm7", 1, high, e.clock.now().Add(24*time.Hour))
 	out, errOut, code := e.run(&fakePhone{devices: onePhone}, nil, "queue", "poll", "--verbose")
-	if code != 0 || !strings.Contains(squeeze(errOut), "INFO ✓ envoyé #2 high") || !strings.Contains(squeeze(errOut), "INFO ✓ envoyé #1 low") ||
+	if code != 0 || !strings.Contains(squeeze(errOut), "INFO ✓ Envoyé #2 high") || !strings.Contains(squeeze(errOut), "INFO ✓ Envoyé #1 low") ||
 		!strings.Contains(errOut, "bsms: session MAP ouverte") || !strings.HasSuffix(errOut, cursorShow) {
 		t.Errorf("code %d, stderr %q", code, errOut)
 	}
@@ -546,7 +546,7 @@ func TestPollWatchLive(t *testing.T) {
 	watchSleep = func(context.Context, time.Duration) error { return context.Canceled }
 	f := &fakePhone{devices: onePhone, sendErr: errRefused}
 	out, errOut, code := e.run(f, nil, "queue", "poll", "--watch")
-	for _, s := range []string{"INFO ▶ démarré", "WARN ⌛ expiré #2 low", "WARN ✗ rejeté #3 urgent refusé par le téléphone", "INFO ■ arrêté"} {
+	for _, s := range []string{"INFO ▸ Démarré", "WARN ⧗ Expiré #2 low", "WARN ✗ Rejeté #3 urgent refusé par le téléphone", "INFO ■ Arrêté"} {
 		if !strings.Contains(squeeze(stripANSI(errOut)), s) {
 			t.Errorf("stderr sans %q : %q", s, errOut)
 		}

@@ -535,8 +535,8 @@ bsms contact console               # la même, sur l'onglet du carnet
 - **Affichage animé** : dans un terminal, `queue poll` (avec ou sans `--watch`)
   montre une ligne d'état mise à jour sur place — connexion, `envoi #12 (urgent)
   2/5`, temps écoulé, attente, compte à rebours avant nouvel essai — et une
-  ligne horodatée par événement avec son niveau (`INFO ✓ envoyé`, `WARN ✗
-  rejeté`, `WARN ⚠ connexion impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
+  ligne horodatée par événement avec son niveau (`INFO ✓ Envoyé`, `WARN ✗
+  Rejeté`, `WARN ▲ Connexion impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
   expirés, en attente, durée). Toujours sans numéro, alias ni texte ; à l'arrêt
   (fin, Ctrl-C, SIGTERM) la ligne est effacée et le curseur rétabli.
 - **Journal brut** : hors terminal (service systemd, redirection), avec

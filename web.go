@@ -41,6 +41,16 @@ func securityHeaders(w http.ResponseWriter) {
 	h.Set("Cache-Control", "no-store")
 }
 
+// docsHeaders lock the API documentation (Redoc, Swagger UI) to bsms
+// itself: both inject styles and Redoc searches in a blob worker, but nothing
+// may reach another origin.
+func docsHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+}
+
 // pageData is what the layout needs, around the data of the page.
 type pageData struct {
 	Title      string

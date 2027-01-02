@@ -1212,7 +1212,9 @@ bsms config get api.password        # mot de passe, généré au premier lanceme
 - **Locale uniquement** : écoute sur 127.0.0.1 et ::1, jamais sur le réseau ;
   en-tête `Host` vérifié ; authentification Basic (utilisateur `bsms` par
   défaut ; `bsms config set api.user|api.password`, puis relancer `serve`).
-- **Documentation** : `/docs` (Swagger UI embarqué, sans CDN), spécification
+- **Documentation** : `/docs` (Redoc, lisible et sans authentification ;
+  `/docs/try/` pour essayer les appels avec Swagger UI ; tout est embarqué,
+  sans CDN ni appel externe), spécification
   OpenAPI 3.1 sur `/openapi.json`, santé sur `/health` et mesures Prometheus
   sur `/metrics` (sans authentification, voir « Supervision »).
 - **Routes** : `POST /messages`, `GET /messages[?state=Pending&limit=50&offset=0]`,

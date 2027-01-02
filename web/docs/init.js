@@ -1,11 +1,29 @@
-// Swagger UI for bsms serve: everything is served locally, no external call
-// (validatorUrl disabled).
-window.onload = function () {
-  window.ui = SwaggerUIBundle({
-    url: "/openapi.json",
-    dom_id: "#swagger-ui",
-    validatorUrl: null,
-    deepLinking: true,
-    tryItOutEnabled: true,
-  });
-};
+// Redoc for bsms serve: everything is served locally, no external call.
+Redoc.init("/openapi.json", {
+  scrollYOffset: ".bar",
+  expandResponses: "200,201,202",
+  hideDownloadButton: false,
+  downloadFileName: "bsms-openapi.json",
+  sortPropsAlphabetically: false,
+  labels: {
+    enum: "Valeurs",
+    enumSingleValue: "Valeur",
+    enumArray: "Éléments",
+    default: "Par défaut",
+    deprecated: "Obsolète",
+    example: "Exemple",
+    examples: "Exemples",
+    recursive: "Récursif",
+    arrayOf: "Tableau de ",
+    webhook: "Événement",
+    const: "Valeur",
+    noResultsFound: "Aucun résultat pour",
+    download: "Télécharger",
+    downloadSpecification: "Télécharger la spécification OpenAPI",
+    responses: "Réponses",
+    callbackResponses: "Réponses du rappel",
+    requestSamples: "Exemples de requête",
+    responseSamples: "Exemples de réponse",
+  },
+  theme: { typography: { fontFamily: "system-ui, sans-serif", headings: { fontFamily: "system-ui, sans-serif" }, code: { fontFamily: "ui-monospace, monospace" } } },
+}, document.getElementById("redoc"));

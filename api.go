@@ -74,6 +74,7 @@ var apiRoutes = []apiRoute{
 		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
 	}},
 	{"GET", "/docs/", false, false, func(_ *apiServer, w http.ResponseWriter, r *http.Request) {
+		docsHeaders(w)
 		http.StripPrefix("/docs/", http.FileServerFS(docsFS)).ServeHTTP(w, r)
 	}},
 	{"GET", "/{$}", false, false, (*apiServer).home},

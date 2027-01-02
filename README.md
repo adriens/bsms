@@ -2,6 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/adriens/bsms/badge)](https://scorecard.dev/viewer/?uri=github.com/adriens/bsms)
+[![Nix (NUR)](https://img.shields.io/badge/Nix-NUR-5277C3?logo=nixos&logoColor=white)](https://github.com/adriens/nur-packages)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Spec Kit](https://img.shields.io/badge/Spec%20Kit-spec--driven-6E40C9?logo=github&logoColor=white)](https://github.com/github/spec-kit)
@@ -1053,6 +1054,15 @@ se met dans `~/.config/bsms/serve.env` :
 
 ```bash
 echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env
+systemctl --user enable --now bsms-serve
+```
+
+Avec Nix, l'unité est fournie par la recette. Sous NixOS, dans
+`configuration.nix` : `systemd.packages = [ bsms ];` (le paquet du dépôt
+`nur-packages`). Ailleurs :
+
+```bash
+systemctl --user link ~/.nix-profile/lib/systemd/user/bsms-serve.service
 systemctl --user enable --now bsms-serve
 ```
 

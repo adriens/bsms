@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // eventKind describes one event name of the journal (data-model.md,
@@ -34,24 +36,24 @@ var eventNames = []string{
 }
 
 var eventKinds = map[string]eventKind{
-	"started":               {"démarré", "info", "▶"},
+	"started":               {"démarré", "info", "▸"},
 	"stopped":               {"arrêté", "info", "■"},
 	"enqueued":              {"mis en file", "info", "+"},
 	"sent":                  {"envoyé", "info", "✓"},
 	"rejected":              {"rejeté", "warn", "✗"},
 	"unknown":               {"résultat inconnu", "error", "?"},
-	"expired":               {"expiré", "warn", "⌛"},
+	"expired":               {"expiré", "warn", "⧗"},
 	"cancelled":             {"annulé", "info", "✗"},
-	"priority_changed":      {"priorité changée", "info", "↕"},
+	"priority_changed":      {"priorité changée", "info", "⇅"},
 	"replayed":              {"rejoué", "info", "↺"},
 	"deleted":               {"SMS effacé", "info", "⌦"},
 	"queue_purged":          {"file vidée", "warn", "⌫"},
 	"history_pruned":        {"historique nettoyé", "info", "⌫"},
-	"connect_failed":        {"connexion impossible", "warn", "⚠"},
+	"connect_failed":        {"connexion impossible", "warn", "▲"},
 	"phone_back":            {"téléphone de retour", "info", "↻"},
-	"sms_received":          {"SMS reçu", "info", "✉"},
+	"sms_received":          {"SMS reçu", "info", "✆"},
 	"inbox_fetched":         {"relève", "info", "⇣"},
-	"inbox_failed":          {"relève impossible", "warn", "⚠"},
+	"inbox_failed":          {"relève impossible", "warn", "▲"},
 	"inbox_unread_restored": {"remis en non lu", "info", "●"},
 	"inbox_pruned":          {"SMS reçus effacés", "info", "⌫"},
 	"inbox_purged":          {"SMS reçus purgés", "warn", "⌫"},
@@ -61,7 +63,7 @@ var eventKinds = map[string]eventKind{
 	"network_back":          {"réseau retrouvé", "info", "↻"},
 	"network_changed":       {"réseau changé", "info", "⇄"},
 	"battery_low":           {"batterie faible", "warn", "▁"},
-	"network_unavailable":   {"réseau illisible", "warn", "⚠"},
+	"network_unavailable":   {"réseau illisible", "warn", "▲"},
 	"contacts_merged":       {"contacts fusionnés", "warn", "⇉"},
 	"mesh_enabled":          {"mesh activé", "info", "⌁"},
 	"mesh_disabled":         {"mesh désactivé", "info", "⌁"},
@@ -95,6 +97,14 @@ func eventLabel(name string) string {
 		return k.Label
 	}
 	return name
+}
+
+// eventTitle is the label capitalised, at the head of a line or a cell
+// (journal, live lines, dashboard, TUI).
+func eventTitle(name string) string {
+	l := eventLabel(name)
+	r, n := utf8.DecodeRuneInString(l)
+	return string(unicode.ToUpper(r)) + l[n:]
 }
 
 func eventSymbol(name string) string { return eventKinds[name].Symbol }

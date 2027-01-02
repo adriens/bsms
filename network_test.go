@@ -84,7 +84,8 @@ func TestNetworkSettings(t *testing.T) {
 }
 
 func TestSignalBars(t *testing.T) {
-	for n, want := range []string{"____", "▂___", "▂▄__", "▂▄▆_", "▂▄▆█", "▂▄▆█"} {
+	// HFP on Android: 0 without network, else the phone's bars + 1.
+	for n, want := range []string{"____", "____", "▂___", "▂▄__", "▂▄▆_", "▂▄▆█"} {
 		if got := signalBars(n); got != want {
 			t.Errorf("%d : %q", n, got)
 		}
@@ -251,5 +252,14 @@ func TestNetworkLoop(t *testing.T) {
 	l.tick(ctx)
 	if r.reads != 3 || l.health().Enabled {
 		t.Errorf("relevé désactivé : %d relevés", r.reads)
+	}
+}
+
+func TestSignalText(t *testing.T) {
+	if got := signalText(4); got != "▂▄▆_ 3/4" {
+		t.Errorf("signalText(4) = %q", got)
+	}
+	if got := netState(true, 2, "Opérateur", false, 80).summary(); !strings.Contains(got, "signal 1/4") {
+		t.Errorf("summary = %q", got)
 	}
 }

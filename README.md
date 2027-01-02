@@ -2,6 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/adriens/bsms/badge)](https://scorecard.dev/viewer/?uri=github.com/adriens/bsms)
+[![Nix (NUR)](https://img.shields.io/badge/Nix-NUR-5277C3?logo=nixos&logoColor=white)](https://github.com/adriens/nur-packages)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Docker Image Size](https://img.shields.io/docker/image-size/rastadidi/bsms/latest?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
 [![Spec Kit](https://img.shields.io/badge/Spec%20Kit-spec--driven-6E40C9?logo=github&logoColor=white)](https://github.com/github/spec-kit)
@@ -13,6 +14,8 @@
 [![D-Bus](https://img.shields.io/badge/D--Bus-requis-555555?logo=freedesktop.org&logoColor=white)](https://www.freedesktop.org/wiki/Software/dbus/)
 [![godbus](https://img.shields.io/badge/godbus%2Fdbus-v5-00ADD8?logo=go&logoColor=white)](https://github.com/godbus/dbus)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](COMPATIBILITE.md)
+[![kitty](https://img.shields.io/badge/terminal-kitty-333333)](https://sw.kovidgoyal.net/kitty/)
+[![Ghostty](https://img.shields.io/badge/terminal-Ghostty-3551F3)](https://ghostty.org/)
 
 **Un PC Linux, un téléphone : ta passerelle SMS.**
 
@@ -24,7 +27,13 @@ ni câble, ni Wi-Fi, ni cloud. Les SMS partent avec la SIM du téléphone.
     bsms → D-Bus → obexd (BlueZ) → Bluetooth MAP → téléphone → SMS
 
 **Linux uniquement** (toute distribution : binaire statique) : bsms s'appuie sur
-BlueZ et obexd, absents de macOS, Windows et WSL.
+BlueZ et obexd, absents de macOS, Windows et WSL. Sous Windows, une voie est
+prévue avec le futur transport AT et un modem USB : voir
+[Windows : WSL2 et modem USB](#windows--wsl2-et-modem-usb).
+
+**Terminaux** : la CLI et la console sont optimisées pour
+[kitty](https://sw.kovidgoyal.net/kitty/) et [Ghostty](https://ghostty.org/) ;
+elles restent utilisables dans tout terminal moderne.
 
 **Téléphones compatibles** : voir [COMPATIBILITE.md](COMPATIBILITE.md) (testé
 avec un Samsung Galaxy S23 ; Android 10+ recommandé). Vos retours, même
@@ -32,7 +41,7 @@ négatifs, sont les bienvenus.
 
 ## Installation
 
-Paquets `.deb` et `.rpm` et archives pour Linux amd64, arm64 et armv7 dans
+Paquets `.deb`, `.rpm` et Arch (`.pkg.tar.zst`) et archives pour Linux amd64, arm64 et armv7 dans
 les [releases GitHub](https://github.com/adriens/bsms/releases) (avec
 `checksums.txt`). Les releases sont **immuables** : une version publiée n'est
 jamais modifiée ; une correction donne une nouvelle version. Chaque fichier a
@@ -46,9 +55,21 @@ gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms
 ```bash
 sudo apt install ./bsms_X.Y.Z_linux_amd64.deb      # Debian, Ubuntu, Raspberry Pi OS
 sudo dnf install ./bsms_X.Y.Z_linux_amd64.rpm      # Fedora, RHEL
+sudo pacman -U ./bsms_X.Y.Z_linux_amd64.pkg.tar.zst # Arch, Manjaro, EndeavourOS
 ```
 
-Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`, et
+Nix, avec mises à jour par le gestionnaire de paquets :
+
+```bash
+nix profile install github:adriens/nur-packages#bsms     # Nix, NixOS
+```
+
+Sous NixOS : `hardware.bluetooth.enable = true;`. Avec Nix hors NixOS et zsh,
+ajouter `fpath+=(~/.nix-profile/share/zsh/site-functions)` avant `compinit`
+pour la complétion.
+
+Les paquets installent `/usr/bin/bsms`, tirent `bluez` et `bluez-obexd`
+(`bluez-obex` sous Arch), et
 fournissent l'unité utilisateur `bsms-serve.service`
 (voir [Service systemd](#service-systemd-utilisateur)).
 
@@ -70,6 +91,33 @@ Depuis les sources (Go et [go-task](https://taskfile.dev)) :
 ```bash
 task install        # ou : task build → bin/bsms
 ```
+
+### Windows : WSL2 et modem USB
+
+> **À venir** : cette voie suppose le transport AT par modem USB
+> ([#98](https://github.com/adriens/bsms/issues/98)), pas encore livré.
+
+Le Bluetooth de bsms ne marche pas sous WSL2 : le noyau WSL n'a pas de pile
+Bluetooth, et il faudrait le recompiler. Un modem USB 4G (SIM7600…) peut en
+revanche être confié à WSL2 avec [usbipd-win](https://github.com/dorssel/usbipd-win) ;
+bsms, la version Linux, l'utilise alors tel quel.
+
+```powershell
+# Windows, PowerShell en administrateur
+winget install usbipd
+usbipd list                          # repérer le BUSID du modem, ex. 2-3
+usbipd bind --busid 2-3              # une fois
+usbipd attach --wsl --busid 2-3      # à chaque branchement ou redémarrage
+```
+
+```bash
+# Dans WSL2
+ls /dev/ttyUSB* /dev/ttyACM*         # le port du modem
+sudo usermod -aG dialout "$USER"     # accès au port série, puis rouvrir WSL
+```
+
+À valider sur le banc quand le transport AT existera : le noyau WSL doit
+reconnaître le modem (pilotes `option` ou `cdc_acm`).
 
 ## Appairer le téléphone
 
@@ -162,6 +210,8 @@ Essaie :
   rien : il indique la première condition manquante (code 1) ou confirme
   l'installation (code 0). `--device MAC` vérifie directement un téléphone
   appairé.
+- `--service` lance en plus `bsms serve` en service utilisateur une fois
+  l'installation complète (voir [Service systemd](#service-systemd-utilisateur-1)).
 
 ### 3. Ou appairer à la main avec `bluetoothctl`
 
@@ -209,6 +259,7 @@ bsms check     # AA:BB:CC:DD:EE:FF : accès aux messages OK (dossiers : inbox, o
 
 ```bash
 bsms setup                                # installation guidée et appairage
+bsms setup --service                      # puis lance bsms serve en service utilisateur
 bsms devices                              # téléphones compatibles
 bsms check                                # teste l'accès, sans rien envoyer
 bsms send +687XXXXXX "hello"              # numéro local ou international
@@ -288,8 +339,8 @@ bsms send "Réunion à 14 h"                # à toi-même (phone.number)
   question hors terminal), puis affiche un rapport sans donnée personnelle et un
   lien vers une issue pré-remplie. Rien ne part sur le réseau : le lien est
   seulement affiché. Code 0 même si une vérification échoue ; `--json` disponible.
-- `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm ; sinon
-  `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|powershell|nushell`.
+- `bsms help`, `man bsms` (installée par Homebrew et les paquets .deb/.rpm/Arch ; sinon
+  `bsms man > ~/.local/share/man/man1/bsms.1`), `bsms completion bash|zsh|fish|nushell`.
 - Couleurs uniquement sur un terminal ; désactivées par `NO_COLOR=1`.
 
 ## Carnet d'adresses
@@ -404,9 +455,23 @@ transaction.
 
 ### Complétion
 
-`source <(bsms completion bash)` (ou zsh, fish…) complète les alias et les
-groupes après `send`, `contact` et `group`. Les journaux (`--verbose`,
-`queue poll --watch`) n'affichent jamais d'alias ni de numéro.
+Tab complète les commandes, les options, et les alias et groupes après
+`send`, `contact` et `group`. C'est le shell qui complète, pas le terminal :
+même réglage dans kitty, Ghostty ou ailleurs. `bsms completion --help`
+détaille chaque shell.
+
+```zsh
+# zsh : à la fin de ~/.zshrc, puis nouveau terminal
+autoload -U compinit && compinit   # inutile avec Oh My Zsh
+source <(bsms completion zsh)
+```
+
+Bash : `source <(bsms completion bash)` dans `~/.bashrc` ; fish :
+`bsms completion fish > ~/.config/fish/completions/bsms.fish`. Les paquets
+`.deb`, `.rpm`, Arch, Nix et Homebrew installent déjà les scripts (avec Homebrew et zsh,
+ajouter `FPATH="$(brew --prefix)/share/zsh/site-functions:$FPATH"` avant
+`compinit`). Les journaux (`--verbose`, `queue poll --watch`) n'affichent
+jamais d'alias ni de numéro.
 
 ## File d'attente
 
@@ -470,8 +535,8 @@ bsms contact console               # la même, sur l'onglet du carnet
 - **Affichage animé** : dans un terminal, `queue poll` (avec ou sans `--watch`)
   montre une ligne d'état mise à jour sur place — connexion, `envoi #12 (urgent)
   2/5`, temps écoulé, attente, compte à rebours avant nouvel essai — et une
-  ligne horodatée par événement avec son niveau (`INFO ✓ envoyé`, `WARN ✗
-  rejeté`, `WARN ⚠ connexion impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
+  ligne horodatée par événement avec son niveau (`INFO ✓ Envoyé`, `WARN ✗
+  Rejeté`, `WARN ▲ Connexion impossible`…), puis un récapitulatif en tableau (envoyés, rejetés, inconnus,
   expirés, en attente, durée). Toujours sans numéro, alias ni texte ; à l'arrêt
   (fin, Ctrl-C, SIGTERM) la ligne est effacée et le curseur rétabli.
 - **Journal brut** : hors terminal (service systemd, redirection), avec
@@ -565,7 +630,7 @@ ajouté, envoyé ou annulé ailleurs. L'en-tête rappelle la base, qui envoie la
 file et les compteurs, avec le logo et la version ; les onglets montrent la vue
 affichée. La vue file suit l'ordre d'envoi : le rang dit qui part en premier
 (priorité, puis ancienneté), et la priorité est en couleur (`urgent` en rose,
-`high` en violet, `low` en gris).
+`high` en violet, `low` en gris). Rendu optimisé pour kitty et Ghostty.
 
 ```text
 base       : ~/.config/bsms/bsms.db · file default             █▄▄ █▀ █▀▄▀█ █▀
@@ -690,14 +755,20 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
 ## Réseau du téléphone
 
 `bsms serve` lit le réseau mobile du téléphone toutes les 5 minutes : présence
-du réseau, signal (0 à 5), itinérance, opérateur et batterie. Il ouvre pour
+du réseau, signal (en barres sur 4, comme le téléphone), itinérance, opérateur et batterie. Il ouvre pour
 cela une brève connexion mains-libres (profil HFP), pose quelques questions AT
 en lecture seule puis la referme : **le téléphone ne se déconnecte jamais** et
 l'audio (A2DP) continue. Pendant un envoi, le relevé attend ; pendant un appel,
 il s'interrompt sans rien consigner.
 
+Le signal est celui que le téléphone **annonce en Bluetooth** (indicateur HFP) :
+sa barre d'état peut afficher une barre de plus ou de moins, car certains
+constructeurs (Samsung One UI…) ont leurs propres seuils, et le relevé peut
+dater de quelques minutes. En JSON (`network.signal`), la valeur reste brute,
+de 0 à 5 : 0 sans réseau, sinon les barres Android + 1.
+
 ```text
-réseau     Démo Télécom · ▂▄▆█ 4/5 · il y a 2 min
+réseau     Démo Télécom · ▂▄▆_ 3/4 · il y a 2 min
 audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
 ```
 
@@ -1041,13 +1112,47 @@ dans `web/ui/`.
 
 ### Service systemd (utilisateur)
 
-Les paquets `.deb`/`.rpm` installent `bsms-serve.service` (remplace
-`bsms-queue.service`, dont il reprend l'envoi continu) ; l'adresse du téléphone
-se met dans `~/.config/bsms/serve.env` :
+Les paquets `.deb`/`.rpm`/Arch installent `bsms-serve.service` (remplace
+`bsms-queue.service`, dont il reprend l'envoi continu). Une seule commande
+vérifie l'installation puis lance le service, maintenant et à chaque session
+(sans sudo) :
 
 ```bash
-echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env
-systemctl --user enable --now bsms-serve
+bsms setup --service
+```
+
+Elle équivaut à `systemctl --user enable --now bsms-serve` après un
+`bsms setup` complet. Si l'installation est incomplète, ou l'unité
+introuvable, rien n'est lancé : le message dit quoi faire (code 1) ; avec
+`--json`, le champ `service` vaut `enabled`, `unit-missing`, `no-systemd` ou
+`failed`.
+
+Résilience :
+
+- **Sans session** : `--service` active aussi `loginctl enable-linger` (sans
+  sudo, polkit l'autorise à soi-même sur la plupart des distributions). Le
+  service tourne alors dès le démarrage, même sans connexion, et survit à la
+  fermeture de session. Si c'est refusé, l'installation reste valide (champ
+  `linger` : `failed`) : le service attend une connexion après un
+  redémarrage, et un administrateur peut lancer
+  `loginctl enable-linger <utilisateur>`.
+- **Arrêt ou plantage** : l'unité relance `bsms serve` après 5 s
+  (`Restart=always`), sauf sur erreur d'usage ou de configuration (code 2).
+- **Mise en veille** : au réveil, `serve` retente la connexion au téléphone
+  (voir `bsms.sender.retry_in`).
+
+`~/.config/bsms/serve.env` est facultatif : inutile avec un seul téléphone
+appairé, il ne sert qu'à choisir le téléphone quand il y en a plusieurs
+(`echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env`).
+
+Avec Nix, l'unité est fournie par la recette. Sous NixOS, dans
+`configuration.nix` : `systemd.packages = [ bsms ];` (le paquet du dépôt
+`nur-packages`), et `users.users.<utilisateur>.linger = true;` pour démarrer
+sans session. Ailleurs :
+
+```bash
+systemctl --user link ~/.nix-profile/lib/systemd/user/bsms-serve.service
+bsms setup --service
 ```
 
 Sans paquet, copier [`packaging/bsms-serve.service`](packaging/bsms-serve.service)
@@ -1199,6 +1304,30 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
   bsms send famille --force -
 ```
 
+### Agents IA : la skill bsms
+
+[`skills/bsms/SKILL.md`](skills/bsms/SKILL.md) apprend à un agent IA à utiliser
+bsms : commandes en `--json`, codes de sortie, et règles de prudence (aucun envoi
+sans confirmation, `--dry-run` d'abord, pas de relance sur le code 3, vie privée).
+Elle suit le format ouvert [Agent Skills](https://agentskills.io) : un seul fichier
+à copier dans le dossier de skills de l'agent.
+
+```bash
+URL=https://raw.githubusercontent.com/adriens/bsms/main/skills/bsms/SKILL.md
+```
+
+| Agent | Installation (pour tous les projets) |
+|---|---|
+| Claude Code | `mkdir -p ~/.claude/skills/bsms && curl -fsSL "$URL" -o ~/.claude/skills/bsms/SKILL.md` |
+| GitHub Copilot CLI | `copilot skill add "$URL"` |
+| OpenAI Codex CLI | `mkdir -p ~/.agents/skills/bsms && curl -fsSL "$URL" -o ~/.agents/skills/bsms/SKILL.md` |
+| Gemini CLI | `gemini skills install https://github.com/adriens/bsms --path skills/bsms` |
+| Antigravity CLI (`agy`) | `mkdir -p ~/.gemini/antigravity-cli/skills/bsms && curl -fsSL "$URL" -o ~/.gemini/antigravity-cli/skills/bsms/SKILL.md` (dossier à confirmer) |
+
+`~/.agents/skills/` est lu par Codex, Copilot CLI et Gemini CLI : une seule copie
+suffit pour ces trois agents. Dans l'agent, demandez par exemple « envoie
+"Bien arrivé" à rastadidi » : il vérifie avec `--dry-run`, puis attend votre accord.
+
 ## Codes de sortie
 
 | Code | Sens |
@@ -1215,11 +1344,11 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
 task                     # lint, tests, build
 task vuln                # vulnérabilités connues atteignables (govulncheck), aussi en CI
 task release:check       # valide .goreleaser.yaml
-task release:snapshot    # archives et paquets deb/rpm dans dist/, sans publier
+task release:snapshot    # archives et paquets deb/rpm/Arch dans dist/, sans publier
 ```
 
 Publier une version : `git tag v0.2.0 && git push origin v0.2.0` ; le workflow
-`release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`,
+`release` lance les tests puis GoReleaser (archives, paquets `.deb`/`.rpm`/Arch,
 image multi-arch poussée sur Docker Hub, cask publié dans
 [`adriens/homebrew-tap`](https://github.com/adriens/homebrew-tap)). Secrets du
 dépôt requis : `DOCKERHUB_USERNAME` et `DOCKERHUB_TOKEN` (jeton d'accès
@@ -1237,5 +1366,5 @@ un réseau (par exemple une API SMS hébergée), tu dois publier ses sources
 sous la même licence.
 
 Besoin d'une autre licence (intégration dans un produit fermé) ? Ouvre une
-[issue](https://github.com/adriens/bsms/issues). Les contributions passent
-par un [CLA](CLA.md) : voir [CONTRIBUTING.md](CONTRIBUTING.md).
+[issue](https://github.com/adriens/bsms/issues). Pour contribuer, voir
+[CONTRIBUTING.md](CONTRIBUTING.md) (le [CLA](CLA.md) sera demandé plus tard).

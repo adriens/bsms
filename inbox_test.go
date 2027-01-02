@@ -547,7 +547,7 @@ func TestFetchLogsPrivate(t *testing.T) {
 			l.event(e)
 		}
 		out := buf.String()
-		if !strings.Contains(out, map[bool]string{false: "event=sms_received", true: "✉ SMS reçu"}[pretty]) ||
+		if !strings.Contains(out, map[bool]string{false: "event=sms_received", true: "✆ SMS reçu"}[pretty]) ||
 			!strings.Contains(out, map[bool]string{false: "id=1", true: "#1"}[pretty]) || strings.Contains(out, "687000077") ||
 			strings.Contains(out, "4242") || strings.Contains(out, "secret") {
 			t.Errorf("journal : %s", out)

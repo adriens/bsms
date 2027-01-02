@@ -17,7 +17,7 @@ func eventsHelp() string {
 	b.WriteString("Événements (--name) :\n")
 	for _, name := range eventNames {
 		k := eventKinds[name]
-		fmt.Fprintf(&b, "  %-22s %s %s\n", name, padRight(k.Symbol+" "+k.Label, 24), k.Level)
+		fmt.Fprintf(&b, "  %-22s %s %s\n", name, padRight(k.Symbol+" "+eventTitle(name), 24), k.Level)
 	}
 	b.WriteString("\nOrigines (--source) : " + strings.Join(eventSources, ", ") +
 		" (backfill : issues reprises à la mise à jour)\n")

@@ -232,3 +232,28 @@ func restartWireplumber(ctx context.Context) error {
 	}
 	return err
 }
+
+// enableServeUnit starts bsms serve now and at each login (bsms setup
+// --service), at user level only.
+func enableServeUnit(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "enable", "--now", setupServeUnit).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+	}
+	return err
+}
+
+// enableLinger keeps the user's systemd manager running without a session,
+// from boot on (loginctl enable-linger, allowed to oneself by polkit on most
+// distributions).
+func enableLinger(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "loginctl", "enable-linger").CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+	}
+	return err
+}

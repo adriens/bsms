@@ -1553,7 +1553,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 5,
-            "description": "0 sans service."
+            "description": "Indicateur HFP brut : 0 sans service ; sur Android, barres du téléphone (0 à 4) + 1. Les affichages montrent les barres sur 4."
           },
           "roaming": {
             "type": "boolean",

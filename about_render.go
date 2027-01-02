@@ -340,7 +340,7 @@ func networkRow(n networkInfo, now time.Time) string {
 	if st.Roaming {
 		roaming = "itinérance"
 	}
-	return dot(st.Operator, signalBars(st.Signal)+" "+strconv.Itoa(st.Signal)+"/5", roaming, age)
+	return dot(st.Operator, signalText(st.Signal), roaming, age)
 }
 
 var (

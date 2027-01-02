@@ -6,7 +6,10 @@ Documentation=https://github.com/adriens/bsms
 # BSMS_DEVICE=AA:BB:CC:DD:EE:FF (adresse du téléphone) dans ce fichier.
 EnvironmentFile=-%h/.config/bsms/serve.env
 ExecStart=/usr/bin/bsms serve --json
-Restart=on-failure
+Restart=always
+RestartSec=5s
+# 2 : erreur d'usage ou de configuration, inutile de relancer en boucle.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=default.target

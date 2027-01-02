@@ -26,7 +26,7 @@ func TestEventsCmd(t *testing.T) {
 
 	out := e.mustRun(f, nil, "events")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 6 || !strings.Contains(lines[0], "annulé") || !strings.Contains(lines[5], "mis en file") {
+	if len(lines) != 6 || !strings.Contains(lines[0], "Annulé") || !strings.Contains(lines[5], "Mis en file") {
 		t.Fatalf("plus récents d'abord :\n%s", out)
 	}
 	if !strings.Contains(out, "serve") || !strings.Contains(out, "#1 → #3") || strings.Contains(out, "687000") {

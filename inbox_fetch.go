@@ -39,6 +39,12 @@ type fetcher struct {
 	// maxNew and maxTime bound the fetch; 0 means inboxMaxNew, inboxMaxTime.
 	maxNew  int
 	maxTime time.Duration
+	// imported stores silently (bsms import phone, 032): received SMS read,
+	// no event, no mesh, no inbox.file; maxSeen (0: inboxMaxSeen) bounds
+	// each listing and progress, if set, follows the import.
+	imported bool
+	maxSeen  int
+	progress func(folder string, res fetchResult)
 }
 
 // fetchResult is the outcome of a fetch (data-model.md, Relève); never a
@@ -55,7 +61,17 @@ type fetchResult struct {
 	oldest time.Duration
 	// FileError is the first failure to write inbox.file, if any (research R5).
 	FileError string `json:"-"`
+	// Sent counts the SMS of the phone's sent folder stored in phone_sent,
+	// Matched those found to be SMS of bsms (032); SentLate and sentOldest
+	// are Late and oldest for them.
+	Sent       int `json:"sent"`
+	Matched    int `json:"matched"`
+	SentLate   int `json:"-"`
+	sentOldest time.Duration
 }
+
+// stored is the number of SMS processed by a fetch, for its bounds.
+func (r fetchResult) stored() int { return r.New + r.Sent + r.Matched }
 
 // journal is the store whose committed events go to f.log, if set.
 func (f fetcher) journal() *store {
@@ -70,10 +86,11 @@ func (f fetcher) journal() *store {
 func (f fetcher) record(e event) { f.journal().record(e) }
 
 // start is the first reception date to list: the later of inbox.since (or
-// --since) and now − inbox.retention (research R5).
+// --since) and now − inbox.retention (research R5). An import ignores
+// inbox.since: it goes back to --since, or to the oldest SMS.
 func (f fetcher) start(c inboxConfig) time.Time {
 	since := c.Since
-	if !f.since.IsZero() {
+	if !f.since.IsZero() || f.imported {
 		since = f.since
 	}
 	if c.Retention > 0 {
@@ -127,19 +144,244 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 	defer s.Close()
 	stepf(f.verbose, "session MAP ouverte (relève)")
 
-	// Pages by date: Android lists only the 100 most recent messages and
-	// ignores the offsets past them. Each page ends at the oldest message
-	// of the previous one, included, so that messages of the same second
-	// are not lost; the handles already listed are skipped.
+	maxSeen := f.maxSeen
+	if maxSeen <= 0 {
+		maxSeen = inboxMaxSeen
+	}
+	entries, err := listFolder(ctx, f.step, s.Inbox, since, maxSeen)
+	if err != nil {
+		return res, err
+	}
+	stepf(f.verbose, "%d messages listés", len(entries))
+
+	maxNew, maxTime := f.maxNew, f.maxTime
+	if maxNew <= 0 {
+		maxNew = inboxMaxNew
+	}
+	if maxTime <= 0 {
+		maxTime = inboxMaxTime
+	}
+	began := time.Now()
+	full := func() bool {
+		return res.stored() >= maxNew || time.Since(began) >= maxTime || (f.yield != nil && f.yield())
+	}
+	file, err := getSetting(st.db, inboxFileS)
+	if err != nil {
+		return res, err
+	}
+	if f.imported {
+		file = ""
+	}
+	defer func() {
+		if f.imported {
+			return
+		}
+		if res.FileError != "" {
+			f.record(event{Event: "inbox_file_failed", Cause: res.FileError})
+		}
+		if res.New > 0 {
+			f.record(event{Event: "inbox_fetched", Count: res.New})
+		}
+		if res.Late > 0 {
+			f.record(event{Event: "inbox_late", Count: res.Late, Cause: "reçus plus de " +
+				ageText(c.LiveWindow) + " avant la relève ; le plus ancien il y a " + ageText(res.oldest)})
+		}
+		if res.SentLate > 0 {
+			f.record(event{Event: "phone_sent_late", Count: res.SentLate, Cause: "envoyés depuis le téléphone plus de " +
+				ageText(c.LiveWindow) + " avant la relève ; le plus ancien il y a " + ageText(res.sentOldest)})
+		}
+		if res.Restored > 0 {
+			f.record(event{Event: "inbox_unread_restored", Count: res.Restored})
+		}
+	}()
+	progress := func(folder string) {
+		if f.progress != nil && res.stored()%inboxPage == 0 {
+			f.progress(folder, res)
+		}
+	}
+	for _, e := range entries {
+		if e.Received.Before(since.Truncate(time.Second)) {
+			continue
+		}
+		res.Seen++
+		seen, err := st.inboxSeen(addr, e.Handle)
+		if err != nil {
+			return res, err
+		}
+		if seen {
+			continue
+		}
+		if !e.isSMS() {
+			res.Skipped++
+			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
+				return res, err
+			}
+			continue
+		}
+		if full() {
+			res.StoppedEarly = true
+			return res, nil
+		}
+		text, err := f.download(ctx, s, e, &res)
+		if err != nil {
+			return res, err
+		}
+		if strings.TrimSpace(text) == "" {
+			res.Skipped++
+			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
+				return res, err
+			}
+			continue
+		}
+		age := st.now().Sub(e.Received)
+		late := c.LiveWindow > 0 && age > c.LiveWindow
+		id, isNew, err := st.storeReceived(addr, e.Handle, e.Sender, e.Received, text, late, f.imported)
+		if err != nil {
+			return res, err
+		}
+		if isNew {
+			res.New++
+			stepf(f.verbose, "SMS reçu #%d enregistré", id)
+			progress("reçus")
+			if f.imported {
+				continue
+			}
+			if late {
+				res.Late++
+				res.oldest = max(res.oldest, age)
+				continue
+			}
+			if file != "" {
+				if err := st.appendInboxFile(file, id); err != nil && res.FileError == "" {
+					res.FileError = homeless(err.Error())
+				}
+			}
+		}
+	}
+	if st.schema < phoneSentSchema {
+		return res, nil
+	}
+	return res, f.fetchSent(ctx, s, addr, since, c, full, progress, &res)
+}
+
+// fetchSent reads the new SMS of the phone's sent folder (032, research
+// R7): each recipient of each SMS is matched with an SMS of bsms or stored
+// in phone_sent. They are not listed before inbox.since nor past the
+// retention of the finished SMS, which would erase them again.
+func (f fetcher) fetchSent(ctx context.Context, s session, addr string, since time.Time, c inboxConfig,
+	full func() bool, progress func(string), res *fetchResult) error {
+	st := f.journal()
+	if st.retention > 0 {
+		if limit := st.now().Add(-st.retention); since.Before(limit) {
+			since = limit
+		}
+	}
+	maxSeen := f.maxSeen
+	if maxSeen <= 0 {
+		maxSeen = inboxMaxSeen
+	}
+	entries, err := listFolder(ctx, f.step, s.Sent, since, maxSeen)
+	if err != nil {
+		return err
+	}
+	stepf(f.verbose, "%d messages envoyés listés", len(entries))
+	for _, e := range entries {
+		if e.Received.Before(since.Truncate(time.Second)) {
+			continue
+		}
+		seen, err := st.phoneSeen(addr, e.Handle)
+		if err != nil {
+			return err
+		}
+		if seen {
+			continue
+		}
+		to := recipients(e.Sender)
+		if !e.isSMS() || len(to) == 0 {
+			res.Skipped++
+			if err := st.markPhoneSeen(addr, e.Handle, e.Received); err != nil {
+				return err
+			}
+			continue
+		}
+		if full() {
+			res.StoppedEarly = true
+			return nil
+		}
+		text, err := f.download(ctx, s, e, res)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(text) == "" {
+			res.Skipped++
+			if err := st.markPhoneSeen(addr, e.Handle, e.Received); err != nil {
+				return err
+			}
+			continue
+		}
+		age := st.now().Sub(e.Received)
+		late := c.LiveWindow > 0 && age > c.LiveWindow
+		for _, number := range to {
+			outcome, err := st.saveSent(addr, e.Handle, number, e.Received, text, late, f.imported)
+			if err != nil {
+				return err
+			}
+			switch outcome {
+			case sentMatched:
+				res.Matched++
+			case sentNew:
+				res.Sent++
+				if late && !f.imported {
+					res.SentLate++
+					res.sentOldest = max(res.sentOldest, age)
+				}
+			default:
+				continue
+			}
+			progress("envoyés")
+		}
+	}
+	return nil
+}
+
+// download reads the text of a listed message; a message set unread again
+// is counted in res.
+func (f fetcher) download(ctx context.Context, s session, e inboxEntry, res *fetchResult) (string, error) {
+	stepCtx, cancel := context.WithTimeout(ctx, f.step)
+	text, restored, err := s.Message(stepCtx, e.Handle, !e.Read)
+	cancel()
+	if restored {
+		res.Restored++
+	}
+	switch {
+	case errors.Is(err, errRestoreUnread):
+		f.record(event{Event: "inbox_failed", Cause: causeOf(err)})
+	case err != nil:
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", err
+	}
+	return text, nil
+}
+
+// listFolder lists a folder of the phone from since, at most maxSeen
+// messages, oldest first. It pages by date: Android lists only the 100 most
+// recent messages and ignores the offsets past them. Each page ends at the
+// oldest message of the previous one, included, so that messages of the
+// same second are not lost; the handles already listed are skipped.
+func listFolder(ctx context.Context, step time.Duration,
+	list func(context.Context, time.Time, time.Time, int) ([]inboxEntry, error),
+	since time.Time, maxSeen int) ([]inboxEntry, error) {
 	var entries []inboxEntry
 	listed := map[string]bool{}
 	var until time.Time
-	for len(entries) < inboxMaxSeen {
-		stepCtx, cancel := context.WithTimeout(ctx, f.step)
-		page, err := s.Inbox(stepCtx, since, until, inboxPage)
+	for len(entries) < maxSeen {
+		stepCtx, cancel := context.WithTimeout(ctx, step)
+		page, err := list(stepCtx, since, until, inboxPage)
 		cancel()
 		if err != nil {
-			return res, err
+			return nil, err
 		}
 		added := 0
 		for _, e := range page {
@@ -160,102 +402,7 @@ func (f fetcher) run(ctx context.Context) (res fetchResult, err error) {
 	// Oldest first, so that an early stop leaves the most recent for later
 	// without a gap in the order of the ids.
 	slices.SortStableFunc(entries, func(a, b inboxEntry) int { return a.Received.Compare(b.Received) })
-	stepf(f.verbose, "%d messages listés", len(entries))
-
-	maxNew, maxTime := f.maxNew, f.maxTime
-	if maxNew <= 0 {
-		maxNew = inboxMaxNew
-	}
-	if maxTime <= 0 {
-		maxTime = inboxMaxTime
-	}
-	began := time.Now()
-	file, err := getSetting(st.db, inboxFileS)
-	if err != nil {
-		return res, err
-	}
-	defer func() {
-		if res.FileError != "" {
-			f.record(event{Event: "inbox_file_failed", Cause: res.FileError})
-		}
-		if res.New > 0 {
-			f.record(event{Event: "inbox_fetched", Count: res.New})
-		}
-		if res.Late > 0 {
-			f.record(event{Event: "inbox_late", Count: res.Late, Cause: "reçus plus de " +
-				ageText(c.LiveWindow) + " avant la relève ; le plus ancien il y a " + ageText(res.oldest)})
-		}
-		if res.Restored > 0 {
-			f.record(event{Event: "inbox_unread_restored", Count: res.Restored})
-		}
-	}()
-	for _, e := range entries {
-		if e.Received.Before(since.Truncate(time.Second)) {
-			continue
-		}
-		res.Seen++
-		seen, err := st.inboxSeen(addr, e.Handle)
-		if err != nil {
-			return res, err
-		}
-		if seen {
-			continue
-		}
-		if !e.isSMS() {
-			res.Skipped++
-			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
-				return res, err
-			}
-			continue
-		}
-		if res.New >= maxNew || time.Since(began) >= maxTime || (f.yield != nil && f.yield()) {
-			res.StoppedEarly = true
-			return res, nil
-		}
-		stepCtx, cancel := context.WithTimeout(ctx, f.step)
-		text, restored, err := s.Message(stepCtx, e.Handle, !e.Read)
-		cancel()
-		if restored {
-			res.Restored++
-		}
-		switch {
-		case errors.Is(err, errRestoreUnread):
-			f.record(event{Event: "inbox_failed", Cause: causeOf(err)})
-		case err != nil:
-			if ctx.Err() != nil {
-				return res, ctx.Err()
-			}
-			return res, err
-		}
-		if strings.TrimSpace(text) == "" {
-			res.Skipped++
-			if err := st.markInboxSeen(addr, e.Handle, e.Received); err != nil {
-				return res, err
-			}
-			continue
-		}
-		age := st.now().Sub(e.Received)
-		late := c.LiveWindow > 0 && age > c.LiveWindow
-		id, isNew, err := st.saveReceived(addr, e.Handle, e.Sender, e.Received, text, late)
-		if err != nil {
-			return res, err
-		}
-		if isNew {
-			res.New++
-			stepf(f.verbose, "SMS reçu #%d enregistré", id)
-			if late {
-				res.Late++
-				res.oldest = max(res.oldest, age)
-				continue
-			}
-			if file != "" {
-				if err := st.appendInboxFile(file, id); err != nil && res.FileError == "" {
-					res.FileError = homeless(err.Error())
-				}
-			}
-		}
-	}
-	return res, nil
+	return entries, nil
 }
 
 // inboxLockWait bounds serve's wait for the transfer lock: busy, the fetch

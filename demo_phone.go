@@ -36,11 +36,12 @@ type simPhone struct {
 	// outStart and outEnd delimit the next outage, [outStart, outEnd).
 	outStart, outEnd time.Time
 	inbox            mailbox
+	sent             mailbox // the SMS it accepted (032)
 }
 
 func newSimPhone(seed uint64, now func() time.Time) *simPhone {
 	p := &simPhone{rand: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), now: now,
-		minDelay: time.Second, maxDelay: 3 * time.Second}
+		minDelay: time.Second, maxDelay: 3 * time.Second, sent: mailbox{sent: true}}
 	// The first outage comes within the first minutes, so that a short demo
 	// shows it (SC-003).
 	p.outStart = now().Add(p.between(2*time.Minute, 3*time.Minute))
@@ -114,7 +115,7 @@ func (s simSession) Folders(context.Context) ([]string, error) {
 	return []string{"inbox", "outbox", "sent", "deleted"}, nil
 }
 
-func (s simSession) Send(ctx context.Context, _, _ string) error {
+func (s simSession) Send(ctx context.Context, number, text string) error {
 	p := s.p
 	p.mu.Lock()
 	d, r := p.between(p.minDelay, p.maxDelay), p.rand.Float64()
@@ -137,6 +138,9 @@ func (s simSession) Send(ctx context.Context, _, _ string) error {
 	case r < simRefused+simUnknown:
 		return errUnknown
 	}
+	p.mu.Lock()
+	p.sent.add(number, p.now(), "sms-gsm", text)
+	p.mu.Unlock()
 	return nil
 }
 
@@ -161,6 +165,18 @@ func (s simSession) Inbox(ctx context.Context, since, until time.Time, max int) 
 	return s.p.inbox.list(since, until, max), nil
 }
 
+func (s simSession) Sent(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.p.down() {
+		return nil, errSimOutage
+	}
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	return s.p.sent.list(since, until, max), nil
+}
+
 func (s simSession) Message(ctx context.Context, handle string, _ bool) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -168,6 +184,9 @@ func (s simSession) Message(ctx context.Context, handle string, _ bool) (string,
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
 	m := s.p.inbox.find(handle)
+	if m == nil {
+		m = s.p.sent.find(handle)
+	}
 	if m == nil {
 		return "", false, errNoMessage
 	}

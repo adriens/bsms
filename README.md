@@ -574,6 +574,7 @@ bsms queue list                    # en attente, dans l'ordre d'envoi
 bsms queue poll                    # envoie ce qui peut l'être, puis s'arrête
 bsms queue poll --watch            # en continu, jusqu'à Ctrl-C / SIGTERM
 bsms queue history --state sent --limit 5
+bsms queue history --origin all    # mêle les SMS envoyés depuis le téléphone (colonne ORIGINE)
 bsms queue cancel 12               # « 12 » ou « #12 »
 bsms queue priority 12 urgent
 bsms queue delete 12               # efface définitivement (voir plus bas)
@@ -701,7 +702,7 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
 
   | Vue | Une ligne par… |
   |---|---|
-  | `fact_message` | SMS reçu (`in`) ou envoyé (`out`) : état, priorité, segments, latence, origine, file, groupe, STOP |
+  | `fact_message` | SMS reçu (`in`) ou envoyé (`out`) : état, priorité, segments, latence, origine, file, groupe, STOP ; `sent_by` (`bsms` ou `phone`), `taken_utc` (entrée dans bsms), `imported` |
   | `fact_event` | entrée du journal (les logs) : source, niveau, nom, cause |
   | `fact_network` | relevé du téléphone : signal, batterie, service, itinérance, opérateur |
   | `fact_mesh` | paquet Meshtastic reçu ou envoyé (`batch` regroupe les parties) |
@@ -977,6 +978,30 @@ bsms inbox purge --older-than 90d   # efface de la base (ou --before 2026-12-01 
   s'arrête après 200 nouveaux SMS ou 60 s (`stopped_early` en JSON) ; la
   relancer reprend sans trou :
   `while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do :; done`.
+- **SMS envoyés depuis le téléphone** : chaque relève (`serve`, `inbox fetch`)
+  lit aussi le dossier « envoyés » du téléphone. Un SMS tapé sur le téléphone
+  est rangé une fois par destinataire (table `phone_sent`, événement
+  `phone_sent`, mesure `bsms_phone_sent_total`) ; un SMS déjà envoyé par bsms
+  est reconnu (même numéro, même texte, à 10 minutes près) et n'est pas compté
+  deux fois. Les MMS et SMS vides sont ignorés. Au-delà de `inbox.live_window`,
+  un seul événement `phone_sent_late` les résume. Ils suivent la rétention des
+  SMS terminés (`retention`). `bsms queue history --origin phone` (ou `all`) les
+  liste ; `/metrics` et le tableau de bord ne comptent que les envois de bsms.
+- **Importer tout l'historique du téléphone** : `bsms import phone` range les
+  SMS reçus et envoyés, avec leur vraie date, **sans rien déclencher** (reçus
+  marqués lus, ni notification, ni mesh, ni `inbox.file`, ni compteur) ; un seul
+  événement `history_imported` le résume. Les demandes STOP trouvées sont
+  listées, jamais appliquées. `--since 100d` limite la profondeur ;
+  `inbox.retention` et `retention` la bornent aussi. Relancer n'ajoute que ce
+  qui manque (reprise après interruption, code 1). Refusé quand `serve` tourne
+  et sur une base de démo.
+
+  ```bash
+  bsms import phone                  # tout l'historique, progression sur stderr
+  bsms import phone --since 100d --json
+  # {"since":"100d","received":812,"sent":240,"matched":31,"skipped":4,"stops":[…]}
+  ```
+
 - **`--watch`** relève toutes les `--interval` (de 10s à 1h, `inbox.interval`
   par défaut) et affiche `15:04  expéditeur  texte` ; en `--json`, une ligne
   JSON par SMS. Une erreur (téléphone hors de portée) est signalée sur stderr et
@@ -1383,7 +1408,8 @@ personnelle : Prometheus, VictoriaMetrics ou Grafana les lisent directement.
 | Mesure Prometheus | Type | Sens |
 |-------------------|------|------|
 | `bsms_sms_finished_total` | compteur | SMS terminés, par file, état et priorité |
-| `bsms_inbox_received_total` | compteur | SMS reçus enregistrés |
+| `bsms_inbox_received_total` | compteur | SMS reçus enregistrés (hors import) |
+| `bsms_phone_sent_total` | compteur | SMS envoyés depuis le téléphone lui-même, relevés par bsms (hors import) |
 | `bsms_sms_queued` | jauge | SMS en attente ou en cours d'envoi |
 | `bsms_sms_dlq` | jauge | SMS en DLQ, par état |
 | `bsms_sender_retry_in_seconds` | jauge | délai avant le prochain essai de connexion au téléphone (0 : connecté) |

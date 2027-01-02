@@ -159,9 +159,13 @@ Un SMS reçu plus de `inbox.live_window` (24h par défaut, 0 = toujours) avant s
 rangé sans rien déclencher (ni `sms_received`, ni fichier, ni transfert mesh) ; l'événement
 `inbox_late` les résume. L'import d'historique est donc silencieux.
 
-Importer l'historique (lus compris, sans doublon) : une relève s'arrête après 200 nouveaux
-SMS ou 60 s ; la relancer tant que `stopped_early` vaut `true` (reprise sans trou).
-Refusé quand `bsms serve` tourne : demander à l'utilisateur de l'arrêter le temps de l'import.
+Importer tout l'historique du téléphone (reçus et envoyés, vraie date, sans doublon ni
+déclenchement) : `bsms import phone --json` (`--since 100d` pour limiter) →
+`{"since","received","sent","matched","skipped","stops":[{"number","received_at"}]}`. Les STOP
+importés ne sont jamais appliqués : les signaler à l'utilisateur. Code 1 = interrompu, relancer
+reprend. Refusé quand `bsms serve` tourne : demander à l'utilisateur de l'arrêter le temps de l'import.
+Les relèves lisent aussi les SMS envoyés depuis le téléphone (`sent`, `matched` dans
+`inbox fetch --json`) ; `bsms queue history --origin phone|all --json` les liste (`origin`, `taken_at`).
 
 ```bash
 while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do :; done
@@ -190,7 +194,7 @@ Heures en UTC (`AAAA-MM-JJ HH:MM:SS`) : `datetime(at_utc, 'localtime')` pour l'h
 
 | Vue | Une ligne par… | Colonnes utiles |
 |---|---|---|
-| `fact_message` | SMS reçu (`in`) ou envoyé (`out`) | `at_utc`, `direction`, `correspondent_key`, `state`, `priority`, `segments`, `latency_s`, `origin`, `queue`, `group_name`, `stop_request`, `is_read`, `chars` |
+| `fact_message` | SMS reçu (`in`) ou envoyé (`out`) | `at_utc`, `direction`, `correspondent_key`, `state`, `priority`, `segments`, `latency_s`, `origin`, `queue`, `group_name`, `stop_request`, `is_read`, `chars`, `sent_by` (`bsms`/`phone`), `taken_utc`, `imported` |
 | `fact_event` | entrée du journal (logs) | `at_utc`, `source`, `name`, `level`, `cause`, `queue`, `channel`, `node` |
 | `fact_network` | relevé du téléphone | `at_utc`, `signal`, `battery`, `service`, `roaming`, `operator` |
 | `fact_mesh` | paquet Meshtastic | `at_utc`, `direction`, `mode`, `channel`, `node`, `state`, `batch`, `acked` |

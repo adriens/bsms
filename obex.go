@@ -138,7 +138,7 @@ type mapSession struct {
 	bus     *dbus.Conn
 	path    dbus.ObjectPath
 	verbose io.Writer
-	inInbox bool // the current folder is telecom/msg/inbox
+	folder  string // current folder under telecom/msg: inbox, sent, or none
 }
 
 // errRestoreUnread: a message read by its download could not be set unread
@@ -301,16 +301,29 @@ func parseMAPTime(s string) (time.Time, error) {
 // Inbox lists the inbox (research R1): the listing never changes the read
 // state of the messages.
 func (s *mapSession) Inbox(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
-	if !s.inInbox {
-		if err := s.call(ctx, "SetFolder", "inbox").Err; err != nil {
-			stepf(s.verbose, "dossier inbox : %v", err)
+	return s.list(ctx, "inbox", since, until, max)
+}
+
+// Sent lists the sent folder (032, research R1), read only.
+func (s *mapSession) Sent(ctx context.Context, since, until time.Time, max int) ([]inboxEntry, error) {
+	return s.list(ctx, "sent", since, until, max)
+}
+
+func (s *mapSession) list(ctx context.Context, folder string, since, until time.Time, max int) ([]inboxEntry, error) {
+	if s.folder != folder {
+		if err := s.call(ctx, "SetFolder", "/telecom/msg/"+folder).Err; err != nil {
+			stepf(s.verbose, "dossier %s : %v", folder, err)
 			return nil, errInboxAccess
 		}
-		s.inInbox = true
+		s.folder = folder
+	}
+	fields := []string{"timestamp", "sender-address", "sender", "type", "read", "size"}
+	if folder == "sent" {
+		fields = []string{"timestamp", "recipient-address", "recipient", "type", "size"}
 	}
 	filter := map[string]dbus.Variant{
 		"MaxCount": dbus.MakeVariant(uint16(max)),
-		"Fields":   dbus.MakeVariant([]string{"timestamp", "sender-address", "sender", "type", "read", "size"}),
+		"Fields":   dbus.MakeVariant(fields),
 	}
 	if !since.IsZero() {
 		filter["PeriodBegin"] = dbus.MakeVariant(since.Local().Format(mapTimeLayout))
@@ -326,13 +339,17 @@ func (s *mapSession) Inbox(ctx context.Context, since, until time.Time, max int)
 		stepf(s.verbose, "liste des messages : %v", err)
 		return nil, errInboxAccess
 	}
+	address, name := "SenderAddress", "Sender"
+	if folder == "sent" {
+		address, name = "RecipientAddress", "Recipient"
+	}
 	entries := make([]inboxEntry, 0, len(listing))
 	for path, props := range listing {
 		e := inboxEntry{}
 		_, e.Handle, _ = strings.Cut(strings.TrimPrefix(string(path), string(s.path)), "/message")
-		e.Sender, _ = props["SenderAddress"].Value().(string)
+		e.Sender, _ = props[address].Value().(string)
 		if e.Sender == "" {
-			e.Sender, _ = props["Sender"].Value().(string)
+			e.Sender, _ = props[name].Value().(string)
 		}
 		e.Type, _ = props["Type"].Value().(string)
 		e.Read, _ = props["Read"].Value().(bool)

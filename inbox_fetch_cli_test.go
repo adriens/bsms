@@ -31,7 +31,7 @@ func TestInboxFetch(t *testing.T) {
 	out := e.mustRun(f, nil, "inbox", "fetch", "--since", "7d", "--json")
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc["new"] != 0.0 || doc["seen"] != 3.0 ||
-		doc["stopped_early"] != false || len(doc) != 3 {
+		doc["stopped_early"] != false || len(doc) != 5 {
 		t.Fatalf("JSON %q", out)
 	}
 	if err := e.open().setSetting(inboxRetention, "30d"); err != nil {

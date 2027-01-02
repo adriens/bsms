@@ -260,7 +260,7 @@ func TestMetricsEndpoint(t *testing.T) {
 	if strings.Contains(body, "687000") || strings.Contains(body, "texte") {
 		t.Errorf("donnée personnelle :\n%s", body)
 	}
-	if strings.Contains(body, "bsms_phone_") {
+	if strings.Contains(strings.ReplaceAll(body, "bsms_phone_sent_total", ""), "bsms_phone_") {
 		t.Errorf("téléphone sans relevé publié :\n%s", body)
 	}
 

@@ -1,6 +1,6 @@
 ---
 name: bsms
-description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, ou diagnostiquer bsms.
+description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, diagnostiquer bsms, ou répondre à une question sur l'historique (qui, combien, quand) en SQL.
 ---
 
 # bsms : SMS depuis Linux
@@ -108,35 +108,76 @@ Refusé quand `bsms serve` tourne : demander à l'utilisateur de l'arrêter le t
 while bsms inbox fetch --since 365d --json | jq -e .stopped_early >/dev/null; do :; done
 ```
 
-## Reporting avec DuckDB
+## Reporting : questions sur l'historique
 
-Pour des agrégats (volumes, correspondants, horaires), lire la base avec DuckDB, en
-lecture seule, sans copie (`brew install duckdb`). Chemin de la base :
-`bsms about --json | jq -r .database.path`. Dates en UTC (texte ISO 8601) : les convertir
-dans le fuseau de l'utilisateur. **Ne montrer que des agrégats** : ni texte de SMS, ni
-numéro hors carnet (règle 3).
+Pour toute question d'historique (« à qui ai-je le plus écrit en 2026 ? », « combien de
+SMS par mois ? », « quels avertissements cette semaine ? ») : **une seule requête SQL**,
+en lecture seule, sur les **vues de reporting**. Jamais de script ni de code. Ne montrer
+que des agrégats (règle 3).
 
-```sql
-INSTALL sqlite; LOAD sqlite;
-ATTACH '/chemin/bsms.db' AS bsms (TYPE sqlite, READ_ONLY);
-SET TimeZone = 'Pacific/Noumea';
-CREATE MACRO bts(s) AS strptime(left(s, 26), '%Y-%m-%dT%H:%M:%S.%f')::TIMESTAMP AT TIME ZONE 'UTC';
--- SMS reçus par mois
-SELECT strftime(bts(received_at), '%Y-%m') AS mois, count(*) FROM bsms.inbox GROUP BY 1 ORDER BY 1;
--- Reçus par jour de la semaine et tranche de 4 h
-PIVOT (SELECT isodow(bts(received_at)) AS jour, (hour(bts(received_at)) // 4 * 4) AS h FROM bsms.inbox)
-  ON h USING count(*) GROUP BY jour ORDER BY jour;
--- Expéditeurs : carnet, inconnus, services (alphanumériques)
-SELECT CASE WHEN c.id IS NOT NULL THEN 'contact' WHEN NOT regexp_matches(i.sender, '^\+?[0-9]+$')
-  THEN 'service' ELSE 'inconnu' END AS type, count(*) AS sms, count(DISTINCT i.sender) AS expéditeurs
-FROM bsms.inbox i LEFT JOIN bsms.contact c ON c.number = coalesce(i.number, i.sender) GROUP BY 1;
--- Envois : état, segments facturés, latence médiane
-SELECT state, count(*), sum(segments), median(epoch(bts(finished_at) - bts(enqueued_at)))
-FROM bsms.sms GROUP BY 1;
+```bash
+sqlite3 -readonly "$(bsms about --json | jq -r .database.path)" "<requête>"   # brew install sqlite si absent
 ```
 
-Tables utiles : `inbox` (reçus), `sms` (envoyés : `state`, `segments`, `alias`, `group_name`),
-`contact` (`alias`, `display_name`, `organization`), `event` (journal : `name`, `level`, `at`).
+Heures en UTC (`AAAA-MM-JJ HH:MM:SS`) : `datetime(at_utc, 'localtime')` pour l'heure locale.
+
+| Vue | Une ligne par… | Colonnes utiles |
+|---|---|---|
+| `fact_message` | SMS reçu (`in`) ou envoyé (`out`) | `at_utc`, `direction`, `correspondent_key`, `state`, `priority`, `segments`, `latency_s`, `origin`, `queue`, `group_name`, `stop_request`, `is_read`, `chars` |
+| `fact_event` | entrée du journal (logs) | `at_utc`, `source`, `name`, `level`, `cause`, `queue`, `channel`, `node` |
+| `fact_network` | relevé du téléphone | `at_utc`, `signal`, `battery`, `service`, `roaming`, `operator` |
+| `fact_mesh` | paquet Meshtastic | `at_utc`, `direction`, `mode`, `channel`, `node`, `state`, `batch`, `acked` |
+| `dim_correspondent` | numéro ou expéditeur | `correspondent_key`, `kind` (`contact`, `alphanumeric`, `short_code`, `unknown`), `name`, `organization`, `groups` |
+| `dim_contact`, `dim_group`, `dim_queue` | contact, groupe, file | `opt_out`, `organization`, `language` ; `members`, `opted_out` |
+| `dim_mesh_node`, `dim_mesh_channel`, `dim_mesh_trust`, `bridge_mesh_right` | nœud, canal, confiance, droit | |
+| `bridge_group` | correspondant dans un groupe | `correspondent_key`, `group_name` |
+
+`out` ne compte que les SMS envoyés **par bsms**, pas ceux tapés sur le téléphone : le dire
+dans la réponse.
+
+Questions fréquentes :
+
+```sql
+-- À qui ai-je le plus écrit en 2026 ?
+SELECT d.name, count(*) AS sms FROM fact_message m JOIN dim_correspondent d USING (correspondent_key)
+WHERE m.direction = 'out' AND m.at_utc >= '2026-01-01' AND m.at_utc < '2027-01-01'
+GROUP BY m.correspondent_key ORDER BY sms DESC LIMIT 5;
+-- Qui m'écrit le plus (30 derniers jours) ?
+SELECT coalesce(d.name, d.kind) AS qui, count(*) AS sms FROM fact_message m JOIN dim_correspondent d USING (correspondent_key)
+WHERE m.direction = 'in' AND m.at_utc >= datetime('now', '-30 days') GROUP BY m.correspondent_key ORDER BY sms DESC LIMIT 10;
+-- Volume par mois et par sens
+SELECT strftime('%Y-%m', at_utc, 'localtime') AS mois, direction, count(*) FROM fact_message GROUP BY 1, 2 ORDER BY 1;
+-- Jours (0 = dimanche) et heures les plus chargés
+SELECT strftime('%w', at_utc, 'localtime') AS jour, strftime('%H', at_utc, 'localtime') AS heure, count(*) AS sms
+FROM fact_message GROUP BY 1, 2 ORDER BY sms DESC LIMIT 5;
+-- Reçus : contacts, services, inconnus
+SELECT d.kind, count(*) AS sms, count(DISTINCT m.correspondent_key) AS correspondants
+FROM fact_message m JOIN dim_correspondent d USING (correspondent_key) WHERE direction = 'in' GROUP BY 1;
+-- Envois : état, origine, segments facturés, latence
+SELECT state, origin, count(*) AS sms, sum(segments) AS segments, round(avg(latency_s), 1) AS latence_s
+FROM fact_message WHERE direction = 'out' GROUP BY 1, 2;
+-- Taux de réussite des envois terminés
+SELECT round(100.0 * sum(state = 'sent') / nullif(sum(state IN ('sent', 'rejected', 'unknown', 'expired')), 0), 1)
+FROM fact_message WHERE direction = 'out';
+-- Logs : avertissements et erreurs par jour
+SELECT date(at_utc, 'localtime') AS jour, level, name, count(*) FROM fact_event WHERE level <> 'info'
+GROUP BY 1, 2, 3 ORDER BY 1 DESC LIMIT 20;
+-- Réseau : signal et batterie par jour
+SELECT date(at_utc, 'localtime') AS jour, min(signal), round(avg(signal), 1), min(battery), sum(NOT service) AS sans_service
+FROM fact_network GROUP BY 1 ORDER BY 1 DESC LIMIT 7;
+-- Meshtastic : paquets et messages par état
+SELECT direction, mode, state, count(*) AS paquets, count(DISTINCT batch) AS messages FROM fact_mesh GROUP BY 1, 2, 3;
+-- Groupes : membres et STOP
+SELECT group_name, members, opted_out FROM dim_group;
+```
+
+**Tableau de bord interactif : Rill** (recommandé, à proposer à l'utilisateur) :
+`brew install rilldata/tap/rill`, puis `rill start --no-open --pull-env=false <projet>`
+(http://localhost:9009). Son MCP, servi par `rill start`, se déclare ainsi :
+`{"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}`.
+Rill et DuckDB lisent la base avec `ATTACH '<base>' AS bsms (TYPE sqlite, READ_ONLY)` ;
+pour `fact_message` et `fact_mesh`, passer par `sqlite_query('bsms', 'SELECT … FROM fact_message')`
+(colonnes rendues en texte : les convertir).
 
 ## Contacts et groupes
 

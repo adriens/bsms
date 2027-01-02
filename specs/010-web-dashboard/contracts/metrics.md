@@ -21,10 +21,15 @@ et ne portent jamais de numéro, d'alias, de nom, de texte ni d'identifiant clie
 | `bsms.sms.dlq` | gauge | `{sms}` | queue, state | SMS en DLQ maintenant (`rejected`, `unknown`, `expired`) |
 | `bsms.sender.retry_in` | gauge | `s` | queue | délai avant le prochain essai de connexion, 0 sinon |
 | `bsms.inbox.received` | counter | `{sms}` | — | SMS reçus enregistrés (#81) |
+| `bsms.backup.last_timestamp` | gauge | `s` | — | date Unix de la dernière sauvegarde du dossier des sauvegardes, 0 sans sauvegarde |
+| `bsms.backup.files` | gauge | `{file}` | — | sauvegardes de la base dans ce dossier |
+| `bsms.backup.keep` | gauge | `{file}` | — | limite de la rotation (`backup.keep`), 0 = toutes |
+| `bsms.backup.size` | gauge | `By` | — | taille totale de ces sauvegardes |
+| `bsms.db.size` | gauge | `By` | — | taille de la base, WAL compris |
 
 ## Export Prometheus (`GET /metrics`, #81)
 
-Nom Prometheus = nom OTel avec `.` → `_`, suffixe `_seconds` pour l'unité `s`, `_total` pour
+Nom Prometheus = nom OTel avec `.` → `_`, suffixe `_seconds` pour l'unité `s`, `_bytes` pour `By`, `_total` pour
 un compteur ; attributs → labels (`bsms_queue`, `bsms_sms_state`, `bsms_sms_priority`).
 Les compteurs viennent de la table `metric_total`, tenue par des triggers SQLite (fin d'un SMS,
 réception) : monotones malgré les purges et les redémarrages. Toutes les combinaisons état ×

@@ -1258,6 +1258,11 @@ personnelle : Prometheus, VictoriaMetrics ou Grafana les lisent directement.
 | `bsms_sms_queued` | jauge | SMS en attente ou en cours d'envoi |
 | `bsms_sms_dlq` | jauge | SMS en DLQ, par état |
 | `bsms_sender_retry_in_seconds` | jauge | délai avant le prochain essai de connexion au téléphone (0 : connecté) |
+| `bsms_backup_last_timestamp_seconds` | jauge | date Unix de la dernière sauvegarde du dossier des sauvegardes (0 : aucune) |
+| `bsms_backup_files` | jauge | sauvegardes dans ce dossier |
+| `bsms_backup_keep` | jauge | sauvegardes gardées par la rotation (`backup.keep`, 0 = toutes) |
+| `bsms_backup_size_bytes` | jauge | taille totale de ces sauvegardes |
+| `bsms_db_size_bytes` | jauge | taille de la base, fichier `-wal` compris |
 
 Les compteurs sont tenus dans la base par des triggers SQLite : ils comptent
 les SMS de tous les processus (`serve`, `bsms send`, API) et ne baissent ni
@@ -1280,7 +1285,11 @@ victoria-metrics-prod -promscrape.config=scrape.yml
 
 Alertes utiles : `bsms_sender_retry_in_seconds > 0` pendant 10 min (téléphone
 injoignable), `increase(bsms_sms_finished_total{bsms_sms_state!="sent"}[1h]) > 0`,
-`sum(bsms_sms_queued) > 50`.
+`sum(bsms_sms_queued) > 50`, `time() - bsms_backup_last_timestamp_seconds > 86400`
+(pas de sauvegarde depuis 24 h), `bsms_backup_keep > 0 and bsms_backup_files >
+bsms_backup_keep` (rotation en panne), `delta(bsms_db_size_bytes[1h]) > 100e6`
+(base ou WAL qui enfle). Seules les copies du dossier des sauvegardes
+(`bsms backup` sans argument) sont comptées, pas celles faites ailleurs.
 
 ### Accueil et tableau de bord
 

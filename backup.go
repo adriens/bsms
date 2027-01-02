@@ -168,11 +168,30 @@ func (st *store) rotateBackups(dir string) ([]string, error) {
 	if err != nil || keep == 0 {
 		return removed, err
 	}
-	entries, err := os.ReadDir(dir)
+	names, err := listBackups(dir, st.path)
 	if err != nil {
 		return removed, err
 	}
-	re := regexp.MustCompile(`^` + regexp.QuoteMeta(backupStem(st.path)) + `-\d{8}-\d{6}(-[a-z0-9-]+)?\.db$`)
+	for _, name := range names[:max(len(names)-keep, 0)] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return removed, fmt.Errorf("rotation des sauvegardes : %w", err)
+		}
+		removed = append(removed, name)
+	}
+	return removed, nil
+}
+
+// listBackups returns the dated copies in dir of the database at path,
+// oldest first; a missing dir has none.
+func listBackups(dir, path string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	re := regexp.MustCompile(`^` + regexp.QuoteMeta(backupStem(path)) + `-\d{8}-\d{6}(-[a-z0-9-]+)?\.db$`)
 	var names []string
 	for _, e := range entries {
 		if e.Type().IsRegular() && re.MatchString(e.Name()) {
@@ -184,13 +203,7 @@ func (st *store) rotateBackups(dir string) ([]string, error) {
 	slices.SortFunc(names, func(x, y string) int {
 		return strings.Compare(strings.TrimSuffix(x, ".db"), strings.TrimSuffix(y, ".db"))
 	})
-	for _, name := range names[:max(len(names)-keep, 0)] {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil {
-			return removed, fmt.Errorf("rotation des sauvegardes : %w", err)
-		}
-		removed = append(removed, name)
-	}
-	return removed, nil
+	return names, nil
 }
 
 // backupBeforeMigration copies an existing database before its schema

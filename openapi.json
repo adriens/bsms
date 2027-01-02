@@ -808,7 +808,7 @@
     "/metrics": {
       "get": {
         "summary": "Mesures au format Prometheus",
-        "description": "Compteurs et jauges de bsms au format texte Prometheus (0.0.4), pour Prometheus, VictoriaMetrics ou Grafana : SMS terminés (`bsms_sms_finished_total`, monotone, même après une purge), SMS reçus (`bsms_inbox_received_total`), SMS actifs (`bsms_sms_queued`), DLQ (`bsms_sms_dlq`) et délai avant le prochain essai de connexion (`bsms_sender_retry_in_seconds`). Jamais de numéro, de nom ni de texte.",
+        "description": "Compteurs et jauges de bsms au format texte Prometheus (0.0.4), pour Prometheus, VictoriaMetrics ou Grafana : SMS terminés (`bsms_sms_finished_total`, monotone, même après une purge), SMS reçus (`bsms_inbox_received_total`), SMS actifs (`bsms_sms_queued`), DLQ (`bsms_sms_dlq`) délai avant le prochain essai de connexion (`bsms_sender_retry_in_seconds`), sauvegardes (`bsms_backup_last_timestamp_seconds`, `bsms_backup_files`, `bsms_backup_keep`, `bsms_backup_size_bytes`) et taille de la base (`bsms_db_size_bytes`). Jamais de numéro, de nom ni de texte.",
         "operationId": "metrics",
         "tags": [
           "santé"

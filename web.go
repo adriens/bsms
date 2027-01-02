@@ -298,10 +298,10 @@ func (s *apiServer) dashboardData(period string, now time.Time) (dashboardData, 
 	if err != nil {
 		return dashboardData{}, a, err
 	}
-	d := dashboardData{Period: a.Period, State: s.serviceState()}
+	d := dashboardData{Period: a.Period.Name, State: s.serviceState()}
 	d.Label = d.State.Label(time.Now())
 	for _, p := range []periodLink{{period24h, "24 heures", false}, {period7d, "7 jours", false}} {
-		p.Current = p.Value == a.Period
+		p.Current = p.Value == a.Period.Name
 		d.Periods = append(d.Periods, p)
 	}
 	finished := func(label, class, state string) card {
@@ -381,7 +381,7 @@ var weekdays = []string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."}
 func bars(a activity, loc *time.Location) ([]bar, bool) {
 	top := 0
 	for _, b := range a.Buckets {
-		top = max(top, b.Sent+b.Failed+b.Expired)
+		top = max(top, b.Sent+b.Failed()+b.Expired)
 	}
 	w := chartW / float64(len(a.Buckets))
 	scale := 0.0
@@ -391,26 +391,36 @@ func bars(a activity, loc *time.Location) ([]bar, bool) {
 	bs := make([]bar, len(a.Buckets))
 	for i, b := range a.Buckets {
 		start := b.Start.In(loc)
-		x := bar{X: float64(i)*w + 1, W: w - 2, Sent: b.Sent, Failed: b.Failed, Expired: b.Expired}
+		x := bar{X: float64(i)*w + 1, W: w - 2, Sent: b.Sent, Failed: b.Failed(), Expired: b.Expired}
 		y := chartH - 20
 		x.SentH = float64(b.Sent) * scale
 		x.SentY = y - x.SentH
-		x.FailH = float64(b.Failed) * scale
+		x.FailH = float64(b.Failed()) * scale
 		x.FailY = x.SentY - x.FailH
 		x.ExpH = float64(b.Expired) * scale
 		x.ExpY = x.FailY - x.ExpH
-		if a.Period == period7d {
+		end := start.Add(a.Period.Step)
+		switch {
+		case a.Period.Step >= 6*time.Hour:
 			x.Tick = weekdays[start.Weekday()] + " " + start.Format("02")
-			x.Title = start.Format("02/01")
-			x.TickShown = 1
-		} else {
+			x.Title = start.Format("02/01 15h") + "–" + end.Format("15h")
+			if start.Hour() < 6 {
+				x.TickShown = 1
+			}
+		case a.Period.Step == time.Hour:
 			x.Tick = start.Format("15") + "h"
-			x.Title = start.Format("02/01 15h") + "–" + start.Add(time.Hour).Format("15h")
+			x.Title = start.Format("02/01 15h") + "–" + end.Format("15h")
 			if start.Hour()%6 == 0 {
 				x.TickShown = 1
 			}
+		default:
+			x.Tick = start.Format("15:04")
+			x.Title = start.Format("02/01 15:04") + "–" + end.Format("15:04")
+			if i%(a.Period.Count/5) == 0 {
+				x.TickShown = 1
+			}
 		}
-		x.Title += fmt.Sprintf(" : %d envoyés, %d en échec, %d expirés", b.Sent, b.Failed, b.Expired)
+		x.Title += fmt.Sprintf(" : %d envoyés, %d en échec, %d expirés", b.Sent, b.Failed(), b.Expired)
 		bs[i] = x
 	}
 	return bs, top == 0
@@ -454,7 +464,7 @@ func (s *apiServer) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prefersJSON(r) {
-		doc := dashboardJSON{Version: d.State.Version, Queue: s.st.queue, Period: a.Period,
+		doc := dashboardJSON{Version: d.State.Version, Queue: s.st.queue, Period: a.Period.Name,
 			From: instant{a.From}, To: instant{a.To},
 			Sender: senderJSON{Phase: d.State.Phase, Poll: d.State.Poll},
 			Queued: map[string]int{statePending: a.Pending, stateSending: a.Sending},

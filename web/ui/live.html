@@ -7,7 +7,7 @@
 <section>
 <h2>Activité</h2>
 {{if .Empty}}<p class="empty">Aucune activité sur la période.</p>{{end}}
-<svg class="chart" viewBox="0 0 720 160" role="img" aria-label="SMS terminés par {{if eq .Period "7d"}}jour{{else}}heure{{end}}">
+<svg class="chart" viewBox="0 0 720 160" role="img" aria-label="SMS terminés par intervalle">
 <line class="axis" x1="0" y1="140" x2="720" y2="140"/>
 {{range .Bars}}<g><title>{{.Title}}</title>
 <rect class="bar-sent" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .SentY}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .SentH}}"/>

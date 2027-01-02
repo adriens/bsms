@@ -91,12 +91,12 @@ func TestActivity24h(t *testing.T) {
 		if b.Start.Minute() != 0 || (i > 0 && b.Start.Sub(a.Buckets[i-1].Start) != time.Hour) {
 			t.Errorf("tranche %d : %v", i, b.Start)
 		}
-		sum += b.Sent + b.Failed + b.Expired
+		sum += b.Sent + b.Failed() + b.Expired
 	}
 	if got := a.Buckets[23].Start; got.Hour() != 9 || got.Location().String() != "Pacific/Noumea" {
 		t.Errorf("dernière tranche %v", got)
 	}
-	if sum != 15 || a.Buckets[23].Failed != 2 || a.Buckets[0].Expired != 1 || !a.From.Equal(a.Buckets[0].Start) {
+	if sum != 15 || a.Buckets[23].Failed() != 2 || a.Buckets[0].Expired != 1 || !a.From.Equal(a.Buckets[0].Start) {
 		t.Errorf("histogramme : total %d, dernière tranche %+v", sum, a.Buckets[23])
 	}
 }
@@ -116,7 +116,7 @@ func TestActivityRetention(t *testing.T) {
 		t.Errorf("écart attendu absent : %v %v", a.Previous, a.Delta)
 	}
 	for _, b := range a.Buckets {
-		if b.Sent+b.Failed+b.Expired != 0 {
+		if b.Sent+b.Failed()+b.Expired != 0 {
 			t.Errorf("tranche non vide sur base vide : %+v", b)
 		}
 	}
@@ -134,19 +134,19 @@ func TestActivity7d(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(a.Buckets) != 7 || a.Finished[stateSent] != 1 || a.Delta[stateSent] != -1 {
+	if len(a.Buckets) != 28 || a.Finished[stateSent] != 1 || a.Delta[stateSent] != -1 {
 		t.Fatalf("%d tranches, %v, %v", len(a.Buckets), a.Finished, a.Delta)
 	}
 	for i, b := range a.Buckets {
-		if b.Start.Hour() != 0 || b.Start.Location() != loc {
+		if b.Start.Hour()%6 != 0 || b.Start.Minute() != 0 || b.Start.Location() != loc {
 			t.Errorf("tranche %d : %v", i, b.Start)
 		}
 	}
-	if a.Buckets[6].Start.Day() != 31 {
-		t.Errorf("dernier jour %v", a.Buckets[6].Start)
+	if last := a.Buckets[27].Start; last.Day() != 31 || last.Hour() != 6 {
+		t.Errorf("dernière tranche %v", last)
 	}
-	if b, _ := st.activity("abc", now, loc); b.Period != period24h {
-		t.Errorf("période inconnue → %q", b.Period)
+	if b, _ := st.activity("abc", now, loc); b.Period.Name != period24h {
+		t.Errorf("période inconnue → %q", b.Period.Name)
 	}
 }
 
@@ -289,5 +289,78 @@ func TestMigrationMetricTotals(t *testing.T) {
 	points, _ = st.totals()
 	if n := sumPoints(points, metricFinished, nil); n != 2 {
 		t.Errorf("total : %d", n)
+	}
+}
+
+// The five periods, their intervals aligned on the local wall clock, even
+// at +10:30 or across a change of daylight saving time, and a previous
+// period as long as the current one.
+func TestPeriods(t *testing.T) {
+	want := map[string]struct {
+		step  time.Duration
+		count int
+		label string
+	}{
+		"15m": {time.Minute, 15, "15 min"}, "1h": {time.Minute, 60, "1 h"}, "6h": {10 * time.Minute, 36, "6 h"},
+		"24h": {time.Hour, 24, "24 h"}, "7d": {6 * time.Hour, 28, "7 j"},
+	}
+	for name, w := range want {
+		if p := parsePeriod(name); p.Name != name || p.Step != w.step || p.Count != w.count || p.Label != w.label {
+			t.Errorf("%s : %+v", name, p)
+		}
+	}
+	if p := parsePeriod("xyz"); p.Name != "24h" {
+		t.Errorf("inconnue → %s", p.Name)
+	}
+
+	zone := func(name string) *time.Location {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Skip(err)
+		}
+		return loc
+	}
+	adelaide := zone("Australia/Adelaide") // +10:30 in December
+	now := time.Date(2026, 12, 30, 22, 37, 20, 0, time.UTC).In(adelaide)
+	for _, c := range []struct {
+		period, first, last string
+	}{
+		{"15m", "08:53", "09:07"},
+		{"1h", "08:08", "09:07"},
+		{"6h", "03:10", "09:00"},
+		{"24h", "2026-12-30 10:00", "09:00"},
+		{"7d", "2026-12-24 12:00", "06:00"},
+	} {
+		p := parsePeriod(c.period)
+		starts := p.starts(now)
+		first, last := starts[0], starts[len(starts)-1]
+		layout := "15:04"
+		if len(c.first) > 5 {
+			layout = "2006-01-02 15:04"
+		}
+		if len(starts) != p.Count || first.Format(layout) != c.first || last.Format("15:04") != c.last ||
+			last.After(now) || now.Sub(last) >= p.Step {
+			t.Errorf("%s : %d intervalles, %v → %v", c.period, len(starts), first, last)
+		}
+		if from := starts[0]; !previous(from, now).Equal(from.Add(-now.Truncate(time.Minute).Add(time.Minute).Sub(from))) {
+			t.Errorf("%s : période précédente", c.period)
+		}
+	}
+
+	// Paris springs forward on 2026-03-29 at 2 h: the 6 h intervals stay at
+	// 0, 6, 12 and 18 h, the hours stay whole.
+	paris := zone("Europe/Paris")
+	now = time.Date(2026, 3, 29, 13, 10, 0, 0, paris)
+	for _, name := range []string{"7d", "24h"} {
+		starts := parsePeriod(name).starts(now)
+		for i, s := range starts {
+			if s.Minute() != 0 || (name == "7d" && s.Hour()%6 != 0) || (i > 0 && !s.After(starts[i-1])) {
+				t.Errorf("%s : intervalle %d à %v", name, i, s)
+			}
+		}
+	}
+	from := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	if got := previous(from, time.Date(2026, 12, 30, 12, 30, 40, 0, time.UTC)); !got.Equal(time.Date(2026, 12, 30, 7, 29, 0, 0, time.UTC)) {
+		t.Errorf("précédente : %v", got)
 	}
 }

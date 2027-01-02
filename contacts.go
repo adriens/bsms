@@ -239,6 +239,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseBatteryLow(s)
 		return err
 	},
+	networkSignalLowS: func(s string) error {
+		_, err := parseSignalLow(s)
+		return err
+	},
 	consoleNotifyS: func(s string) error {
 		_, err := parseConsoleNotify(s)
 		return err

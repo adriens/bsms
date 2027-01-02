@@ -67,11 +67,13 @@ const (
 	networkEnabledS    = "network.enabled"
 	networkIntervalS   = "network.interval"
 	networkBatteryLowS = "network.battery_low"
+	networkSignalLowS  = "network.signal_low"
 
 	defaultNetworkInterval = 5 * time.Minute
 	minNetworkInterval     = time.Minute
 	maxNetworkInterval     = 24 * time.Hour
-	defaultBatteryLow      = 20
+	defaultBatteryLow      = 15
+	defaultSignalLow       = 1
 )
 
 func parseNetworkEnabled(s string) (bool, error) {
@@ -107,10 +109,23 @@ func parseBatteryLow(s string) (int, error) {
 	return n, nil
 }
 
+// parseSignalLow reads network.signal_low: bars, 0 (off) to 3, 1 by default.
+func parseSignalLow(s string) (int, error) {
+	if s == "" {
+		return defaultSignalLow, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 3 {
+		return 0, usagef("seuil de signal faible invalide : %q (barres de 0 à 3 ; 0 = désactivé)", s)
+	}
+	return n, nil
+}
+
 type networkConfig struct {
 	Enabled    bool
 	Interval   time.Duration
 	BatteryLow int
+	SignalLow  int // bars; 0: no signal_low
 }
 
 // networkConfig reads the settings of the reading.
@@ -120,8 +135,8 @@ func (st *store) networkConfig() (networkConfig, error) {
 
 func readNetworkConfig(q querier) (networkConfig, error) {
 	c := networkConfig{}
-	var v [3]string
-	for i, name := range []string{networkEnabledS, networkIntervalS, networkBatteryLowS} {
+	var v [4]string
+	for i, name := range []string{networkEnabledS, networkIntervalS, networkBatteryLowS, networkSignalLowS} {
 		s, err := getSetting(q, name)
 		if err != nil {
 			return c, err
@@ -135,7 +150,10 @@ func readNetworkConfig(q querier) (networkConfig, error) {
 	if c.Interval, err = parseNetworkInterval(v[1]); err != nil {
 		return c, err
 	}
-	c.BatteryLow, err = parseBatteryLow(v[2])
+	if c.BatteryLow, err = parseBatteryLow(v[2]); err != nil {
+		return c, err
+	}
+	c.SignalLow, err = parseSignalLow(v[3])
 	return c, err
 }
 
@@ -204,12 +222,13 @@ type networkWatch struct {
 	last        *networkState // last state recorded
 	candidate   *int          // new signal seen once, recorded if seen again
 	batteryLow  bool          // battery_low fired, rearmed at threshold + 10
+	signalLow   bool          // signal_low fired, rearmed above the threshold
 	unavailable string        // cause of the current failure, "" if none
 }
 
 // observe returns the events of one reading: s if err is nil, else the
 // failure. A call in progress skips the reading.
-func (w *networkWatch) observe(s networkState, err error, threshold int) []event {
+func (w *networkWatch) observe(s networkState, err error, c networkConfig) []event {
 	if errors.Is(err, errCallActive) {
 		return nil
 	}
@@ -254,12 +273,20 @@ func (w *networkWatch) observe(s networkState, err error, threshold int) []event
 	}
 	if s.Battery != nil {
 		switch b := *s.Battery; {
-		case !w.batteryLow && b <= threshold:
+		case !w.batteryLow && b <= c.BatteryLow:
 			w.batteryLow = true
 			rec("battery_low", "")
-		case w.batteryLow && b >= threshold+10:
+		case w.batteryLow && b >= c.BatteryLow+10:
 			w.batteryLow = false
 		}
+	}
+	// Without network, it is network_lost: signal_low needs the service.
+	switch level := signalLevel(s.Signal); {
+	case !w.signalLow && c.SignalLow > 0 && s.Service && level <= c.SignalLow:
+		w.signalLow = true
+		rec("signal_low", "")
+	case w.signalLow && (level > c.SignalLow || c.SignalLow == 0):
+		w.signalLow = false
 	}
 	return evs
 }
@@ -323,7 +350,7 @@ func (l *networkLoop) tick(ctx context.Context) {
 		return
 	}
 	s.At = instant{now}
-	for _, e := range l.watch.observe(s, err, c.BatteryLow) {
+	for _, e := range l.watch.observe(s, err, c) {
 		l.st.record(e)
 	}
 	l.mu.Lock()

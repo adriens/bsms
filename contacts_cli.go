@@ -699,7 +699,9 @@ func newConfigCmd(a *app) *cobra.Command {
 			"par défaut (désactivé). Fichier 0600, jamais masqué, jamais purgé par bsms.\n\n" +
 			"network.enabled : relevé du réseau du téléphone par bsms serve, true par défaut.\n" +
 			"network.interval : délai entre deux relevés, de 1m à 24h, 5m par défaut.\n" +
-			"network.battery_low : seuil de batterie faible, de 5 à 50 (%), 20 par défaut.\n\n" +
+			"network.battery_low : seuil de batterie faible (événement battery_low), de 5 à 50 (%), 15 par\n" +
+			"défaut. network.signal_low : seuil de signal faible (événement signal_low), en barres de 0\n" +
+			"à 3, 1 par défaut, 0 = désactivé ; sans réseau, c'est network_lost.\n\n" +
 			"phone.reconnect : bsms serve redemande la connexion Bluetooth du téléphone perdue (hors\n" +
 			"de portée…), après 30 s puis jusqu'à toutes les 5 min, sans limite ; true par défaut.\n\n" +
 			"backup.keep : nombre de sauvegardes gardées dans leur dossier (manuelles, programmées,\n" +
@@ -741,7 +743,8 @@ func newConfigCmd(a *app) *cobra.Command {
 			"inbox.file\tfichier JSON Lines des SMS reçus",
 			"inbox.live_window\tâge au-delà duquel un SMS relevé ne déclenche rien",
 			"network.enabled\trelevé du réseau du téléphone", "network.interval\tdélai entre deux relevés du réseau",
-			"network.battery_low\tseuil de batterie faible", "phone.number\tnuméro du téléphone émetteur",
+			"network.battery_low\tseuil de batterie faible",
+			"network.signal_low\tseuil de signal faible (barres)", "phone.number\tnuméro du téléphone émetteur",
 			"phone.reconnect\treconnexion du téléphone par bsms serve", "backup.keep\tsauvegardes gardées",
 			"backup.schedule\tcalendrier des sauvegardes de bsms serve",
 			"console.notify\tnotifications de bureau de la console"}, cobra.ShellCompDirectiveNoFileComp

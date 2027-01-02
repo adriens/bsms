@@ -216,7 +216,7 @@ func eventLine(e event, st styles, self string, aligned bool) string {
 	switch e.Event {
 	case "sent", "phone_back", "network_back":
 		label = st.success.Render(label)
-	case "rejected", "unknown", "connect_failed", "inbox_failed", "network_lost", "battery_low", "network_unavailable",
+	case "rejected", "unknown", "connect_failed", "inbox_failed", "network_lost", "battery_low", "signal_low", "network_unavailable",
 		"contacts_merged":
 		label = st.warning.Render(label)
 	}
@@ -303,7 +303,7 @@ func meshSubject(e event) string {
 
 // isNetworkEvent tells the events of the phone state, which have no queue.
 func isNetworkEvent(name string) bool {
-	return strings.HasPrefix(name, "network_") || name == "battery_low"
+	return strings.HasPrefix(name, "network_") || name == "battery_low" || name == "signal_low"
 }
 
 // isInboxEvent tells the events of the reception, which have no queue.

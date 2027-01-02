@@ -68,6 +68,9 @@ func TestBackupWhileWriting(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				// A steady writer, like serve: a busy loop would starve the
+				// other connections beyond busy_timeout.
+				time.Sleep(time.Millisecond)
 			}
 		}
 	}()

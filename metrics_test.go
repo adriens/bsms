@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -301,7 +302,7 @@ func TestPeriods(t *testing.T) {
 		count int
 		label string
 	}{
-		"15m": {time.Minute, 15, "15 min"}, "1h": {time.Minute, 60, "1 h"}, "6h": {10 * time.Minute, 36, "6 h"},
+		"5m": {time.Second, 300, "5 min"}, "15m": {time.Minute, 15, "15 min"}, "1h": {time.Minute, 60, "1 h"}, "6h": {10 * time.Minute, 36, "6 h"},
 		"24h": {time.Hour, 24, "24 h"}, "7d": {6 * time.Hour, 28, "7 j"},
 	}
 	for name, w := range want {
@@ -325,6 +326,7 @@ func TestPeriods(t *testing.T) {
 	for _, c := range []struct {
 		period, first, last string
 	}{
+		{"5m", "09:02:21", "09:07:20"},
 		{"15m", "08:53", "09:07"},
 		{"1h", "08:08", "09:07"},
 		{"6h", "03:10", "09:00"},
@@ -334,15 +336,19 @@ func TestPeriods(t *testing.T) {
 		p := parsePeriod(c.period)
 		starts := p.starts(now)
 		first, last := starts[0], starts[len(starts)-1]
-		layout := "15:04"
-		if len(c.first) > 5 {
+		layout, lastLayout := "15:04", "15:04"
+		switch len(c.first) {
+		case 8:
+			layout, lastLayout = "15:04:05", "15:04:05"
+		case 16:
 			layout = "2006-01-02 15:04"
 		}
-		if len(starts) != p.Count || first.Format(layout) != c.first || last.Format("15:04") != c.last ||
+		if len(starts) != p.Count || first.Format(layout) != c.first || last.Format(lastLayout) != c.last ||
 			last.After(now) || now.Sub(last) >= p.Step {
 			t.Errorf("%s : %d intervalles, %v → %v", c.period, len(starts), first, last)
 		}
-		if from := starts[0]; !previous(from, now).Equal(from.Add(-now.Truncate(time.Minute).Add(time.Minute).Sub(from))) {
+		g := p.grain()
+		if from := starts[0]; !previous(from, now, g).Equal(from.Add(-now.Truncate(g).Add(g).Sub(from))) {
 			t.Errorf("%s : période précédente", c.period)
 		}
 	}
@@ -360,7 +366,51 @@ func TestPeriods(t *testing.T) {
 		}
 	}
 	from := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
-	if got := previous(from, time.Date(2026, 12, 30, 12, 30, 40, 0, time.UTC)); !got.Equal(time.Date(2026, 12, 30, 7, 29, 0, 0, time.UTC)) {
+	if got := previous(from, time.Date(2026, 12, 30, 12, 30, 40, 0, time.UTC), time.Minute); !got.Equal(time.Date(2026, 12, 30, 7, 29, 0, 0, time.UTC)) {
 		t.Errorf("précédente : %v", got)
+	}
+}
+
+// The live period counts each second from fact_message: its series equals a
+// GROUP BY at_utc, SMS finished and received alike (research R13).
+func TestActivity5m(t *testing.T) {
+	e := newTestEnv(t)
+	st := e.open()
+	now := e.clock.now().Add(20 * time.Second)
+	for _, d := range []time.Duration{0, 0, 1, 3, 299, 301} {
+		finishedAt(t, st, stateSent, low, now.Add(-d*time.Second))
+	}
+	finishedAt(t, st, stateRejected, high, now.Add(-10*time.Second))
+	a, err := st.activity("5m", now, noumea(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Buckets) != 300 || a.Buckets[299].Start.Sub(a.Buckets[298].Start) != time.Second {
+		t.Fatalf("%d secondes", len(a.Buckets))
+	}
+	rows, err := st.db.Query(`SELECT at_utc, count(*) FROM fact_message
+		WHERE direction = 'out' AND state = 'sent' AND at_utc >= ? GROUP BY 1`,
+		a.From.UTC().Format("2006-01-02 15:04:05"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]int{}
+	for rows.Next() {
+		var at string
+		var n int
+		rows.Scan(&at, &n)
+		ts, _ := time.Parse("2006-01-02 15:04:05", at)
+		want[ts.Unix()] = n
+	}
+	rows.Close()
+	got := map[int64]int{}
+	for _, b := range a.Buckets {
+		if b.Sent > 0 {
+			got[b.Start.Unix()] = b.Sent
+		}
+	}
+	if !maps.Equal(got, want) || a.Finished[stateSent] != 5 || a.Previous[stateSent] != 1 ||
+		a.Buckets[299].Sent != 2 || a.Buckets[289].Failed() != 1 {
+		t.Errorf("série %v, SQL %v, envoyés %d (précédente %d)", got, want, a.Finished[stateSent], a.Previous[stateSent])
 	}
 }

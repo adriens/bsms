@@ -153,6 +153,8 @@ CREATE INDEX sms_minute ON sms (strftime('%Y-%m-%dT%H:%M:00Z', coalesce(finished
 CREATE INDEX sms_enqueued_minute ON sms (queue, strftime('%Y-%m-%dT%H:%M:00Z', enqueued_at));
 CREATE INDEX sms_finished_minute ON sms (queue, strftime('%Y-%m-%dT%H:%M:00Z', finished_at)) WHERE finished_at IS NOT NULL;
 CREATE INDEX inbox_minute ON inbox (strftime('%Y-%m-%dT%H:%M:00Z', received_at));
+CREATE INDEX sms_at ON sms (datetime(coalesce(finished_at, enqueued_at)));
+CREATE INDEX inbox_at ON inbox (datetime(received_at));
 
 CREATE VIEW agg_message_minute AS
 SELECT strftime('%Y-%m-%dT%H:%M:00Z', coalesce(finished_at, enqueued_at)) AS minute_utc, 'out' AS direction, state,

@@ -171,6 +171,7 @@ func TestAggregateViewsUseIndexes(t *testing.T) {
 		`SELECT minute_utc, direction, state, sum(messages) FROM agg_message_minute WHERE minute_utc >= ? AND minute_utc < ? GROUP BY 1, 2, 3`,
 		`SELECT coalesce(sum(enqueued - finished), 0) FROM agg_queue_minute WHERE queue = ? AND minute_utc < ?`,
 		`SELECT minute_utc, sum(enqueued), sum(finished) FROM agg_queue_minute WHERE queue = ? AND minute_utc >= ? AND minute_utc < ? GROUP BY 1`,
+		`SELECT at_utc, direction, state, count(*) FROM fact_message WHERE at_utc >= ? GROUP BY 1, 2, 3`,
 	} {
 		rows, err := st.db.Query(`EXPLAIN QUERY PLAN `+q, "default", "2026-12-30T10:00:00Z", "2026-12-30T11:00:00Z")
 		if err != nil {

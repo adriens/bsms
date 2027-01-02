@@ -315,6 +315,7 @@ const (
 
 // periods are the spans of the dashboard selector, shortest first.
 var periods = []period{
+	{"5m", time.Second, 300, "5 min"},
 	{"15m", time.Minute, 15, "15 min"},
 	{"1h", time.Minute, 60, "1 h"},
 	{"6h", 10 * time.Minute, 36, "6 h"},
@@ -329,12 +330,12 @@ func parsePeriod(s string) period {
 			return p
 		}
 	}
-	return periods[3]
+	return parsePeriod(period24h)
 }
 
 // starts returns the start of each interval, oldest first, aligned on the
-// wall clock of now's location: on the minute, a multiple of 10 minutes, the
-// hour, or 0, 6, 12 and 18 h whatever the daylight saving time.
+// wall clock of now's location: on the second, the minute, a multiple of 10
+// minutes, the hour, or 0, 6, 12 and 18 h whatever the daylight saving time.
 func (p period) starts(now time.Time) []time.Time {
 	y, m, d := now.Date()
 	out := make([]time.Time, p.Count)
@@ -346,7 +347,10 @@ func (p period) starts(now time.Time) []time.Time {
 		return out
 	}
 	last := time.Date(y, m, d, now.Hour(), 0, 0, 0, now.Location())
-	if p.Step < time.Hour {
+	switch {
+	case p.Step < time.Minute:
+		last = now.Truncate(p.Step)
+	case p.Step < time.Hour:
 		step := int(p.Step / time.Minute)
 		last = time.Date(y, m, d, now.Hour(), now.Minute()-now.Minute()%step, 0, 0, now.Location())
 	}
@@ -356,10 +360,19 @@ func (p period) starts(now time.Time) []time.Time {
 	return out
 }
 
-// previous returns the start of the previous period: as many whole minutes
-// before from as from to now, the current minute included.
-func previous(from, now time.Time) time.Time {
-	return from.Add(-now.Truncate(time.Minute).Add(time.Minute).Sub(from))
+// grain is the time unit of the counts of p: the second of fact_message for
+// the live period, the minute of agg_message_minute otherwise (research R13).
+func (p period) grain() time.Duration {
+	if p.Step < time.Minute {
+		return time.Second
+	}
+	return time.Minute
+}
+
+// previous returns the start of the previous period: as many whole grains
+// before from as from to now, the current one included.
+func previous(from, now time.Time, grain time.Duration) time.Time {
+	return from.Add(-now.Truncate(grain).Add(grain).Sub(from))
 }
 
 // countedStates are the final states shown by the dashboard; cancelled is not.
@@ -410,12 +423,12 @@ func (st *store) activity(name string, now time.Time, loc *time.Location) (activ
 	if st.retention > 0 {
 		a.RetainedSince = now.Add(-st.retention)
 	}
-	prevFrom := previous(a.From, now)
+	prevFrom := previous(a.From, now, p.grain())
 	if !prevFrom.Before(a.RetainedSince) {
 		a.Previous = map[string]int{}
 	}
 	finished := map[[2]string]int{}
-	if err := st.minutes(prevFrom, now, func(m minuteCount) {
+	if err := st.counts(a.Period.grain(), prevFrom, now, func(m minuteCount) {
 		if m.Direction != "out" {
 			return
 		}
@@ -493,7 +506,7 @@ func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
 	a.InboxEnabled = true
 	keepPrev := c.Retention == 0 || !prevFrom.Before(a.To.Add(-c.Retention))
 	prev := 0
-	if err := st.minutes(prevFrom, now, func(m minuteCount) {
+	if err := st.counts(a.Period.grain(), prevFrom, now, func(m minuteCount) {
 		switch {
 		case m.Direction != "in":
 		case m.At.Before(a.From):
@@ -512,21 +525,28 @@ func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
 	return nil
 }
 
-// minuteCount is a row of agg_message_minute, summed over queue and origin.
+// minuteCount is a count of a grain, summed over queue and origin.
 type minuteCount struct {
 	At                         time.Time
 	Direction, State, Priority string
 	Messages                   int
 }
 
-// minutes calls fn for each minute of agg_message_minute from from to now,
-// SMS finished in a counted state of the queue or received (research R12).
-func (st *store) minutes(from, now time.Time, fn func(minuteCount)) error {
-	rows, err := st.db.Query(`SELECT minute_utc, direction, state, coalesce(priority, ''), sum(messages)
+// counts calls fn for each grain from from to now, SMS finished in a counted
+// state of the queue or received: minutes of agg_message_minute (research
+// R12), or seconds of fact_message for the live period (research R13).
+func (st *store) counts(grain time.Duration, from, now time.Time, fn func(minuteCount)) error {
+	q, layout := `SELECT minute_utc, direction, state, coalesce(priority, ''), sum(messages)
 		FROM agg_message_minute
-		WHERE minute_utc >= ? AND minute_utc <= ?
+		WHERE minute_utc >= ? AND minute_utc <= ?`, "2006-01-02T15:04:00Z"
+	if grain < time.Minute {
+		q, layout = `SELECT at_utc, direction, state, coalesce(priority, ''), count(*)
+		FROM fact_message
+		WHERE at_utc >= ? AND at_utc <= ?`, "2006-01-02 15:04:05"
+	}
+	rows, err := st.db.Query(q+`
 			AND (direction = 'in' OR (queue = ? AND state IN ('sent', 'rejected', 'unknown', 'expired')))
-		GROUP BY 1, 2, 3, 4`, minuteUTC(from), minuteUTC(now), st.queue)
+		GROUP BY 1, 2, 3, 4`, from.UTC().Format(layout), now.UTC().Format(layout), st.queue)
 	if err != nil {
 		return err
 	}
@@ -537,16 +557,13 @@ func (st *store) minutes(from, now time.Time, fn func(minuteCount)) error {
 		if err := rows.Scan(&at, &m.Direction, &m.State, &m.Priority, &m.Messages); err != nil {
 			return err
 		}
-		if m.At, err = time.Parse(time.RFC3339, at); err != nil {
+		if m.At, err = time.Parse(layout, at); err != nil {
 			return err
 		}
 		fn(m)
 	}
 	return rows.Err()
 }
-
-// minuteUTC is the minute of t as in the aggregate views.
-func minuteUTC(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:00Z") }
 
 // queuedCounts returns the active SMS of the queue by state and priority.
 func (st *store) queuedCounts() ([]metricPoint, error) {

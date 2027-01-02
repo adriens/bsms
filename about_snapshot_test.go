@@ -297,7 +297,7 @@ func TestAboutOldSchema(t *testing.T) {
 	for _, q := range []string{`DROP VIEW dim_correspondent`, `DROP VIEW bridge_group`, `DROP VIEW fact_message`,
 		`DROP VIEW fact_event`, `DROP VIEW fact_network`, `DROP VIEW fact_mesh`, `DROP VIEW dim_contact`,
 		`DROP VIEW dim_group`, `DROP VIEW dim_queue`, `DROP VIEW dim_mesh_node`, `DROP VIEW dim_mesh_channel`,
-		`DROP VIEW dim_mesh_trust`, `DROP VIEW bridge_mesh_right`, `DROP VIEW agg_message_minute`, `DROP VIEW agg_queue_minute`, `DROP INDEX sms_minute`, `DROP INDEX sms_enqueued_minute`, `DROP INDEX sms_finished_minute`, `DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `DROP INDEX sms_mesh`,
+		`DROP VIEW dim_mesh_trust`, `DROP VIEW bridge_mesh_right`, `DROP VIEW agg_message_minute`, `DROP VIEW agg_queue_minute`, `DROP INDEX sms_minute`, `DROP INDEX sms_enqueued_minute`, `DROP INDEX sms_finished_minute`, `DROP INDEX sms_at`, `DROP TABLE event`, `DROP TABLE inbox_seen`, `DROP TABLE inbox`, `DROP INDEX sms_mesh`,
 		`ALTER TABLE sms DROP COLUMN mesh_rx_id`, `DROP TABLE mesh_rx`, `DROP TABLE mesh_trust`, `DROP TABLE mesh_node`,
 		`DROP TRIGGER sms_finished_total`, `DROP TRIGGER sms_finished_total_insert`, `DROP TABLE metric_total`,
 		`UPDATE schema_version SET version = 4`} {

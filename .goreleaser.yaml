@@ -172,6 +172,10 @@ nix:
     extra_install: |
       installManPage ./manpages/bsms.1.gz
       installShellCompletion ./completions/bsms.{bash,zsh,fish}
+      # Unité utilisateur, ExecStart pointé vers le binaire du store.
+      mkdir -p $out/lib/systemd/user
+      substitute ./packaging/bsms-serve.service $out/lib/systemd/user/bsms-serve.service \
+        --replace-fail /usr/bin/bsms $out/bin/bsms
     repository:
       owner: adriens
       name: nur-packages

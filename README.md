@@ -702,6 +702,7 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
 | `Suppr` (ou `Ctrl-D`) | effacer définitivement le SMS sélectionné, sauf en cours d'envoi |
 | `p` | lancer une passe d'envoi |
 | `7`, `:events` `:journal` | journal d'événements, en lecture seule (`Entrée` ouvre le SMS concerné) |
+| `n` | couper ou rétablir les notifications de bureau (le temps de la session) |
 | `?`, `q` / `Ctrl-C` / `:q` | aide, quitter |
 
 - Chaque action demande une confirmation (`o` : oui, toute autre touche : non) ;
@@ -712,6 +713,14 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
   passe et affiche sa progression dans le bandeau. `p` est refusé quand `serve`
   envoie ou qu'une passe tourne ; quitter pendant une passe demande confirmation.
   `--timeout` borne chaque étape de ces passes, pas la durée de la console.
+- **Notifications de bureau** (kitty, Ghostty, WezTerm, iTerm2… ; ignorées
+  ailleurs), seulement quand la console n'est pas au premier plan : SMS reçu
+  (« SMS reçu de maman », « 3 SMS reçus » pour une même relève), demande STOP,
+  SMS en échec (DLQ) et téléphone déconnecté (urgentes), téléphone de retour.
+  Jamais le texte du SMS : l'alias du contact, sinon le numéro masqué ; avec
+  `--mask` (ou `m`), le numéro masqué seulement. Pour les couper :
+  `bsms config set console.notify off` (`on` par défaut), ou `n` le temps
+  d'une session (démos).
 - Demande un terminal d'au moins 80×24 ; hors terminal (ou avec `--json`),
   utilisez `bsms queue list`, `history` ou `dlq` (code 2). `--verbose` est refusé.
 

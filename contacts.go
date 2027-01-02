@@ -223,6 +223,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseBatteryLow(s)
 		return err
 	},
+	consoleNotifyS: func(s string) error {
+		_, err := parseConsoleNotify(s)
+		return err
+	},
 	phoneNumberS: func(s string) error {
 		_, _, err := normalizeContactNumber(s, "")
 		return err

@@ -1,0 +1,40 @@
+name: downloads
+
+# Publie chaque jour, et après chaque release, les téléchargements par canal
+# (scripts/downloads.py) sur la branche badges, lue par les badges du README.
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: downloads
+  cancel-in-progress: false
+
+jobs:
+  badges:
+    permissions:
+      contents: write # branche badges
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/downloads.py --badges "$RUNNER_TEMP/badges"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publie sur la branche badges
+        run: |
+          cd "$RUNNER_TEMP/badges"
+          git init -q -b badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "chore: téléchargements par canal"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

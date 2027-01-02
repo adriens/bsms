@@ -20,15 +20,31 @@ builds:
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.builtBy=goreleaser
 
+# Une archive par canal (même contenu, nom distinct) : les compteurs de
+# téléchargement de GitHub distinguent ainsi Homebrew, AUR, Nix et les
+# installations manuelles (scripts/downloads.py, badges du README).
 archives:
-  - formats: [tar.gz]
+  - id: default
+    formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
-    files:
+    files: &archive_files
       - README.md
       - LICENSE
       - manpages/bsms.1.gz
       - completions/*
       - packaging/bsms-serve.service
+  - id: brew
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_brew_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    files: *archive_files
+  - id: aur
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_aur_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    files: *archive_files
+  - id: nix
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_nix_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    files: *archive_files
 
 nfpms:
   - package_name: bsms
@@ -116,6 +132,7 @@ dockers_v2:
 
 homebrew_casks:
   - name: bsms
+    ids: [brew]
     homepage: https://github.com/adriens/bsms
     description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
     manpages:
@@ -139,6 +156,7 @@ homebrew_casks:
 
 aurs:
   - name: bsms-bin
+    ids: [aur]
     homepage: https://github.com/adriens/bsms
     description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
     maintainers:
@@ -165,6 +183,7 @@ aurs:
 
 nix:
   - name: bsms
+    ids: [nix]
     homepage: https://github.com/adriens/bsms
     description: "Passerelle SMS Linux via un téléphone appairé en Bluetooth (MAP) : envoi, lecture, lots, en CLI ou par API"
     license: agpl3Only
@@ -186,6 +205,7 @@ nix:
 # SBOM SPDX (Syft) de chaque archive, joint à la release et listé dans checksums.txt.
 sboms:
   - artifacts: archive
+    ids: [default]
 
 checksum:
   name_template: checksums.txt

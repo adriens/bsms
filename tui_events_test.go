@@ -48,7 +48,7 @@ func TestTUIEvents(t *testing.T) {
 	if tt.cur != viewEvents {
 		t.Fatalf("vue %s", tt.cur)
 	}
-	tt.wantScreen("7 journal", "ÉVÉNEMENT", "ORIGINE", eventLabel("enqueued"), eventLabel("rejected"),
+	tt.wantScreen("7 journal", "ÉVÉNEMENT", "ORIGINE", eventTitle("enqueued"), eventTitle("rejected"),
 		"refusé par le réseau", fmt.Sprintf("reçu #%d", received), "7 événements · lecture seule")
 	if v := tt.view(); v.events[0].Event != "sms_received" {
 		t.Fatalf("plus récent en tête : %s", v.events[0].Event)

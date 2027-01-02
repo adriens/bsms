@@ -155,7 +155,7 @@ func listenLoopback(port int, warn func(string)) ([]net.Listener, int, error) {
 
 func newServeCmd(a *app) *cobra.Command {
 	var port int
-	var noPoll, console bool
+	var noPoll, console, noClear bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Sert l'API HTTP locale (compatible SMS Gateway) et envoie la file en continu",
@@ -178,6 +178,8 @@ func newServeCmd(a *app) *cobra.Command {
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
+			"Dans un terminal, serve efface d'abord l'écran (l'historique reste accessible en\n" +
+			"remontant) ; --no-clear le garde.\n" +
 			"--console ouvre la console plein écran (bsms console) au lieu du journal, avec serve\n" +
 			"en arrière-plan : le journal d'événements est la vue 7 ; quitter la console arrête serve.\n" +
 			"Codes : 0 arrêt par Ctrl-C/SIGTERM ou sortie de la console, 1 port occupé ou serve déjà\n" +
@@ -196,7 +198,7 @@ func newServeCmd(a *app) *cobra.Command {
 				}
 			}
 			return a.withStore(func(st *store) error {
-				o := serveOptions{port: port, poll: !noPoll, quiet: console}
+				o := serveOptions{port: port, poll: !noPoll, quiet: console, clear: !noClear}
 				if !console {
 					return a.serve(cmd.Context(), st, o)
 				}
@@ -214,6 +216,7 @@ func newServeCmd(a *app) *cobra.Command {
 	cmd.Flags().IntVar(&port, "port", 8080, "port d'écoute (0 : port libre au hasard)")
 	cmd.Flags().BoolVar(&noPoll, "no-poll", false, "n'envoie pas la file : l'API ne fait que mettre en file")
 	cmd.Flags().BoolVar(&console, "console", false, "ouvre la console plein écran au lieu du journal")
+	cmd.Flags().BoolVar(&noClear, "no-clear", false, "n'efface pas l'écran du terminal au démarrage")
 	return cmd
 }
 
@@ -226,6 +229,7 @@ type serveOptions struct {
 	poll  bool
 	demo  *demoOptions
 	quiet bool                // --console: no log, it would break the screen
+	clear bool                // clears the terminal first (not --no-clear)
 	ready func(urls []string) // called once serve listens
 }
 
@@ -262,6 +266,9 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	if o.quiet {
 		logs = newLogSink(io.Discard, false)
 		jsonLine = func(any) {}
+	}
+	if o.clear && demo == nil && !o.quiet {
+		logs.clearScreen()
 	}
 	warn := func(s string) { logs.warn(s) }
 	listeners, port, err := listenLoopback(port, warn)

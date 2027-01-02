@@ -1,6 +1,8 @@
 # bsms
 
 [![Release](https://img.shields.io/github/v/release/adriens/bsms)](https://github.com/adriens/bsms/releases)
+[![Téléchargements](https://img.shields.io/github/downloads/adriens/bsms/total?logo=github&label=t%C3%A9l%C3%A9chargements)](https://github.com/adriens/bsms/releases)
+[![Téléchargements de la dernière version](https://img.shields.io/github/downloads/adriens/bsms/latest/total?logo=github&label=derni%C3%A8re%20version)](https://github.com/adriens/bsms/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/adriens/bsms/badge)](https://scorecard.dev/viewer/?uri=github.com/adriens/bsms)
 [![Nix (NUR)](https://img.shields.io/badge/Nix-NUR-5277C3?logo=nixos&logoColor=white)](https://github.com/adriens/nur-packages)
 [![Docker Pulls](https://img.shields.io/docker/pulls/rastadidi/bsms?logo=docker)](https://hub.docker.com/r/rastadidi/bsms)
@@ -1191,6 +1193,7 @@ bsms serve                          # http://127.0.0.1:8080 et http://[::1]:8080
 bsms serve --port 9090 --json       # journal JSON Lines sur stdout
 bsms serve --no-poll                # API seule : les messages restent en file
 bsms serve --console               # console plein écran au lieu du journal ; q arrête serve
+bsms serve --no-clear              # garde l'écran (par défaut, serve l'efface dans un terminal)
 bsms config get api.password        # mot de passe, généré au premier lancement
 ```
 

@@ -319,6 +319,14 @@ var eventLabelWidth = func() int {
 	return w
 }()
 
+// clearScreen clears the visible screen of a terminal, as clear -x: the
+// scrollback stays. Nothing happens off a terminal (journald, --json, a pipe).
+func (l *logSink) clearScreen() {
+	if l.pretty {
+		fmt.Fprint(l.w, "\x1b[H\x1b[2J")
+	}
+}
+
 // serveBanner shows where the API listens: a card with the logo on a
 // terminal, logfmt entries otherwise.
 func (l *logSink) serveBanner(urls []string, user, queue string, poll bool) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -124,6 +125,9 @@ type setupReport struct {
 	Folders    []string         `json:"folders,omitempty"`
 	Conditions []setupCondition `json:"conditions"`
 	Next       []string         `json:"next,omitempty"`
+	// Service is the outcome of --service: enabled, unit-missing,
+	// no-systemd or failed.
+	Service string `json:"service,omitempty"`
 
 	number        string // of the phone, for the closing hint only: never in JSON
 	numberMissing bool   // the number question was skipped (terminal only)
@@ -153,6 +157,7 @@ func deviceKind(class uint32, icon string) string {
 
 func newSetupCmd(a *app) *cobra.Command {
 	var scan time.Duration
+	var service bool
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Assistant d'installation : appaire le téléphone et vérifie l'accès aux messages",
@@ -177,9 +182,14 @@ func newSetupCmd(a *app) *cobra.Command {
 			"Une fois l'installation complète et le numéro connu, il propose [O/n] d'envoyer un SMS de\n" +
 			"test au téléphone lui-même, puis attend sa réception (60 s au plus) sans rien écrire\n" +
 			"dans l'historique. Refusé, l'exemple final « bsms send » reste affiché.\n\n" +
-			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n" +
-			"Codes de sortie : 0 installation complète, 1 incomplète ou abandon, 2 usage.",
+			"Sans terminal, il ne pose aucune question et ne modifie rien : il rapporte l'état.\n\n" +
+			"--service : une fois l'installation complète, lance bsms serve en arrière-plan, maintenant\n" +
+			"et à chaque session (systemctl --user enable --now bsms-serve, sans sudo), y compris hors\n" +
+			"terminal. L'unité bsms-serve.service doit être installée (paquets .deb, .rpm, Arch, Nix) ;\n" +
+			"sinon il explique comment faire. Installation incomplète : rien n'est lancé.\n" +
+			"Codes de sortie : 0 installation complète, 1 incomplète, abandon ou service non lancé, 2 usage.",
 		Example: "  bsms setup\n" +
+			"  bsms setup --service\n" +
 			"  bsms setup --scan 1m\n" +
 			"  bsms setup --json < /dev/null",
 		Args:        usageArgs(cobra.NoArgs),
@@ -204,7 +214,14 @@ func newSetupCmd(a *app) *cobra.Command {
 			if errors.As(err, &ue) {
 				return err
 			}
+			var serr error
+			if err == nil && service {
+				serr = enableServeService(cmd.Context(), &report)
+			}
 			if a.opts.json {
+				if err == nil {
+					err = serr
+				}
 				if err != nil {
 					return setupError{err, report}
 				}
@@ -216,10 +233,14 @@ func newSetupCmd(a *app) *cobra.Command {
 			}
 			t := r.testSMS(cmd.Context(), report)
 			writeSetupNext(a.stdout, a.show(), report, t)
+			if serr != nil {
+				return setupError{serr, report}
+			}
 			return nil
 		},
 	}
 	cmd.Flags().DurationVar(&scan, "scan", 30*time.Second, "durée maximale d'une recherche de téléphones")
+	cmd.Flags().BoolVar(&service, "service", false, "lance bsms serve en arrière-plan (service utilisateur) une fois l'installation complète")
 	return cmd
 }
 
@@ -1132,6 +1153,40 @@ func (r *setupRun) report(st setupState, conds []setupCondition) setupReport {
 	return rep
 }
 
+// Outcomes of bsms setup --service.
+const (
+	serviceEnabled     = "enabled"
+	serviceUnitMissing = "unit-missing"
+	serviceNoSystemd   = "no-systemd"
+	serviceFailed      = "failed"
+)
+
+var errServeUnitMissing = errors.New("service non lancé : unité " + setupServeUnit + " introuvable. " +
+	"Paquets .deb, .rpm et Arch : elle est fournie. Nix : systemctl --user link " +
+	"~/.nix-profile/lib/systemd/user/" + setupServeUnit + ". Sinon : copier packaging/" + setupServeUnit +
+	" dans ~/.config/systemd/user/ (README, Service systemd)")
+
+// enableServeService runs bsms serve as a user service (--service, issue #119);
+// it records the outcome in the report, whose next steps then no longer
+// suggest the systemctl command.
+func enableServeService(ctx context.Context, rep *setupReport) error {
+	rep.Next = slices.DeleteFunc(rep.Next, func(n string) bool { return n == setupServeCmd })
+	switch {
+	case !serveUnitInstalled():
+		rep.Service = serviceUnitMissing
+		return errServeUnitMissing
+	case probes.userSystemd == nil || !probes.userSystemd() || probes.enableServe == nil:
+		rep.Service = serviceNoSystemd
+		return errors.New("service non lancé : gestionnaire systemd de la session introuvable (systemctl --user)")
+	}
+	if err := probes.enableServe(ctx); err != nil {
+		rep.Service = serviceFailed
+		return fmt.Errorf("service non lancé : %s : %w", setupServeCmd, err)
+	}
+	rep.Service = serviceEnabled
+	return nil
+}
+
 // serveUnitInstalled looks for the user unit of bsms serve (research R10).
 func serveUnitInstalled() bool {
 	if probes.unitDirs == nil {
@@ -1215,6 +1270,10 @@ func writeSetupNext(w io.Writer, d display, r setupReport, t testOutcome) {
 		printHuman(w, "  bsms send "+example+" \""+testSMSText+"\"")
 	}
 	printHuman(w, "  bsms inbox")
+	if r.Service == serviceEnabled {
+		printHuman(w, humanStyles(w).success.Render("✓ bsms serve tourne en arrière-plan ("+setupServeUnit+", relancé à chaque session)"))
+		printHuman(w, "  journalctl --user -u bsms-serve -f     # son journal")
+	}
 	for _, n := range r.Next {
 		switch {
 		case n == setupServeCmd:

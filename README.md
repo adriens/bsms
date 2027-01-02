@@ -210,6 +210,8 @@ Essaie :
   rien : il indique la première condition manquante (code 1) ou confirme
   l'installation (code 0). `--device MAC` vérifie directement un téléphone
   appairé.
+- `--service` lance en plus `bsms serve` en service utilisateur une fois
+  l'installation complète (voir [Service systemd](#service-systemd-utilisateur-1)).
 
 ### 3. Ou appairer à la main avec `bluetoothctl`
 
@@ -257,6 +259,7 @@ bsms check     # AA:BB:CC:DD:EE:FF : accès aux messages OK (dossiers : inbox, o
 
 ```bash
 bsms setup                                # installation guidée et appairage
+bsms setup --service                      # puis lance bsms serve en service utilisateur
 bsms devices                              # téléphones compatibles
 bsms check                                # teste l'accès, sans rien envoyer
 bsms send +687XXXXXX "hello"              # numéro local ou international
@@ -1049,13 +1052,23 @@ dans `web/ui/`.
 ### Service systemd (utilisateur)
 
 Les paquets `.deb`/`.rpm`/Arch installent `bsms-serve.service` (remplace
-`bsms-queue.service`, dont il reprend l'envoi continu) ; l'adresse du téléphone
-se met dans `~/.config/bsms/serve.env` :
+`bsms-queue.service`, dont il reprend l'envoi continu). Une seule commande
+vérifie l'installation puis lance le service, maintenant et à chaque session
+(sans sudo) :
 
 ```bash
-echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env
-systemctl --user enable --now bsms-serve
+bsms setup --service
 ```
+
+Elle équivaut à `systemctl --user enable --now bsms-serve` après un
+`bsms setup` complet. Si l'installation est incomplète, ou l'unité
+introuvable, rien n'est lancé : le message dit quoi faire (code 1) ; avec
+`--json`, le champ `service` vaut `enabled`, `unit-missing`, `no-systemd` ou
+`failed`.
+
+`~/.config/bsms/serve.env` est facultatif : inutile avec un seul téléphone
+appairé, il ne sert qu'à choisir le téléphone quand il y en a plusieurs
+(`echo 'BSMS_DEVICE=AA:BB:CC:DD:EE:FF' > ~/.config/bsms/serve.env`).
 
 Avec Nix, l'unité est fournie par la recette. Sous NixOS, dans
 `configuration.nix` : `systemd.packages = [ bsms ];` (le paquet du dépôt
@@ -1063,7 +1076,7 @@ Avec Nix, l'unité est fournie par la recette. Sous NixOS, dans
 
 ```bash
 systemctl --user link ~/.nix-profile/lib/systemd/user/bsms-serve.service
-systemctl --user enable --now bsms-serve
+bsms setup --service
 ```
 
 Sans paquet, copier [`packaging/bsms-serve.service`](packaging/bsms-serve.service)

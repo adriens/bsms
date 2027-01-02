@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -334,6 +335,61 @@ func TestSetupNextSteps(t *testing.T) {
 	out, _, _ = e.run(setupPhone(bt), nil, "setup", "--device", testPhone, "--mask")
 	if strings.Contains(out, testPhone) {
 		t.Errorf("adresse non masquée :\n%s", out)
+	}
+}
+
+// --service enables bsms-serve once setup is complete, and otherwise
+// explains why it did not, with exit code 1 and nothing run (issue #119).
+func TestSetupService(t *testing.T) {
+	e := newTestEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, setupServeUnit), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probes.unitDirs = func() []string { return []string{dir} }
+	probes.userSystemd = func() bool { return true }
+	var enabled int
+	var fail error
+	probes.enableServe = func(context.Context) error { enabled++; return fail }
+
+	out, _, code := e.run(setupPhone(readyBT()), nil, "setup", "--service")
+	if code != 0 || enabled != 1 || !strings.Contains(out, "bsms serve tourne en arrière-plan") ||
+		strings.Contains(out, "  "+setupServeCmd) {
+		t.Errorf("activé : code %d, %d appel(s) :\n%s", code, enabled, out)
+	}
+	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
+	if m := decode(t, out); code != 0 || m["service"] != serviceEnabled || enabled != 2 {
+		t.Errorf("JSON activé : code %d, %v", code, m)
+	}
+
+	bt := readyBT()
+	bt.st.Powered = false
+	out, _, code = e.run(setupPhone(bt), nil, "setup", "--service", "--json")
+	if m := decode(t, out); code != 1 || m["service"] != nil || enabled != 2 {
+		t.Errorf("incomplet : code %d, %d appel(s), %v", code, enabled, m)
+	}
+
+	fail = errors.New("Failed to enable unit")
+	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
+	if m := decode(t, out); code != 1 || m["service"] != serviceFailed || !strings.Contains(fmt.Sprint(m["error"]), "Failed to enable unit") {
+		t.Errorf("échec : code %d, %v", code, m)
+	}
+
+	probes.userSystemd = func() bool { return false }
+	out, _, code = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
+	if m := decode(t, out); code != 1 || m["service"] != serviceNoSystemd || enabled != 3 {
+		t.Errorf("sans systemd : code %d, %d appel(s), %v", code, enabled, m)
+	}
+
+	probes.userSystemd = func() bool { return true }
+	probes.unitDirs = func() []string { return []string{filepath.Join(dir, "absent")} }
+	out, errOut, code := e.run(setupPhone(readyBT()), nil, "setup", "--service")
+	if code != 1 || enabled != 3 || !strings.Contains(out+errOut, "nix-profile") || !strings.Contains(out, "Installation terminée") {
+		t.Errorf("unité absente : code %d, %d appel(s) :\n%s\n%s", code, enabled, out, errOut)
+	}
+	out, _, _ = e.run(setupPhone(readyBT()), nil, "setup", "--service", "--json")
+	if m := decode(t, out); m["service"] != serviceUnitMissing {
+		t.Errorf("JSON unité absente : %v", m)
 	}
 }
 

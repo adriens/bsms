@@ -1576,7 +1576,9 @@ bsms skill status    # à jour, périmée ou absente ? (code 1 si à refaire)
 Relancer `install` ne réécrit rien si la skill est déjà à jour. **Après une mise à jour de
 bsms**, quel que soit le canal (Homebrew, deb, rpm, AUR, Nix, archive), le premier lancement
 de bsms remplace les skills déjà installées qui diffèrent de la sienne, et l'annonce sur la
-sortie d'erreur (`bsms: skill bsms mise à jour : …`). Il n'en crée jamais, et ne fait rien
+sortie d'erreur avec les versions et commits remplacé et installé
+(`bsms: skill bsms mise à jour, v0.37.0 (a1b2c3d) → v0.38.0 (e4f5a6b) : ~/.agents/skills/bsms/SKILL.md`) ;
+bsms les inscrit pour cela dans l'en-tête `metadata` de la skill installée. Il n'en crée jamais, et ne fait rien
 pendant l'autocomplétion. `bsms skill status` dit si une copie est à jour, périmée ou
 absente (code 1 s'il faut agir) ; `bsms skill update` met à jour sans rien créer.
 `--dir <dossier>` (répétable) vise un autre dossier de skills ; `bsms skill show` affiche la

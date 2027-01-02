@@ -154,16 +154,16 @@ func TestSkillInstall(t *testing.T) {
 	}
 	for _, d := range []string{".agents/skills", ".claude/skills"} {
 		b, err := os.ReadFile(home + "/" + d + "/bsms/SKILL.md")
-		if err != nil || string(b) != string(skillMD) {
+		if err != nil || string(b) != string(skillFile()) || !strings.Contains(string(b), "  bsms-version: \"dev\"") {
 			t.Errorf("%s : %v", d, err)
 		}
 	}
 	claude := home + "/.claude/skills/bsms/SKILL.md"
-	os.WriteFile(claude, []byte("ancienne"), 0o644)
+	os.WriteFile(claude, []byte("---\nname: bsms\nmetadata:\n  bsms-version: \"v0.32.0\"\n  bsms-commit: \"a1b2c3d\"\n---\n"), 0o644)
 	out, _, _ = runCLI(t, &fakePhone{}, nil, "skill", "install", "--json")
 	var got struct{ Installed []skillInstall }
 	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Installed) != 2 ||
-		got.Installed[0].Status != "unchanged" || got.Installed[1] != (skillInstall{claude, "updated"}) {
+		got.Installed[0].Status != "unchanged" || got.Installed[1] != (skillInstall{claude, "updated", "v0.32.0 (a1b2c3d)", "dev"}) {
 		t.Errorf("réinstallation : %v %q", err, out)
 	}
 	other := t.TempDir()
@@ -194,7 +194,7 @@ func TestSkillInstall(t *testing.T) {
 	if _, stderr, code := runCLI(t, &fakePhone{}, nil, "skill", "status", "--dir", t.TempDir()); code != 1 || !strings.Contains(stderr, "bsms skill install") {
 		t.Errorf("status absente : code %d, %q", code, stderr)
 	}
-	if out, _, _ := runCLI(t, &fakePhone{}, nil, "skill", "show"); out != string(skillMD) {
+	if out, _, _ := runCLI(t, &fakePhone{}, nil, "skill", "show"); out != string(skillFile()) {
 		t.Error("show : contenu différent de la skill embarquée")
 	}
 }
@@ -213,7 +213,7 @@ func TestRefreshSkills(t *testing.T) {
 		t.Error("complétion : la skill ne doit pas bouger")
 	}
 	refreshSkills([]string{"--json", "queue", "list"}, &stderr)
-	if b, _ := os.ReadFile(agents); string(b) != string(skillMD) || !strings.Contains(stderr.String(), "mise à jour") {
+	if b, _ := os.ReadFile(agents); string(b) != string(skillFile()) || !strings.Contains(stderr.String(), "mise à jour, version inconnue → dev : ") {
 		t.Errorf("skill non mise à jour : %q", stderr.String())
 	}
 	if _, err := os.Stat(home + "/.claude/skills/bsms"); err == nil {

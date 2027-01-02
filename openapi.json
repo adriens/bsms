@@ -1518,6 +1518,7 @@
           "network_back",
           "network_changed",
           "battery_low",
+          "signal_low",
           "network_unavailable",
           "contacts_merged",
           "mesh_enabled",

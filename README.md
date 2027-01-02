@@ -1053,7 +1053,8 @@ audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
   (champ `network`, jamais d'état d'appel ni de numéro) : `network_state`
   (premier relevé), `network_lost`, `network_back`, `network_changed`
   (opérateur, itinérance, signal stable sur deux relevés), `battery_low`
-  (réarmé à seuil + 10 %), `network_unavailable` (une fois par cause).
+  (réarmé à seuil + 10 %), `signal_low` (signal au seuil ou en dessous avec du
+  réseau, réarmé quand il remonte), `network_unavailable` (une fois par cause).
 - **`bsms network`** fait le même relevé une seule fois, sans `bsms serve`, puis
   rend la main (`--json` : `{"device":…,"network":{"service","signal","roaming",
   "operator","battery","at"}}`). Il attend un envoi ou une relève en cours, même
@@ -1073,7 +1074,8 @@ audio      PipeWire 1.6.2 · WirePlumber 0.5.13 · mains-libres libre
   ```bash
   bsms config set network.enabled false    # arrêter le relevé (true par défaut)
   bsms config set network.interval 15m     # de 1m à 24h (5m par défaut)
-  bsms config set network.battery_low 15   # seuil de batterie faible, 5 à 50 % (20)
+  bsms config set network.battery_low 10   # seuil de batterie faible, 5 à 50 % (15)
+  bsms config set network.signal_low 2     # seuil de signal faible, 0 à 3 barres (1 ; 0 = désactivé)
   ```
 
 ### Coupures et reconnexion

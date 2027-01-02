@@ -30,7 +30,7 @@ func journalNames(evs []event) string {
 }
 
 func TestEventCatalogue(t *testing.T) {
-	if len(eventNames) != 58 || len(eventKinds) != 58 {
+	if len(eventNames) != 59 || len(eventKinds) != 59 {
 		t.Fatalf("%d noms, %d entrées", len(eventNames), len(eventKinds))
 	}
 	for _, name := range eventNames {

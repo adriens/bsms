@@ -60,13 +60,15 @@ func TestEventNetworkRoundTrip(t *testing.T) {
 func TestNetworkSettings(t *testing.T) {
 	st := newTestEnv(t).open()
 	c, err := st.networkConfig()
-	if err != nil || !c.Enabled || c.Interval != 5*time.Minute || c.BatteryLow != 20 {
+	if err != nil || !c.Enabled || c.Interval != 5*time.Minute || c.BatteryLow != 15 ||
+		c.SignalLow != 1 {
 		t.Fatalf("défauts : %+v %v", c, err)
 	}
 	for name, bad := range map[string][]string{
 		networkEnabledS:    {"peut-être"},
 		networkIntervalS:   {"30s", "25h", "x"},
 		networkBatteryLowS: {"4", "51", "vingt"},
+		networkSignalLowS:  {"-1", "4", "un"},
 	} {
 		for _, v := range bad {
 			if err := st.setSetting(name, v); err == nil {
@@ -74,12 +76,14 @@ func TestNetworkSettings(t *testing.T) {
 			}
 		}
 	}
-	for name, v := range map[string]string{networkEnabledS: "false", networkIntervalS: "10m", networkBatteryLowS: "15"} {
+	for name, v := range map[string]string{networkEnabledS: "false", networkIntervalS: "10m", networkBatteryLowS: "10",
+		networkSignalLowS: "0"} {
 		if err := st.setSetting(name, v); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if c, _ = st.networkConfig(); c.Enabled || c.Interval != 10*time.Minute || c.BatteryLow != 15 {
+	if c, _ = st.networkConfig(); c.Enabled || c.Interval != 10*time.Minute || c.BatteryLow != 10 ||
+		c.SignalLow != 0 {
 		t.Errorf("réglés : %+v", c)
 	}
 }
@@ -97,6 +101,9 @@ func netState(service bool, signal int, op string, roaming bool, battery int) ne
 	return networkState{Service: service, Signal: signal, Operator: op, Roaming: roaming, Battery: intp(battery)}
 }
 
+// watchConfig: battery_low at 20 %, no signal_low.
+var watchConfig = networkConfig{BatteryLow: 20}
+
 // watchNames runs the readings and returns "name[:cause]" of each event.
 func watchNames(w *networkWatch, readings ...any) []string {
 	var out []string
@@ -104,9 +111,9 @@ func watchNames(w *networkWatch, readings ...any) []string {
 		var evs []event
 		switch r := r.(type) {
 		case networkState:
-			evs = w.observe(r, nil, 20)
+			evs = w.observe(r, nil, watchConfig)
 		case error:
-			evs = w.observe(networkState{}, r, 20)
+			evs = w.observe(networkState{}, r, watchConfig)
 		}
 		for _, e := range evs {
 			n := e.Event
@@ -159,11 +166,44 @@ func TestNetworkWatchRules(t *testing.T) {
 	}
 }
 
+// #173: signal_low once at or under the threshold with the service,
+// rearmed above it; never without network (network_lost) nor when off.
+func TestNetworkWatchSignalLow(t *testing.T) {
+	op := "Démo Télécom"
+	bars := func(n int) networkState { return netState(true, n+1, op, false, 80) }
+	lost := netState(false, 0, "", false, 80)
+	for _, c := range []struct {
+		name      string
+		threshold int
+		readings  []networkState
+		want      int
+	}{
+		{"une fois", 1, []networkState{bars(3), bars(1), bars(0), bars(1)}, 1},
+		{"réarmé", 1, []networkState{bars(1), bars(2), bars(1)}, 2},
+		{"seuil 2", 2, []networkState{bars(3), bars(2)}, 1},
+		{"sans réseau", 1, []networkState{bars(3), lost, lost}, 0},
+		{"désactivé", 0, []networkState{bars(0), bars(1)}, 0},
+	} {
+		w := &networkWatch{}
+		got := 0
+		for _, r := range c.readings {
+			for _, e := range w.observe(r, nil, networkConfig{BatteryLow: 20, SignalLow: c.threshold}) {
+				if e.Event == "signal_low" {
+					got++
+				}
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s : %d signal_low, attendu %d", c.name, got, c.want)
+		}
+	}
+}
+
 // The events carry the state read, and nothing personal (SC-005).
 func TestNetworkWatchEventContent(t *testing.T) {
 	w := &networkWatch{}
 	s := netState(true, 3, "Démo Télécom", true, 55)
-	evs := w.observe(s, nil, 20)
+	evs := w.observe(s, nil, watchConfig)
 	if len(evs) != 1 || evs[0].Network == nil || evs[0].Network.Signal != 3 || evs[0].Queue != "" {
 		t.Fatalf("%+v", evs)
 	}
@@ -173,7 +213,7 @@ func TestNetworkWatchEventContent(t *testing.T) {
 			t.Errorf("%q dans %s", k, b)
 		}
 	}
-	if evs := w.observe(networkState{}, &networkError{cause: netRefused}, 20); len(evs) != 1 || evs[0].Network != nil {
+	if evs := w.observe(networkState{}, &networkError{cause: netRefused}, watchConfig); len(evs) != 1 || evs[0].Network != nil {
 		t.Errorf("indisponible : %+v", evs)
 	}
 }

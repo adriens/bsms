@@ -327,6 +327,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	network := a.newNetworkLoop(served)
 	api := &apiServer{st: st.with(sourceAPI), user: user, password: password, port: port, poll: poll,
 		tracker: tracker, simulation: demo != nil, masked: a.opts.mask, inbox: inbox, network: network,
+		closing: make(chan struct{}),
 		wake: func() {
 			select {
 			case wake <- struct{}{}:
@@ -343,6 +344,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	srv := &http.Server{Handler: api.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) }}
+	srv.RegisterOnShutdown(func() { close(api.closing) })
 
 	urls := []string{fmt.Sprintf("http://127.0.0.1:%d", port)}
 	if len(listeners) == 2 {

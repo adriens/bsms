@@ -694,15 +694,36 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
   longtemps, ou un rapport à partager, travaillez sur une copie faite par
   `bsms backup`. N'écrivez jamais dans la base avec un autre outil.
 
+- **Vues de reporting** : la base porte des vues en étoile, à lire plutôt que
+  les tables. Elles n'exposent ni texte (seulement sa longueur), ni clé, ni
+  adresse du téléphone. Heures en UTC (`AAAA-MM-JJ HH:MM:SS`), codes identiques
+  à la sortie JSON.
+
+  | Vue | Une ligne par… |
+  |---|---|
+  | `fact_message` | SMS reçu (`in`) ou envoyé (`out`) : état, priorité, segments, latence, origine, file, groupe, STOP |
+  | `fact_event` | entrée du journal (les logs) : source, niveau, nom, cause |
+  | `fact_network` | relevé du téléphone : signal, batterie, service, itinérance, opérateur |
+  | `fact_mesh` | paquet Meshtastic reçu ou envoyé (`batch` regroupe les parties) |
+  | `dim_correspondent` | numéro ou expéditeur : `contact`, `alphanumeric`, `short_code`, `unknown` |
+  | `dim_contact`, `dim_group`, `dim_queue` | contact, groupe (membres, STOP), file |
+  | `dim_mesh_node`, `dim_mesh_channel`, `dim_mesh_trust` | nœud, canal, nœud de confiance |
+  | `bridge_group`, `bridge_mesh_right` | correspondant dans un groupe, droit sur un canal |
+
   ```bash
+  # À qui ai-je le plus écrit en 2026 ?
   sqlite3 -readonly ~/.config/bsms/bsms.db \
-    "SELECT strftime('%Y-%m', finished_at) mois, state, count(*)
-     FROM sms GROUP BY 1, 2 ORDER BY 1"
+    "SELECT d.name, count(*) sms FROM fact_message m JOIN dim_correspondent d USING (correspondent_key)
+     WHERE m.direction = 'out' AND m.at_utc >= '2026-01-01' AND m.at_utc < '2027-01-01'
+     GROUP BY m.correspondent_key ORDER BY sms DESC LIMIT 1"
   # Analyse lourde : DuckDB sur une copie
   bsms backup ~/rapports/
   duckdb -c "ATTACH '$(ls -t ~/rapports/bsms-*.db | head -1)' AS b (TYPE sqlite, READ_ONLY);
-             SELECT state, count(*) FROM b.sms GROUP BY state"
+             SELECT * FROM sqlite_query('b', 'SELECT direction, count(*) FROM fact_message GROUP BY 1')"
   ```
+
+  DuckDB ne relit pas `fact_message` ni `fact_mesh` par `FROM b.vue` : passez
+  par `sqlite_query`, qui fait exécuter la requête par SQLite.
 - Pas de fichier de configuration : réglages dans la base (`bsms config`),
   options et variables d'environnement (`BSMS_DEVICE`, `BSMS_DB`,
   `BSMS_RETENTION`).

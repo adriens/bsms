@@ -120,3 +120,56 @@ SELECT r.channel, CASE WHEN r.contact_id IS NOT NULL THEN 'contact' ELSE 'group'
 	coalesce(coalesce(nullif(c.display_name, ''), c.alias), g.name) AS target, datetime(r.created_at) AS created_at_utc
 FROM mesh_right r LEFT JOIN contact c ON c.id = r.contact_id LEFT JOIN contact_group g ON g.id = r.group_id;
 `
+
+// aggMigration (migration 13) gives fact_message the times an SMS entered and
+// left its queue, and adds the minute aggregates of the dashboard:
+// agg_message_minute (SMS finished or received, by minute, direction, state,
+// queue, priority and origin) and agg_queue_minute (SMS entering and leaving
+// each queue, by minute; the depth at T is the sum of enqueued - finished
+// before T). Each branch groups the table on the very expression of its index,
+// so a period is read by index, never by scanning sms or inbox.
+const aggMigration = `
+DROP VIEW fact_message;
+CREATE VIEW fact_message AS
+SELECT 'in-' || id AS message_key, 'in' AS direction, datetime(received_at) AS at_utc,
+	coalesce(number, sender) AS correspondent_key, 'received' AS state, NULL AS priority, NULL AS encoding,
+	NULL AS segments, NULL AS attempts, NULL AS latency_s,
+	round((julianday(fetched_at) - julianday(received_at)) * 86400, 3) AS fetch_delay_s,
+	length(text) AS chars, stop_request, stop_applied_at IS NOT NULL AS stop_applied,
+	read_at IS NOT NULL AS is_read, 'phone' AS origin, NULL AS queue, NULL AS group_name,
+	NULL AS cause, NULL AS ignore_opt_out, NULL AS replayed, NULL AS enqueued_utc, NULL AS finished_utc
+FROM inbox
+UNION ALL
+SELECT 'out-' || id, 'out', datetime(coalesce(finished_at, enqueued_at)), number, state,
+	CASE priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END, encoding, segments, attempts,
+	round((julianday(finished_at) - julianday(enqueued_at)) * 86400, 3), NULL, length(text), 0, 0, NULL,
+	CASE WHEN replay_of IS NOT NULL THEN 'replay' WHEN mesh_rx_id IS NOT NULL THEN 'mesh'
+		WHEN message_id IS NOT NULL THEN 'api' ELSE 'cli' END,
+	queue, group_name, nullif(last_error, ''), ignore_opt_out, replayed_as IS NOT NULL,
+	datetime(enqueued_at), datetime(finished_at)
+FROM sms;
+
+CREATE INDEX sms_minute ON sms (strftime('%Y-%m-%dT%H:%M:00Z', coalesce(finished_at, enqueued_at)));
+CREATE INDEX sms_enqueued_minute ON sms (queue, strftime('%Y-%m-%dT%H:%M:00Z', enqueued_at));
+CREATE INDEX sms_finished_minute ON sms (queue, strftime('%Y-%m-%dT%H:%M:00Z', finished_at)) WHERE finished_at IS NOT NULL;
+CREATE INDEX inbox_minute ON inbox (strftime('%Y-%m-%dT%H:%M:00Z', received_at));
+
+CREATE VIEW agg_message_minute AS
+SELECT strftime('%Y-%m-%dT%H:%M:00Z', coalesce(finished_at, enqueued_at)) AS minute_utc, 'out' AS direction, state,
+	queue, CASE priority WHEN 0 THEN 'low' WHEN 1 THEN 'high' ELSE 'urgent' END AS priority,
+	CASE WHEN replay_of IS NOT NULL THEN 'replay' WHEN mesh_rx_id IS NOT NULL THEN 'mesh'
+		WHEN message_id IS NOT NULL THEN 'api' ELSE 'cli' END AS origin,
+	count(*) AS messages, sum(segments) AS segments,
+	sum(round((julianday(finished_at) - julianday(enqueued_at)) * 86400, 3)) AS latency_s_sum
+FROM sms GROUP BY 1, 3, 4, 5, 6
+UNION ALL
+SELECT strftime('%Y-%m-%dT%H:%M:00Z', received_at), 'in', 'received', NULL, NULL, 'phone', count(*), NULL, NULL
+FROM inbox GROUP BY 1;
+
+CREATE VIEW agg_queue_minute AS
+SELECT strftime('%Y-%m-%dT%H:%M:00Z', enqueued_at) AS minute_utc, queue, count(*) AS enqueued, 0 AS finished
+FROM sms GROUP BY 2, 1
+UNION ALL
+SELECT strftime('%Y-%m-%dT%H:%M:00Z', finished_at), queue, 0, count(*)
+FROM sms WHERE finished_at IS NOT NULL GROUP BY 2, 1;
+`

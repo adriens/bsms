@@ -19,7 +19,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 ## Phase 1: Setup
 
-- [ ] T001 Créer la branche `028-dashboard-grafana` depuis `origin/main` dans un worktree `/tmp/bsms-028` ; `GOTMPDIR=~/.cache/gotmp go test ./...` vert avant tout changement
+- [X] T001 Créer la branche `028-dashboard-grafana` depuis `origin/main` dans un worktree `/tmp/bsms-028` ; `GOTMPDIR=~/.cache/gotmp go test ./...` vert avant tout changement
 
 ---
 

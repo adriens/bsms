@@ -132,7 +132,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [x] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 6 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
 - [x] T037 [P] Test CSP dans `web_test.go` : en-tête inchangé, aucun `style=`, `<script>` en ligne ni URL `http(s)://` externe dans les pages (SC-007)
 - [x] T038 [P] README.md « Accueil et tableau de bord » : rangées et périmètre des panneaux, périodes, direct et rafraîchissement, thème, changement de `from` en 7 j, lien Supervision (FR-023)
-- [ ] T039 Captures sombre et claire en démo masquée pour le README (données fictives), puis dérouler quickstart.md (scénarios 1 à 11)
+- [x] T039 Captures sombre et claire en démo masquée pour le README (données fictives), puis dérouler quickstart.md (scénarios 1 à 11)
 - [ ] T040 gofmt, `go vet ./...`, `go test ./...` ; commit `feat(dashboard): …` avec le trailer, PR, CI verte, squash-merge
 
 ---

@@ -143,6 +143,8 @@ homebrew_casks:
       shell_parameter_format: cobra
       shells: [bash, zsh, fish]
     caveats: |
+      Skill pour les agents IA (Claude Code, Copilot CLI, Codex, Gemini) : bsms skill install
+      bsms la met ensuite à jour seul, au premier lancement après brew upgrade.
       bsms passe par BlueZ et obexd, que Homebrew ne fournit pas :
         sudo apt install bluez bluez-obexd   # Debian, Ubuntu
         sudo dnf install bluez bluez-obexd   # Fedora

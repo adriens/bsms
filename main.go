@@ -18,6 +18,7 @@ var version, builtBy string
 
 func main() {
 	opts := &options{json: wantsJSON(os.Args[1:])}
+	refreshSkills(os.Args[1:], os.Stderr)
 	root := newRootCmd(func(w io.Writer) phone { return dbusPhone{verbose: w} },
 		defaultStore, transferLockDir(), opts, os.Stdin, os.Stdout, os.Stderr)
 	fangOpts := []fang.Option{

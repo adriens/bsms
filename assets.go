@@ -32,3 +32,9 @@ var uiFS = func() fs.FS {
 	}
 	return sub
 }()
+
+// skillMD is the agent skill installed by bsms skill install: the one of this
+// very version of bsms.
+//
+//go:embed skills/bsms/SKILL.md
+var skillMD []byte

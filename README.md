@@ -1557,24 +1557,46 @@ gomplate -i 'Coupure prévue le {{ (time.Now.AddDate 0 0 1).Format "02/01" }} de
 [`skills/bsms/SKILL.md`](skills/bsms/SKILL.md) apprend à un agent IA à utiliser
 bsms : commandes en `--json`, codes de sortie, et règles de prudence (aucun envoi
 sans confirmation, `--dry-run` d'abord, pas de relance sur le code 3, vie privée).
-Elle suit le format ouvert [Agent Skills](https://agentskills.io) : un seul fichier
-à copier dans le dossier de skills de l'agent.
+Elle suit le format ouvert [Agent Skills](https://agentskills.io) et elle est embarquée
+dans bsms, à la version du binaire. bsms la copie lui-même, sans réseau, depuis n'importe
+quel terminal :
 
 ```bash
-URL=https://raw.githubusercontent.com/adriens/bsms/main/skills/bsms/SKILL.md
+bsms skill install   # installe ou met à jour la skill
+bsms skill status    # à jour, périmée ou absente ? (code 1 si à refaire)
 ```
 
-| Agent | Installation (pour tous les projets) |
-|---|---|
-| Claude Code | `mkdir -p ~/.claude/skills/bsms && curl -fsSL "$URL" -o ~/.claude/skills/bsms/SKILL.md` |
-| GitHub Copilot CLI | `copilot skill add "$URL"` |
-| OpenAI Codex CLI | `mkdir -p ~/.agents/skills/bsms && curl -fsSL "$URL" -o ~/.agents/skills/bsms/SKILL.md` |
-| Gemini CLI | `gemini skills install https://github.com/adriens/bsms --path skills/bsms` |
-| Antigravity CLI (`agy`) | `mkdir -p ~/.gemini/antigravity-cli/skills/bsms && curl -fsSL "$URL" -o ~/.gemini/antigravity-cli/skills/bsms/SKILL.md` (dossier à confirmer) |
+`install` écrit `bsms/SKILL.md` dans les deux dossiers de skills personnels :
 
-`~/.agents/skills/` est lu par Codex, Copilot CLI et Gemini CLI : une seule copie
-suffit pour ces trois agents. Dans l'agent, demandez par exemple « envoie
-"Bien arrivé" à rastadidi » : il vérifie avec `--dry-run`, puis attend votre accord.
+| Dossier | Lu par |
+|---|---|
+| `~/.agents/skills/` | GitHub Copilot CLI, OpenAI Codex, Gemini CLI, Antigravity |
+| `~/.claude/skills/` | Claude Code |
+
+Relancer `install` ne réécrit rien si la skill est déjà à jour. **Après une mise à jour de
+bsms**, quel que soit le canal (Homebrew, deb, rpm, AUR, Nix, archive), le premier lancement
+de bsms remplace les skills déjà installées qui diffèrent de la sienne, et l'annonce sur la
+sortie d'erreur (`bsms: skill bsms mise à jour : …`). Il n'en crée jamais, et ne fait rien
+pendant l'autocomplétion. `bsms skill status` dit si une copie est à jour, périmée ou
+absente (code 1 s'il faut agir) ; `bsms skill update` met à jour sans rien créer.
+`--dir <dossier>` (répétable) vise un autre dossier de skills ; `bsms skill show` affiche la
+skill, et `--json` sert aux scripts. Relancer ensuite l'agent pour qu'il la recharge.
+
+Sans bsms sur la machine (un autre poste, par exemple), récupérer le fichier puis le copier,
+commande par commande (bash, zsh, fish, sh) :
+
+```bash
+curl -fsSL -o SKILL.md https://raw.githubusercontent.com/adriens/bsms/main/skills/bsms/SKILL.md
+mkdir -p ~/.agents/skills/bsms ~/.claude/skills/bsms
+cp SKILL.md ~/.agents/skills/bsms/
+cp SKILL.md ~/.claude/skills/bsms/
+```
+
+Sans `curl` : `wget -O SKILL.md <même adresse>`. Cette copie suit `main`, pas forcément la
+version installée de bsms.
+
+Dans l'agent, demandez par exemple « envoie "Bien arrivé" à rastadidi » : il vérifie avec
+`--dry-run`, puis attend votre accord.
 
 ## Codes de sortie
 

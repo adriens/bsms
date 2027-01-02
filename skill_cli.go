@@ -1,0 +1,296 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+)
+
+// skillName is the folder of the skill inside a skills folder.
+const skillName = "bsms"
+
+// skillDirs are the personal skills folders read by the agents: the shared
+// one (Copilot CLI, Codex, Gemini CLI, Antigravity) and Claude Code's.
+var skillDirs = []string{".agents/skills", ".claude/skills"}
+
+// skillInstall is one SKILL.md written by bsms skill install.
+type skillInstall struct {
+	Path   string `json:"path"`
+	Status string `json:"status"` // created, updated, unchanged
+}
+
+// skillState is a SKILL.md as bsms skill status sees it.
+type skillState struct {
+	Path   string `json:"path"`
+	Status string `json:"status"` // up_to_date, outdated, missing
+}
+
+// defaultSkillDirs are the personal skills folders, or those of --dir.
+func defaultSkillDirs(dirs []string) ([]string, error) {
+	if len(dirs) > 0 {
+		return dirs, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("dossier personnel introuvable : %w ; indiquer --dir", err)
+	}
+	for _, d := range skillDirs {
+		dirs = append(dirs, filepath.Join(home, d))
+	}
+	return dirs, nil
+}
+
+func newSkillCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "skill",
+		Short: "Installe la skill bsms pour les agents IA (Claude Code, Copilot CLI, Codex, Gemini…)",
+		Long: "La skill apprend à un agent IA à utiliser bsms : commandes en --json, codes de sortie,\n" +
+			"et règles de prudence. Elle est embarquée dans bsms, à la version de ce binaire.",
+		Args: cobra.ArbitraryArgs,
+		RunE: helpOrUsage(a.opts, a.stderr),
+	}
+	cmd.AddCommand(newSkillInstallCmd(a), newSkillUpdateCmd(a), newSkillStatusCmd(a), newSkillShowCmd(a))
+	return cmd
+}
+
+func newSkillInstallCmd(a *app) *cobra.Command {
+	var dirs []string
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Copie la skill dans les dossiers de skills des agents",
+		Long: "Écrit <dossier>/bsms/SKILL.md dans chaque dossier de skills personnel :\n" +
+			"  ~/.agents/skills  lu par GitHub Copilot CLI, OpenAI Codex, Gemini CLI, Antigravity\n" +
+			"  ~/.claude/skills  lu par Claude Code\n" +
+			"Relancer la commande après une mise à jour de bsms met la skill à jour.",
+		Example: "  bsms skill install\n  bsms skill install --dir ~/.gemini/skills\n  bsms skill install --json",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(*cobra.Command, []string) error {
+			dirs, err := defaultSkillDirs(dirs)
+			if err != nil {
+				return err
+			}
+			var done []skillInstall
+			for _, d := range dirs {
+				r, err := installSkill(d)
+				if err != nil {
+					return err
+				}
+				done = append(done, r)
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, map[string]any{"installed": done})
+			}
+			labels := map[string]string{"created": "installée", "updated": "mise à jour", "unchanged": "déjà à jour"}
+			for _, r := range done {
+				fmt.Fprintf(a.stdout, "%-12s %s\n", labels[r.Status], r.Path)
+			}
+			_, err = fmt.Fprintf(a.stdout, "Skill bsms %s prête : relancer l'agent pour qu'il la charge.\n", displayVersion(version))
+			return err
+		},
+	}
+	cmd.Flags().StringArrayVar(&dirs, "dir", nil, "dossier de skills où installer (répétable), à la place de ~/.agents/skills et ~/.claude/skills")
+	return cmd
+}
+
+func newSkillUpdateCmd(a *app) *cobra.Command {
+	var dirs []string
+	cmd := &cobra.Command{
+		Use:   "update",
+		Short: "Met à jour les skills déjà installées, sans en créer",
+		Long: "Comme install, mais seulement là où la skill est déjà installée : un dossier sans skill\n" +
+			"reste intact. bsms le fait aussi seul au premier lancement après une mise à jour.",
+		Example: "  bsms skill update",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(*cobra.Command, []string) error {
+			dirs, err := defaultSkillDirs(dirs)
+			if err != nil {
+				return err
+			}
+			done := []skillInstall{}
+			for _, d := range dirs {
+				st, err := skillStatus(d)
+				if err != nil {
+					return err
+				}
+				if st.Status == "missing" {
+					continue
+				}
+				r, err := installSkill(d)
+				if err != nil {
+					return err
+				}
+				done = append(done, r)
+			}
+			if a.opts.json {
+				return printJSON(a.stdout, map[string]any{"installed": done})
+			}
+			labels := map[string]string{"updated": "mise à jour", "unchanged": "déjà à jour"}
+			for _, r := range done {
+				fmt.Fprintf(a.stdout, "%-12s %s\n", labels[r.Status], r.Path)
+			}
+			if len(done) == 0 {
+				_, err = fmt.Fprintln(a.stdout, "Aucune skill bsms installée : rien à mettre à jour (bsms skill install pour l'installer).")
+			}
+			return err
+		},
+	}
+	cmd.Flags().StringArrayVar(&dirs, "dir", nil, "dossier de skills à mettre à jour (répétable), à la place de ~/.agents/skills et ~/.claude/skills")
+	return cmd
+}
+
+func newSkillStatusCmd(a *app) *cobra.Command {
+	var dirs []string
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Dit si la skill installée est à jour, par exemple après une mise à jour de bsms",
+		Long: "Compare chaque SKILL.md installé à la skill de ce binaire. Code de sortie 0 si toutes\n" +
+			"les copies présentes sont à jour, 1 si l'une est périmée ou si aucune n'est installée.",
+		Example: "  bsms skill status\n  bsms skill status --json",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(*cobra.Command, []string) error {
+			dirs, err := defaultSkillDirs(dirs)
+			if err != nil {
+				return err
+			}
+			var states []skillState
+			outdated, present := false, false
+			for _, d := range dirs {
+				st, err := skillStatus(d)
+				if err != nil {
+					return err
+				}
+				outdated = outdated || st.Status == "outdated"
+				present = present || st.Status != "missing"
+				states = append(states, st)
+			}
+			var fail string
+			switch {
+			case outdated:
+				fail = "skill périmée : lancer bsms skill install pour la mettre à jour"
+			case !present:
+				fail = "skill absente : lancer bsms skill install"
+			}
+			if a.opts.json {
+				doc := map[string]any{"version": displayVersion(version), "up_to_date": fail == "", "skills": states}
+				if fail != "" {
+					return inputError{[]string{fail}, doc}
+				}
+				return printJSON(a.stdout, doc)
+			}
+			labels := map[string]string{"up_to_date": "à jour", "outdated": "périmée", "missing": "absente"}
+			for _, st := range states {
+				fmt.Fprintf(a.stdout, "%-8s %s\n", labels[st.Status], st.Path)
+			}
+			if fail != "" {
+				return errors.New(fail)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringArrayVar(&dirs, "dir", nil, "dossier de skills à vérifier (répétable), à la place de ~/.agents/skills et ~/.claude/skills")
+	return cmd
+}
+
+// skillStatus compares dir/bsms/SKILL.md with the embedded skill.
+func skillStatus(dir string) (skillState, error) {
+	path := filepath.Join(dir, skillName, "SKILL.md")
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return skillState{path, "missing"}, nil
+	case err != nil:
+		return skillState{path, ""}, fmt.Errorf("lecture de %s : %w", path, err)
+	case bytes.Equal(b, skillMD):
+		return skillState{path, "up_to_date"}, nil
+	}
+	return skillState{path, "outdated"}, nil
+}
+
+func newSkillShowCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:     "show",
+		Short:   "Affiche la skill (SKILL.md) sur la sortie standard",
+		Example: "  bsms skill show\n  bsms skill show > SKILL.md",
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(*cobra.Command, []string) error {
+			_, err := a.stdout.Write(skillMD)
+			return err
+		},
+	}
+}
+
+// installSkill writes dir/bsms/SKILL.md, atomically, unless it already holds
+// this very skill.
+func installSkill(dir string) (skillInstall, error) {
+	path := filepath.Join(dir, skillName, "SKILL.md")
+	r := skillInstall{Path: path, Status: "created"}
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil && bytes.Equal(old, skillMD):
+		r.Status = "unchanged"
+		return r, nil
+	case err == nil:
+		r.Status = "updated"
+	case !errors.Is(err, fs.ErrNotExist):
+		return r, fmt.Errorf("lecture de %s : %w", path, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return r, fmt.Errorf("création de %s : %w", filepath.Dir(path), err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".SKILL.md.*")
+	if err != nil {
+		return r, fmt.Errorf("écriture dans %s : %w", filepath.Dir(path), err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(skillMD); err != nil {
+		tmp.Close()
+		return r, fmt.Errorf("écriture de %s : %w", path, err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return r, err
+	}
+	if err := tmp.Close(); err != nil {
+		return r, fmt.Errorf("écriture de %s : %w", path, err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return r, fmt.Errorf("écriture de %s : %w", path, err)
+	}
+	return r, nil
+}
+
+// refreshSkills updates the skills already installed in the personal folders
+// when they differ from the embedded one, as on the first run after an
+// upgrade, whatever the package (brew, deb, rpm, AUR, Nix): no package hook
+// may write in the user's home. It creates nothing, fails silently, and
+// leaves the completion (Tab) and the skill commands alone.
+func refreshSkills(args []string, stderr io.Writer) {
+	for _, a := range args {
+		if a == "" || a[0] == '-' {
+			continue
+		}
+		switch a {
+		case "skill", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+			return
+		}
+		break
+	}
+	dirs, err := defaultSkillDirs(nil)
+	if err != nil {
+		return
+	}
+	for _, d := range dirs {
+		if st, err := skillStatus(d); err != nil || st.Status != "outdated" {
+			continue
+		}
+		if r, err := installSkill(d); err == nil {
+			fmt.Fprintf(stderr, "bsms: skill bsms mise à jour : %s\n", r.Path)
+		}
+	}
+}

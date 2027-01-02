@@ -129,3 +129,14 @@ func TestMeshEventText(t *testing.T) {
 		}
 	}
 }
+
+// serve clears the screen of a terminal only, keeping the scrollback.
+func TestClearScreen(t *testing.T) {
+	for _, pretty := range []bool{true, false} {
+		var buf bytes.Buffer
+		newLogSink(&buf, pretty).clearScreen()
+		if want := map[bool]string{true: "\x1b[H\x1b[2J"}[pretty]; buf.String() != want {
+			t.Errorf("pretty=%v : %q", pretty, buf.String())
+		}
+	}
+}

@@ -242,6 +242,12 @@ données du site : retour au sombre.
   bougent à la seconde).
 - **FR-018**: Un voyant MUST indiquer l'état du direct (connecté, reconnexion, arrêté). Après une
   coupure, la page MUST se reconnecter seule et reprendre sans doublon ni perte dans le fil.
+- **FR-026**: Un bouton « Activer les notifications » MUST demander l'autorisation du
+  navigateur ; une fois accordée (mémorisée dans le navigateur), les événements du flux MUST
+  produire les mêmes notifications que la console et `serve` (SMS reçu, demande STOP, SMS en
+  échec, téléphone déconnecté puis de retour, regroupées, nouveaux essais d'une même coupure
+  silencieux), seulement quand l'onglet est caché, jamais avec le texte d'un SMS ni un numéro
+  en clair. Refusée ou non prise en charge, le bouton le dit et rien d'autre ne change.
 - **FR-019**: Sans direct possible, la page MUST se replier sur un rafraîchissement toutes les
   30 s.
 

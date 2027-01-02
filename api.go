@@ -800,7 +800,14 @@ func (s *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 	}
 	doc["checks"] = map[string]healthCheck{"queue:pending": queue, "poll": poll}
 	if seq, err := s.st.lastSeq(); err == nil {
-		doc["events"] = map[string]int64{"last_seq": seq}
+		ev := map[string]any{"last_seq": seq}
+		if f, err := s.st.eventsFileStatus(s.st.db); err == nil {
+			ev["file"] = f.Path != ""
+			if f.Error != "" {
+				ev["file_error"] = f.Error
+			}
+		}
+		doc["events"] = ev
 	}
 	if s.inbox != nil {
 		doc["inbox"] = s.inbox.health()

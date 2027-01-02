@@ -1379,6 +1379,14 @@
             "properties": {
               "last_seq": {
                 "type": "integer"
+              },
+              "file": {
+                "type": "boolean",
+                "description": "Le journal est recopié dans le fichier `events.file`."
+              },
+              "file_error": {
+                "type": "string",
+                "description": "Échec en cours de l'écriture du fichier du journal, sans chemin."
               }
             }
           }
@@ -1511,6 +1519,8 @@
           "inbox_pruned",
           "inbox_purged",
           "inbox_file_failed",
+          "events_file_failed",
+          "events_file_missed",
           "inbox_late",
           "phone_sent",
           "phone_sent_late",

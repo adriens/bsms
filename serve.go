@@ -460,6 +460,20 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 		}
 	}()
 
+	flushEvery := eventsFileEvery
+	go func() {
+		t := time.NewTicker(flushEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-t.C:
+				served.flushEventsFile() // catch up after a failure (research R8)
+			}
+		}
+	}()
+
 	backupEvery := backupCheckEvery
 	go func() {
 		var failed time.Time // slot of the last failure: one event per slot

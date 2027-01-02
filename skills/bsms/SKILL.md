@@ -281,6 +281,7 @@ Ne créer ou modifier un contact (`contact add`, `contact edit`) qu'à la demand
 bsms events --json --limit 20               # {"events":[{"time","event","source","level",…}]}
 bsms events --json --sms <id>               # histoire d'un SMS envoyé
 bsms events --json --level warn --since 24h
+bsms config get events.file                 # si réglé : le même journal, une ligne JSON par événement
 bsms about --json                           # version, système, Bluetooth, téléphone, file, service
 bsms devices --json                         # téléphones appairés compatibles
 bsms check --json                           # teste l'accès aux messages, sans rien envoyer

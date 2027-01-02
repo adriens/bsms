@@ -128,6 +128,8 @@ type journalInfo struct {
 	LastSeq   int64      `json:"last_seq,omitempty"`
 	LastEvent string     `json:"last_event,omitempty"`
 	LastAt    *time.Time `json:"last_at,omitempty"`
+	File      string     `json:"file,omitempty"`       // events.file, ~ for the home directory
+	FileError string     `json:"file_error,omitempty"` // its failure in progress
 }
 
 // networkInfo is the last network state recorded by serve (research R9):
@@ -638,6 +640,12 @@ func readDatabase(ctx context.Context, path string, s *snapshot) {
 			return
 		}
 		j.LastSeq = seq.Int64
+		if file, _ := getSetting(tx, eventsFileS); file != "" && tables["events_file"] {
+			j.File = homeless(file)
+			var e sql.NullString
+			tx.QueryRowContext(ctx, `SELECT error FROM events_file WHERE id = 1`).Scan(&e)
+			j.FileError = homeless(e.String)
+		}
 		if j.Events > 0 {
 			if tx.QueryRowContext(ctx, `SELECT name, at FROM event ORDER BY seq DESC LIMIT 1`).Scan(&last, &at) == nil {
 				j.LastEvent, j.LastAt = last.String, parseAt(at.String)

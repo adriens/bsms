@@ -26,7 +26,7 @@ var eventNames = []string{
 	"started", "stopped", "enqueued", "sent", "rejected", "unknown", "expired", "cancelled",
 	"priority_changed", "replayed", "deleted", "queue_purged", "history_pruned", "connect_failed",
 	"phone_back", "sms_received", "inbox_fetched", "inbox_failed", "inbox_unread_restored",
-	"inbox_pruned", "inbox_purged", "inbox_file_failed", "inbox_late", "phone_sent", "phone_sent_late",
+	"inbox_pruned", "inbox_purged", "inbox_file_failed", "events_file_failed", "events_file_missed", "inbox_late", "phone_sent", "phone_sent_late",
 	"history_imported", "opt_out_applied", "network_state", "network_lost", "network_back",
 	"network_changed", "battery_low", "signal_low", "network_unavailable", "contacts_merged",
 	"mesh_enabled", "mesh_disabled", "mesh_enqueued", "mesh_sent", "mesh_unknown", "mesh_truncated",
@@ -60,6 +60,8 @@ var eventKinds = map[string]eventKind{
 	"inbox_pruned":          {"SMS reçus effacés", "info", "⌫"},
 	"inbox_purged":          {"SMS reçus purgés", "warn", "⌫"},
 	"inbox_file_failed":     {"fichier inaccessible", "warn", "▲"},
+	"events_file_failed":    {"journal non écrit", "warn", "▲"},
+	"events_file_missed":    {"journal incomplet", "warn", "▲"},
 	"inbox_late":            {"SMS anciens rangés", "info", "⇣"},
 	"phone_sent":            {"envoyé du téléphone", "info", "→"},
 	"phone_sent_late":       {"envoyés anciens", "info", "⇣"},
@@ -319,6 +321,7 @@ func (st *store) committed(evs []event) {
 			st.observe(e)
 		}
 	}
+	st.flushEventsFile()
 }
 
 // insertEvent completes e (time, origin, queue, level, cleaned cause) and

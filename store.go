@@ -40,6 +40,7 @@ type store struct {
 	bell          *journalBell
 	observe       func(event) // if set, gets each event once committed
 	addEvent      *sql.Stmt   // insertion of an event, parsed once (SC-005)
+	evFile        *eventsFileState
 }
 
 // errNoStore: the database does not exist, and must not be created.
@@ -211,7 +212,7 @@ DROP INDEX IF EXISTS contact_number;
 CREATE UNIQUE INDEX contact_number ON contact (number);
 CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON contact (lower(email)) WHERE email IS NOT NULL;
 `, meshMigration, meshReplyMigration, metricsMigration, reportMigration, aggMigration,
-	phoneSentMigration}
+	phoneSentMigration, eventsFileMigration}
 
 // backfillEvents records one outcome event per finished SMS without one, in
 // the order they finished (research R9): once in migration 6, and after the
@@ -254,7 +255,7 @@ func openStore(path string, now func() time.Time, retention time.Duration) (*sto
 	}
 	db.SetMaxOpenConns(1)
 	st := &store{db: db, now: now, retention: retention, queue: defaultQueue, path: path, source: sourceCLI,
-		bell: newJournalBell()}
+		bell: newJournalBell(), evFile: &eventsFileState{}}
 	if err := st.migrate(); err != nil {
 		db.Close()
 		if errors.As(err, new(openError)) {

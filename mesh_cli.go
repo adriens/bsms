@@ -26,6 +26,12 @@ func newMeshCmd(a *app) *cobra.Command {
 			"recommandée) : bsms n'écoute jamais pour le mesh, la connexion est sortante.\n\n" +
 			"Transfert : quand il est actif (on), un SMS « mesh:<canal> texte » reçu d'un contact\n" +
 			"permis sur ce canal (allow) est mis en file mesh, envoyé par bsms serve ou inbox fetch.\n\n" +
+			"Réponses : un SMS « mesh: texte » part en message direct vers le nœud de confiance\n" +
+			"(trust). Une réponse faite dans l'appli (Répondre), chiffrée par clé publique, part par\n" +
+			"SMS au contact d'origine, pendant bsms serve, avec on --replies ; accusés ⏳ puis ✅ ou ❌.\n" +
+			"Plafonds : mesh.reply_rate (10 par heure), mesh.reply_daily (20 sur 24 h, au-delà les\n" +
+			"réponses sont coupées), fenêtre mesh.reply_window (24h). Un SMS mesh:stop d'un contact\n" +
+			"autorisé au direct les coupe. direct et stop sont des noms réservés.\n\n" +
 			"Réglages : mesh.node (/dev/ttyACM0 ou hôte:port, 4403 par défaut), mesh.channel\n" +
 			"(canal par défaut de send ; pub, le public, n'est jamais implicite), mesh.max_parts (3),\n" +
 			"mesh.rate (20 par heure), mesh.spacing (10s), mesh.ttl (6h).\n\n" +
@@ -33,7 +39,9 @@ func newMeshCmd(a *app) *cobra.Command {
 		Example: "  bsms config set mesh.node 127.0.0.1:4403\n" +
 			"  bsms mesh send --channel pub \"Hello world from github.com/adriens/bsms\"\n" +
 			"  bsms mesh allow famille famille\n" +
-			"  bsms mesh on --until 3d\n" +
+			"  bsms mesh trust !0000000b\n" +
+			"  bsms mesh allow jeanne direct\n" +
+			"  bsms mesh on --replies --until 3d\n" +
 			"  bsms mesh status",
 		Args: cobra.ArbitraryArgs,
 		RunE: helpOrUsage(a.opts, a.stderr),
@@ -606,9 +614,12 @@ func newMeshRightCmd(a *app, allow bool) *cobra.Command {
 		Use:   use + " <contact|groupe> <canal>…",
 		Short: short,
 		Long: "La cible est l'alias d'un contact ou le nom d'un groupe (jamais un numéro) ; les\n" +
-			"membres d'un groupe héritent de ses droits. Le public (pub) n'est permis qu'explicitement.",
-		Example: "  bsms mesh " + use + " famille famille\n  bsms mesh " + use + " jeanne bsms-prive pub",
-		Args:    usageArgs(cobra.MinimumNArgs(2)),
+			"membres d'un groupe héritent de ses droits. Le public (pub) n'est permis qu'explicitement.\n" +
+			"Le canal direct donne les messages directs vers le nœud de confiance (SMS « mesh: texte »),\n" +
+			"les réponses par SMS et le droit d'envoyer mesh:stop ; stop est réservé.",
+		Example: "  bsms mesh " + use + " famille famille\n  bsms mesh " + use + " jeanne bsms-prive pub\n" +
+			"  bsms mesh " + use + " jeanne direct",
+		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withStore(func(st *store) error { return a.meshRight(st.with("cli"), args[0], args[1:], allow) })
 		},
@@ -750,9 +761,11 @@ func newMeshStatusCmd(a *app) *cobra.Command {
 	var offline bool
 	cmd := &cobra.Command{
 		Use:   "status [--offline]",
-		Short: "Montre le transfert, le nœud, ses canaux, les droits et la file mesh",
+		Short: "Montre le transfert, les réponses, le nœud, ses canaux, les droits et la file mesh",
 		Long: "Ouvre une courte session avec le nœud pour relire ses canaux, sauf --offline\n" +
-			"(copie en base seulement). Code 0 même si le nœud est injoignable.",
+			"(copie en base seulement) ou si bsms serve tient le lien. Montre aussi les réponses\n" +
+			"(actives, ou coupées et pourquoi), les nœuds de confiance, les SMS nés du mesh et le\n" +
+			"lien (permanent pendant serve, à la demande sinon). Code 0 même si le nœud est injoignable.",
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.withStore(func(st *store) error { return a.meshStatus(cmd.Context(), st.with("cli"), offline) })

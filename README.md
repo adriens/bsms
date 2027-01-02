@@ -827,6 +827,67 @@ le groupe `equipe` peut transférer vers `famille`, et des SMS fictifs
 `mesh:famille …` arrivent. Banc de test sans matériel (deux `meshtasticd` en
 conteneurs reliés par MQTT, téléphone en Wi-Fi) : [docs/mesh-banc.md](docs/mesh-banc.md).
 
+### Répondre depuis Meshtastic
+
+Un SMS `mesh: texte` (sans canal, ou `mesh:direct texte`) part en **message direct**
+vers le nœud de confiance (ton téléphone ou ta radio de poche), préfixé du nom du
+contact. Tu y **réponds** dans l'appli Meshtastic (appui long › Répondre) : bsms
+envoie ta réponse par SMS au contact d'origine, depuis le numéro du téléphone de bsms.
+
+```bash
+bsms mesh trust !0000000b            # nom et empreinte de la clé : compare avec l'appli
+bsms mesh allow maman direct         # qui peut t'écrire en direct (et recevoir tes réponses)
+bsms mesh on --replies --until 1d    # transfert + réponses par SMS, 24 h
+bsms mesh status                     # réponses, confiance, sms mesh, derniers, lien
+bsms mesh untrust !0000000b          # retire le nœud ; ses messages en attente sont annulés
+```
+
+- **Sécurité par clé publique** : seul un message direct **chiffré par clé publique**
+  (firmware ≥ 2.5), venu d'un nœud déclaré par `mesh trust` **avec la même clé**, peut
+  produire un SMS. Un message de canal est ignoré ; un message direct d'un nœud inconnu,
+  non chiffré ou dont la clé a changé est rejeté (`mesh_rx_rejected`), sans réponse. Si la clé change (nœud
+  réinitialisé), `mesh status` le signale : refais `bsms mesh trust`, après avoir comparé
+  l'empreinte (44 caractères, base64) avec celle de l'appli (Nœuds › nœud › Clé publique).
+  Le nœud se désigne par son identifiant (`!abcd1234`), jamais par son nom.
+- **Réponse seulement** : un message écrit sans « Répondre » ne donne pas de SMS, il reçoit
+  ❌ et le texte d'usage. La réponse doit viser un message transféré de moins de
+  `mesh.reply_window` (24 h, de 1 h à 72 h) ; elle va au contact d'origine, s'il existe
+  encore et garde le droit `direct`.
+- **Plafonds** : `mesh.reply_rate` (10) réponses par heure, au-delà refus « plafond
+  horaire » ; `mesh.reply_daily` (20) sur 24 h, au-delà les réponses sont **coupées**
+  (`mesh_replies_off`) jusqu'au prochain `bsms mesh on --replies`.
+- **`mesh:stop`** : un SMS `mesh:stop` d'un contact autorisé au direct coupe les réponses
+  (le transfert continue). `bsms mesh status` dit qui les a coupées ; `bsms mesh on
+  --replies` les rallume. `stop` et `direct` sont des noms réservés, pas des canaux.
+- **Accusés** : bsms réagit au message de l'appli par ⏳ (SMS en file), puis ✅ (SMS
+  accepté par le téléphone) ou ❌ (refus, échec, SMS supprimé), avec la cause en clair.
+- **Fenêtre d'écoute** : les réponses ne sont reçues que pendant `bsms serve`, qui garde
+  alors le lien avec le nœud (`lien permanent (serve)` dans `mesh status`). `mesh on`
+  sans `--replies` désactive les réponses ; `mesh off` et l'échéance `--until` aussi.
+- Réglages : `mesh.reply_window`, `mesh.reply_rate` et `mesh.reply_daily` par
+  `bsms config set` ; l'état des réponses (`mesh.replies*`) ne change que par
+  `bsms mesh on/off` et `mesh:stop`.
+
+Les SMS nés d'une réponse sont marqués `· mesh !0000000b` dans `bsms queue list` et
+`bsms queue history` (`mesh_rx_id`, `mesh_node` en `--json`). L'API expose
+`GET /mesh/trusted` (clé en base64) et `GET /mesh/replies` (sans aucun texte) ; `GET
+/mesh` donne l'état des réponses et du lien. Les événements `mesh_rx_*`,
+`mesh_ack_sent`, `mesh_replies_on/off`, `mesh_stop_refused`, `mesh_trusted` et
+`mesh_untrusted` ne contiennent ni nom, ni numéro, ni texte.
+
+**Limites assumées** :
+- `GET /messages` ne liste que les SMS envoyés par l'API : les SMS nés d'une réponse mesh
+  n'y apparaissent pas (les voir par `GET /mesh/replies` ou `bsms queue`).
+- `bsms mesh off` (et l'échéance) clôt les accusés encore en attente **sans** ✅ ni ❌
+  final : le SMS déjà en file part quand même, mais l'appli garde ⏳.
+- Aucun accusé radio n'est garanti : ⏳, ✅ et ❌ sont des messages mesh comme les autres.
+
+Dans `bsms demo`, le nœud simulé connaît le nœud de confiance `!00de0001` « Poche
+(démo) », le groupe `equipe` est autorisé au direct, des SMS fictifs `mesh: …` arrivent
+et « Poche (démo) » répond à un transfert direct sur deux, après 5 à 20 s. Le banc
+sans matériel doit utiliser le chiffrement par clé publique :
+[docs/mesh-banc.md](docs/mesh-banc.md).
+
 ## Journal d'événements
 
 Tout ce qui arrive à un SMS, envoyé ou reçu, est **consigné dans la base, dans la

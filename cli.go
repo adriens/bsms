@@ -115,8 +115,8 @@ func newRootCmd(newPhone func(verbose io.Writer) phone, openStore func(create bo
 		Long: "Envoie des SMS depuis Linux via un téléphone appairé en Bluetooth (profil MAP),\n" +
 			"immédiatement ou via une file d'attente (bsms send --queue, bsms queue), ou par une API\n" +
 			"HTTP locale compatible SMS Gateway (bsms serve). bsms mesh envoie sur un réseau\n" +
-			"Meshtastic et y transfère les SMS mesh:<canal>. bsms demo montre tout, sans téléphone\n" +
-			"ni aucun SMS réel.\n\n" +
+			"Meshtastic, y transfère les SMS mesh:<canal> et renvoie par SMS les réponses du nœud de\n" +
+			"confiance. bsms demo montre tout, sans téléphone ni aucun SMS réel.\n\n" +
 			"Sans --device ni variable BSMS_DEVICE, l'unique téléphone compatible est choisi.\n" +
 			"Variables : BSMS_DEVICE, BSMS_DB (base de la file, défaut ~/.config/bsms/bsms.db),\n" +
 			"BSMS_RETENTION (conservation de l'historique, remplace le réglage retention),\n" +

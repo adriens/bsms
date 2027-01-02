@@ -1,6 +1,6 @@
 ---
 name: bsms
-description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, diagnostiquer bsms, ou répondre à une question sur l'historique (qui, combien, quand) avec Rill ou en SQL.
+description: Envoyer et lire des SMS depuis Linux avec la CLI bsms (téléphone appairé en Bluetooth, file d'attente, carnet d'adresses, journal d'événements, Meshtastic). À utiliser quand l'utilisateur veut envoyer un SMS, lire ses SMS reçus, suivre ou annuler un envoi en file, chercher un contact, diagnostiquer bsms, ou répondre à une question sur l'historique (qui, combien, quand) avec Rill ou en SQL, ou partager un secret par SMS (lien PrivateBin éphémère ou à lecture unique).
 ---
 
 # bsms : SMS depuis Linux
@@ -74,6 +74,59 @@ bsms send --input-json-schema                        # schéma JSON du format
   chaque erreur avec sa position (`sms[3].priority : …`).
 - Le `--dry-run` liste les destinataires résolus de chaque entrée (`sms[].recipients`) :
   les annoncer avant de confirmer. Pas de `"force": true` sans double confirmation.
+
+## Partager un secret (PrivateBin)
+
+Un SMS n'est pas chiffré et reste dans les deux téléphones : **jamais de secret en clair
+dans un SMS** (mot de passe, code, clé). Envoyer plutôt un lien [PrivateBin](https://privatebin.info/)
+éphémère : le texte est chiffré dans le navigateur (AES-256), la clé est dans le lien
+(après `#`) et n'atteint jamais le serveur. Qui a le lien peut lire : d'où la lecture
+unique (*burn after reading*) ou une courte durée de vie.
+
+**1. Installer la CLI** [`privatebin`](https://github.com/gearnode/privatebin) (Go, si
+`command -v privatebin` échoue) : `brew install privatebin-cli`, AUR `privatebin-cli-bin`,
+ou le binaire des [releases](https://github.com/gearnode/privatebin/releases). Un paquet
+système demande des droits root : l'utilisateur l'installe lui-même.
+
+**2. Choisir l'instance** (une fois). Instance par défaut : https://privatebin.net. Pour une
+autre, la choisir avec l'utilisateur dans l'[annuaire](https://privatebin.info/directory/) :
+HTTPS imposé, CSP, note Observatory A ou mieux, bonne disponibilité, version récente, pays
+de confiance. Son administrateur voit les accès (IP, heure), jamais le contenu.
+
+```bash
+privatebin init --host https://privatebin.net   # écrit ~/.config/privatebin/config.json
+```
+
+Plusieurs instances : ajouter des entrées `{"name":"…","host":"https://…"}` à la liste
+`bin` de ce fichier, puis les choisir avec `privatebin -b <nom> create …`.
+
+**3. Créer le lien : c'est l'utilisateur qui tape le secret.** L'agent ne doit ni le lire
+ni le voir passer ; il prépare la commande, l'utilisateur la lance. Saisie masquée, hors
+de l'historique du shell :
+
+```bash
+read -rs S && printf %s "$S" | privatebin create --burn-after-reading --expire 1day -o json | jq -r .paste_url; unset S
+privatebin create --expire 10min -o json --filename secret.txt | jq -r .paste_url   # depuis un fichier
+```
+
+- Lecture unique : le premier qui ouvre le lien détruit le paste ; l'instance demande
+  confirmation avant de l'afficher (les aperçus de lien ne le détruisent donc pas).
+- Durées usuelles : `5min`, `10min`, `1hour`, `1day`, `1week` (selon l'instance ;
+  `1day` par défaut). Choisir la plus courte qui convient.
+- Mot de passe en plus (facultatif) : l'option `privatebin create --password` le fait
+  apparaître dans la liste des processus. Surtout, le transmettre **par un autre canal**
+  (appel, de vive voix), **jamais dans le même SMS** ni dans un second SMS.
+- privatebin.net impose 60 s entre deux pastes : ne pas boucler en cas d'erreur.
+
+**4. Envoyer le lien** avec les règles habituelles (dry-run, confirmation) :
+
+```bash
+bsms send --dry-run --json alice "Lien à usage unique, valable 24 h : <lien>"
+bsms send --json alice "Lien à usage unique, valable 24 h : <lien>"
+```
+
+Le lien (environ 85 caractères) tient dans un SMS. Comme il contient la clé, ne pas le
+recopier ailleurs (réponse, notes, journal) que dans la confirmation d'envoi.
 
 ## File d'attente
 
@@ -264,3 +317,5 @@ Un SMS commençant par `mesh:stop` les coupe.
   `mesh allow`, `mesh on` ou `bsms restore <fichier>` sans demande explicite :
   effacement, remplacement de la base, changement de réglage ou de confiance.
 - Lire ou afficher `api.password`.
+- Mettre un secret en clair dans un SMS, ou le manipuler soi-même : passer par
+  PrivateBin, saisi par l'utilisateur.

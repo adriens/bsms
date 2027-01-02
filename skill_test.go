@@ -158,6 +158,17 @@ func TestSkillInstall(t *testing.T) {
 			t.Errorf("%s : %v", d, err)
 		}
 	}
+	// The Rill project comes with the skill; a new version replaces its
+	// models but keeps the .env of the agent and Rill's tmp/.
+	rill := home + "/.claude/skills/bsms/rill"
+	for _, f := range []string{"rill.yaml", "connectors/duckdb.yaml", "models/messages.sql", "dashboards/activite.yaml"} {
+		if _, err := os.Stat(rill + "/" + f); err != nil {
+			t.Error(err)
+		}
+	}
+	os.WriteFile(rill+"/.env", []byte("bsms_db=\"/x.db\"\n"), 0o600)
+	os.MkdirAll(rill+"/tmp", 0o755)
+	os.WriteFile(rill+"/models/ancien.sql", []byte("SELECT 1"), 0o644)
 	claude := home + "/.claude/skills/bsms/SKILL.md"
 	os.WriteFile(claude, []byte("---\nname: bsms\nmetadata:\n  bsms-version: \"v0.32.0\"\n  bsms-commit: \"a1b2c3d\"\n---\n"), 0o644)
 	out, _, _ = runCLI(t, &fakePhone{}, nil, "skill", "install", "--json")
@@ -165,6 +176,14 @@ func TestSkillInstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Installed) != 2 ||
 		got.Installed[0].Status != "unchanged" || got.Installed[1] != (skillInstall{claude, "updated", "v0.32.0 (a1b2c3d)", "dev"}) {
 		t.Errorf("réinstallation : %v %q", err, out)
+	}
+	if _, err := os.Stat(rill + "/models/ancien.sql"); err == nil {
+		t.Error("ancien modèle Rill conservé")
+	}
+	for _, f := range []string{".env", "tmp", "models/messages.sql"} {
+		if _, err := os.Stat(rill + "/" + f); err != nil {
+			t.Error(err)
+		}
 	}
 	other := t.TempDir()
 	if _, _, code := runCLI(t, &fakePhone{}, nil, "skill", "install", "--dir", other); code != 0 {

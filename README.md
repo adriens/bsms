@@ -723,17 +723,19 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
   DuckDB ne relit pas `fact_message` ni `fact_mesh` par `ATTACH … (TYPE sqlite)` :
   passez par `sqlite_scan`.
 
-- **Tableaux de bord : `bsms rill`** ouvre [Rill](https://www.rilldata.com/)
-  sur ces vues (`brew install rilldata/tap/rill`) : tableau de bord « activité »
-  (volumes, heures × jours, correspondants, envois, journal, réseau, mesh) et
-  explorations par vue. Le projet est écrit dans `~/.local/share/bsms/rill` ;
-  Rill copie les vues dans sa propre base DuckDB et les relit chaque minute tant
-  qu'il tourne, sans gêner bsms. Son serveur MCP répond aux agents IA en
-  langage naturel (« combien de SMS par mois ? ») :
+- **Tableaux de bord avec [Rill](https://www.rilldata.com/)**, par la skill : à une
+  question d'analyse, l'agent répond en SQL sur ces vues et propose Rill
+  (`brew install rilldata/tap/rill`). Le projet Rill (tableau de bord « activité » :
+  volumes, heures × jours, correspondants, envois, journal, réseau, mesh ; explorations
+  par vue) est installé avec la skill, dans son dossier `rill/`
+  (`bsms skill install`). Rill copie les vues dans sa propre base DuckDB et les relit
+  chaque minute, sans gêner bsms ; son serveur MCP répond ensuite à l'agent en langage
+  naturel (« combien de SMS par mois ? ») :
 
   ```bash
-  bsms rill              # http://localhost:9009, Ctrl+C pour arrêter
-  bsms rill --no-open    # sans navigateur, pour un agent
+  R=~/.claude/skills/bsms/rill
+  printf 'bsms_db="%s"\nbsms_tz="%s"\n' ~/.config/bsms/bsms.db "$(timedatectl show -p Timezone --value)" > "$R/.env"
+  AWS_EC2_METADATA_DISABLED=true rill start --pull-env=false "$R"   # http://localhost:9009
   # .mcp.json de l'agent :
   # {"mcpServers":{"rill-developer":{"type":"http","url":"http://localhost:9009/mcp"}}}
   ```

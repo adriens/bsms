@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -279,11 +280,14 @@ func newSkillShowCmd(a *app) *cobra.Command {
 }
 
 // installSkill writes dir/bsms/SKILL.md, atomically, unless it already holds
-// this very skill.
+// this very skill, and the Rill project next to it (writeSkillRill).
 func installSkill(dir string) (skillInstall, error) {
 	path := filepath.Join(dir, skillName, "SKILL.md")
 	file := skillFile()
 	r := skillInstall{Path: path, Status: "created", Version: skillBuild()}
+	if err := writeSkillRill(filepath.Join(dir, skillName, "rill")); err != nil {
+		return r, err
+	}
 	old, err := os.ReadFile(path)
 	switch {
 	case err == nil && bytes.Equal(old, file):
@@ -360,4 +364,34 @@ func printSkillInstalls(w io.Writer, done []skillInstall) {
 		}
 		fmt.Fprintf(w, "%-12s %s\n", labels[r.Status], r.Path)
 	}
+}
+
+// writeSkillRill writes the Rill project of the skill in dir, replacing the
+// files of a previous version; the .env written by the agent and Rill's own
+// data (tmp/) are kept.
+func writeSkillRill(dir string) error {
+	const root = "skills/bsms/rill"
+	for _, sub := range []string{"connectors", "models", "metrics", "dashboards"} {
+		if err := os.RemoveAll(filepath.Join(dir, sub)); err != nil {
+			return fmt.Errorf("projet Rill : %w", err)
+		}
+	}
+	err := fs.WalkDir(skillRillFS, root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(dir, strings.TrimPrefix(path, root))
+		if d.IsDir() {
+			return os.MkdirAll(dest, 0o755)
+		}
+		b, err := skillRillFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, b, 0o644)
+	})
+	if err != nil {
+		return fmt.Errorf("projet Rill : %w", err)
+	}
+	return nil
 }

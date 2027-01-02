@@ -58,9 +58,10 @@
 
 - **Decision**: lue dans `agg_queue_minute` (R12), qui compte par minute et par file les SMS
   entrés (`enqueued`) et sortis (`finished`, tout état final y compris annulé et DLQ).
-  Profondeur au début de la période = `SUM(enqueued - finished)` des minutes antérieures ;
-  puis cumul minute par minute jusqu'à la fin de chaque intervalle (ou `now` pour le dernier).
-  La dernière valeur égale `pending + sending` actuel.
+  Profondeur au début de la période = `pending + sending` actuel moins les entrées plus les
+  sorties de la période (lues par index sur la seule période, SC-004, plutôt que
+  `SUM(enqueued - finished)` de tout l'historique) ; puis cumul jusqu'à la fin de chaque
+  intervalle (ou `now` pour le dernier). La dernière valeur égale donc `pending + sending` actuel.
 - **Rationale**: aucune donnée nouvelle (Q1) ; agrégat défini une fois dans la base, partagé
   avec Rill ; deux requêtes indexées sur la même vue.
 - **Alternatives considered**: historiser la file (nouvelle table, rétention à gérer) ;

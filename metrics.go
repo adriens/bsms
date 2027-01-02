@@ -596,18 +596,21 @@ func (st *store) receivedActivity(a *activity, prevFrom, now time.Time) error {
 	return nil
 }
 
-// queueDepth fills Queued: the depth before the period, from
-// agg_queue_minute, then each entry and exit up to the end of each interval
-// (research R5). The live period reads the seconds of fact_message after the
+// queueDepth fills Queued: each entry and exit of the period up to the end
+// of each interval, from agg_queue_minute, the depth before the period being
+// the current one (pending + sending) minus these moves (research R5). The live period reads the seconds of fact_message after the
 // minute of its start: an SMS that entered or left since has at_utc there.
 func (st *store) queueDepth(a *activity) error {
 	const minute = "2006-01-02T15:04:00Z"
 	since := a.From.UTC().Truncate(time.Minute)
-	var base int
-	if err := st.db.QueryRow(`SELECT coalesce(sum(enqueued - finished), 0) FROM agg_queue_minute
-		WHERE queue = ? AND minute_utc < ?`, st.queue, since.Format(minute)).Scan(&base); err != nil {
+	// The depth is walked back from the current one, so that only the rows
+	// of the period are read (SC-004).
+	var now int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sms WHERE queue = ? AND state IN ('pending', 'sending')`,
+		st.queue).Scan(&now); err != nil {
 		return err
 	}
+	base := 0
 	moves := make([]int, len(a.Buckets))
 	move := func(t time.Time, n int) {
 		if t.Before(a.From) {
@@ -668,6 +671,11 @@ func (st *store) queueDepth(a *activity) error {
 			return err
 		}
 	}
+	moved := base
+	for _, n := range moves {
+		moved += n
+	}
+	base += now - moved
 	for i := range a.Buckets {
 		base += moves[i]
 		a.Buckets[i].Queued = base

@@ -67,7 +67,7 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 - [x] T021 [US1] Gabarit `web/ui/live.html` : rangées titrées, panneaux via le partiel de T012, jauge file/DLQ en SVG, file (100 premiers + total) et 50 derniers événements dans le nouveau style (FR-020)
 - [x] T022 [US1] Test du direct événementiel dans `web_test.go` : la file en cours et le journal récent listent chaque SMS et événement (ordre `seq`, heure à la seconde, jamais regroupés par minute) ; un SMS fini dans la minute en cours apparaît aussitôt dans la dernière minute des courbes ; JSON et API gardent le détail (FR-024, research R12)
 - [x] T043 [US1] Jauges Téléphone dans `/metrics` (`metrics.go` et `specs/010-web-dashboard/contracts/metrics.md`) : `bsms.sender.state` (1 pour la phase courante), `bsms.phone.signal`, `bsms.phone.battery`, absentes si réseau inconnu, jamais l'opérateur ; test dans `metrics_test.go` : mêmes valeurs que la rangée Téléphone de la page (FR-025, research R13)
-- [ ] T023 [US1] Test de confidentialité étendu dans `mask_test.go`/`web_test.go` : HTML, fragment et JSON sans numéro, alias, nom, texte, identifiant client, adresse BT ni opérateur sur données fictives connues (SC-006)
+- [x] T023 [US1] Test de confidentialité étendu dans `mask_test.go`/`web_test.go` : HTML, fragment et JSON sans numéro, alias, nom, texte, identifiant client, adresse BT ni opérateur sur données fictives connues (SC-006)
 
 **Checkpoint** : MVP livrable — panneaux complets en 24 h et 7 j.
 
@@ -129,8 +129,8 @@ description: "Tâches : tableau de bord façon Grafana (028, #80)"
 
 ## Phase 8: Polish
 
-- [ ] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 6 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
-- [ ] T037 [P] Test CSP dans `web_test.go` : en-tête inchangé, aucun `style=`, `<script>` en ligne ni URL `http(s)://` externe dans les pages (SC-007)
+- [x] T036 [P] Test de charge dans `metrics_test.go` (ignoré en `-short`) : 100 000 SMS sur 30 jours, `/dashboard` et `/dashboard/live` pour les 6 périodes en < 1 s (SC-004), agrégats par les vues `agg_*` indexées (research R12)
+- [x] T037 [P] Test CSP dans `web_test.go` : en-tête inchangé, aucun `style=`, `<script>` en ligne ni URL `http(s)://` externe dans les pages (SC-007)
 - [ ] T038 [P] README.md « Accueil et tableau de bord » : rangées et périmètre des panneaux, périodes, direct et rafraîchissement, thème, changement de `from` en 7 j, lien Supervision (FR-023)
 - [ ] T039 Captures sombre et claire en démo masquée pour le README (données fictives), puis dérouler quickstart.md (scénarios 1 à 11)
 - [ ] T040 gofmt, `go vet ./...`, `go test ./...` ; commit `feat(dashboard): …` avec le trailer, PR, CI verte, squash-merge

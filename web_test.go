@@ -227,7 +227,10 @@ func TestWebSelfContained(t *testing.T) {
 	at := newWebTest(t)
 	finishedAt(t, at.st, stateSent, low, at.st.now().Add(-time.Hour))
 	inline := regexp.MustCompile(`(?i)<script(?:\s[^>]*)?>\s*[^<\s]|\sstyle=|\son[a-z]+=|<style`)
-	for _, target := range []string{"/", "/dashboard", "/dashboard?period=7d", "/nimporte"} {
+	_, _, first := at.do("GET", "/", nil, htmlAccept)
+	csp := first.Header().Get("Content-Security-Policy")
+	for _, target := range []string{"/", "/dashboard", "/dashboard?period=7d", "/dashboard?period=5m&refresh=off",
+		"/dashboard?refresh=live", "/dashboard/live?period=5m", "/nimporte"} {
 		_, _, w := at.do("GET", target, nil, htmlAccept)
 		body := strings.ReplaceAll(w.Body.String(), repoURL, "")
 		if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
@@ -235,6 +238,9 @@ func TestWebSelfContained(t *testing.T) {
 		}
 		if m := inline.FindString(body); m != "" {
 			t.Errorf("%s : contenu en ligne %q", target, m)
+		}
+		if got := w.Header().Get("Content-Security-Policy"); got != csp {
+			t.Errorf("%s : CSP %q", target, got)
 		}
 	}
 }
@@ -522,6 +528,54 @@ func TestDashboardThemeAndScripts(t *testing.T) {
 	for _, want := range []string{`new EventSource("/events/stream")`, "document.hidden", "requestPermission", "Téléphone de retour"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("app.js sans %q", want)
+		}
+	}
+}
+
+// No page, fragment, JSON nor /metrics shows a number, an alias, a name, a
+// text, a client id, a Bluetooth address or the operator (SC-006).
+func TestDashboardPrivacy(t *testing.T) {
+	at := newWebTest(t)
+	st, now := at.st, at.st.now()
+	if res, err := st.db.Exec(`UPDATE contact SET client_id = 'CRM-0001' WHERE number = '+687000001'`); err != nil {
+		t.Fatal(err)
+	} else if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatal("contact fictif absent")
+	}
+	if c, err := st.getContact("michele"); err != nil || c.label() != "Michèle" {
+		t.Fatal(err)
+	}
+	if err := st.setInboxEnabled("true"); err != nil {
+		t.Fatal(err)
+	}
+	finishedAt(t, st, stateSent, low, now.Add(-time.Minute))
+	finishedAt(t, st, stateRejected, low, now.Add(-time.Second))
+	enqueue(t, st, "+687000001", high)
+	if _, _, err := st.insertReceived(onePhone[0].Address, "1", "+687000001", now.Add(-time.Minute), "réponse-secrète"); err != nil {
+		t.Fatal(err)
+	}
+	st.record(event{Event: "connect_failed"})
+	battery := 50
+	at.api.network = &networkLoop{st: st, reader: &scriptReader{},
+		state: &networkState{Service: true, Signal: 2, Operator: "Démo Télécom", Battery: &battery, At: instant{now}}}
+	jsonAccept := func(r *http.Request) { r.Header.Set("Accept", "application/json") }
+	for _, p := range periods {
+		for _, req := range []struct {
+			path string
+			opt  func(*http.Request)
+		}{{"/", htmlAccept}, {"/dashboard?period=" + p.Name, htmlAccept}, {"/dashboard/live?period=" + p.Name, htmlAccept},
+			{"/dashboard?period=" + p.Name, jsonAccept}, {"/metrics", nil}} {
+			opts := []func(*http.Request){}
+			if req.opt != nil {
+				opts = append(opts, req.opt)
+			}
+			_, _, w := at.do("GET", req.path, nil, opts...)
+			for _, secret := range []string{"687000001", "michele", "Michèle", "CRM-0001", "texte de test", "réponse-secrète",
+				onePhone[0].Address, "Démo Télécom"} {
+				if strings.Contains(w.Body.String(), secret) {
+					t.Errorf("%s contient %q", req.path, secret)
+				}
+			}
 		}
 	}
 }

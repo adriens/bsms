@@ -547,3 +547,49 @@ func TestDashboardConsistency(t *testing.T) {
 		t.Errorf("journal à la seconde : %+v", d.Feed)
 	}
 }
+
+// TestDashboardLoad: with 100 000 SMS over 30 days, the page and the
+// fragment answer in less than one second for each period (SC-004).
+func TestDashboardLoad(t *testing.T) {
+	if testing.Short() {
+		t.Skip("test de charge")
+	}
+	at := newWebTest(t)
+	now := at.st.now()
+	// One SMS every 26 s back from now, in rotating final states; the last
+	// ones are still pending.
+	if _, err := at.st.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99999)
+		INSERT INTO sms (queue, number, text, encoding, segments, priority, state, enqueued_at, deadline, attempts, finished_at)
+		SELECT 'default', '+687000001', 'texte de test', 'gsm7', 1, i % 3,
+			CASE WHEN i < 5 THEN 'pending' ELSE CASE i % 4 WHEN 0 THEN 'sent' WHEN 1 THEN 'rejected' WHEN 2 THEN 'unknown' ELSE 'expired' END END,
+			strftime('%Y-%m-%dT%H:%M:%S.000000000Z', ?, '-' || (i * 26 + 3) || ' seconds'),
+			strftime('%Y-%m-%dT%H:%M:%S.000000000Z', ?, '+1 day'), 1,
+			CASE WHEN i < 5 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%S.000000000Z', ?, '-' || (i * 26) || ' seconds') END
+		FROM n`, ts(now), ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+	d, a, err := at.api.dashboardData("7d", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	if err := at.st.db.QueryRow(`SELECT count(*) FROM sms WHERE state = 'sent' AND finished_at >= ?`, ts(a.From)).Scan(&sent); err != nil {
+		t.Fatal(err)
+	}
+	if v := findPanel(t, d, "sent").Value; sent < 5000 || v != fmt.Sprint(sent) {
+		t.Fatalf("données de charge : panneau %s, SQL %d", v, sent)
+	}
+	for _, p := range periods {
+		for _, path := range []string{"/dashboard?period=" + p.Name, "/dashboard/live?period=" + p.Name} {
+			start := time.Now()
+			if code, _, _ := at.do("GET", path, nil, htmlAccept); code != 200 {
+				t.Fatalf("%s → %d", path, code)
+			}
+			d := time.Since(start)
+			t.Logf("%s : %s", path, d)
+			if d > time.Second {
+				t.Errorf("%s : %s", path, d)
+			}
+		}
+	}
+}

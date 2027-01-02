@@ -187,6 +187,8 @@ func eventSubject(e event) string {
 		return meshSubject(e)
 	}
 	switch {
+	case e.Event == "backup_done" || e.Event == "restore_done":
+		return humanSize(int64(e.Count))
 	case e.Event == "contacts_merged":
 		return fmt.Sprintf("%d contacts supprimés, %d e-mails retirés", e.Count, e.Events)
 	case e.ID != 0 && holdsInboxID(e.Event):

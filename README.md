@@ -645,6 +645,68 @@ bsms queue delete 3 4 '#7' --force # sans confirmation
   options et variables d'environnement (`BSMS_DEVICE`, `BSMS_DB`,
   `BSMS_RETENTION`).
 
+### Sauvegarde et restauration
+
+```bash
+bsms backup                  # ~/.local/share/bsms/backups/bsms-20270102-121500.db
+bsms backup ~/cle-usb/       # copie datée dans ce dossier (ou un fichier qui n'existe pas)
+bsms restore ~/.local/share/bsms/backups/bsms-20270102-121500.db
+```
+
+- **À chaud** : `bsms backup` copie la base avec `VACUUM INTO`, une copie cohérente
+  même quand `bsms serve` écrit. Dossier `$XDG_DATA_HOME/bsms/backups` (par défaut
+  `~/.local/share/bsms/backups`), en `0700`, fichiers en `0600` : ils contiennent
+  numéros et textes.
+- **Rotation** : ce dossier garde les 10 dernières copies de la base
+  (`bsms config set backup.keep 30`, `0` = toutes). Une copie vers un autre dossier
+  ou fichier n'est jamais supprimée.
+- **Avant chaque mise à jour du schéma**, la base existante est copiée dans ce
+  dossier (`…-avant-migration.db`), sauf la base de démo.
+- **Restauration** : `bsms restore` vérifie la sauvegarde (`PRAGMA integrity_check`,
+  schéma pas plus récent que ce bsms), copie la base actuelle
+  (`…-avant-restauration.db`), la remplace, puis applique les migrations si la
+  sauvegarde est plus ancienne. Refusée (code 1) tant que `bsms serve` tourne :
+  `systemctl --user stop bsms-serve` d'abord, et fermer la console.
+- `--json` : `{"file","size","removed"}` et `{"restored","schema","migrated","backup"}`.
+  Le journal consigne `backup_done` et `restore_done` avec le seul nom du fichier et
+  sa taille (`count`, en octets).
+
+Sauvegarde quotidienne, sans sudo, par un timer systemd utilisateur :
+
+`~/.config/systemd/user/bsms-backup.service` :
+
+```ini
+[Unit]
+Description=bsms : sauvegarde de la base
+
+[Service]
+Type=oneshot
+ExecStart=%h/go/bin/bsms backup
+```
+
+`~/.config/systemd/user/bsms-backup.timer` :
+
+```ini
+[Unit]
+Description=bsms : sauvegarde quotidienne de la base
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now bsms-backup.timer
+systemctl --user list-timers bsms-backup.timer
+```
+
+Adapter `ExecStart` au chemin de `bsms` (`command -v bsms`, par exemple
+`/usr/bin/bsms` avec un paquet).
+
 ### Service systemd (utilisateur)
 
 `~/.config/systemd/user/bsms-queue.service` :

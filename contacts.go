@@ -189,6 +189,10 @@ var knownSettings = map[string]func(string) error{
 		_, err := parseRetention("durée de conservation", s)
 		return err
 	},
+	backupKeepS: func(s string) error {
+		_, err := parseBackupKeep(s)
+		return err
+	},
 	"send.interval": func(s string) error {
 		_, err := parseSendInterval(s)
 		return err

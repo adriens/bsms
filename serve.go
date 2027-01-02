@@ -177,6 +177,9 @@ func newServeCmd(a *app) *cobra.Command {
 			"bsms config set phone.reconnect false l'arrête.\n" +
 			"Un seul serve par base. Journal : une ligne par événement et par requête, sans\n" +
 			"numéro ni texte (stderr, ou JSON Lines sur stdout avec --json).\n" +
+			"Dans un terminal qui les sait afficher (kitty, Ghostty, WezTerm, iTerm2…), serve envoie\n" +
+			"aussi les notifications de bureau de la console : SMS reçu, demande STOP, SMS en échec,\n" +
+			"téléphone déconnecté puis de retour (console.notify off les coupe).\n" +
 			"--timeout s'applique à chaque étape (connexion, envoi d'un SMS).\n" +
 			"Dans un terminal, serve efface d'abord l'écran (l'historique reste accessible en\n" +
 			"remontant) ; --no-clear le garde.\n" +
@@ -299,6 +302,19 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 	if err != nil {
 		return err
 	}
+	// In a terminal, the events worth it also show as desktop notifications,
+	// like in the console: SMS received or failed, phone lost or back.
+	notify := func([]event) {}
+	if on, err := st.consoleNotify(); err == nil && on && !o.quiet && os.Getenv("TERM") != "dumb" && isTTY(a.stderr) {
+		nt := &notifier{st: st, masked: a.opts.mask}
+		notify = func(evs []event) {
+			for _, n := range nt.notifications(evs) {
+				if seq := termNotification(n, os.Getenv); seq != "" {
+					io.WriteString(stderr, seq)
+				}
+			}
+		}
+	}
 	follower := st.follow(ctx, from, eventFilter{})
 	defer follower.Close()
 	followCtx, stopFollow := context.WithCancel(ctx)
@@ -311,6 +327,7 @@ func (a *app) serve(ctx context.Context, st *store, o serveOptions) error {
 			for _, e := range evs {
 				logEvent(e)
 			}
+			notify(evs)
 			if followCtx.Err() != nil {
 				return
 			}

@@ -881,7 +881,9 @@ compteurs  : en attente 2 · en cours 1 · envoyés 42 · DLQ 2    v0.9.1
   Jamais le texte du SMS : l'alias du contact, sinon le numéro masqué ; avec
   `--mask` (ou `m`), le numéro masqué seulement. Pour les couper :
   `bsms config set console.notify off` (`on` par défaut), ou `n` le temps
-  d'une session (démos).
+  d'une session (démos). `bsms serve` lancé dans un de ces terminaux envoie
+  les mêmes notifications (téléphone déconnecté, puis de retour, etc.), même
+  onglet au premier plan ; jamais en service ni avec `--console`.
 - Demande un terminal d'au moins 80×24 ; hors terminal (ou avec `--json`),
   utilisez `bsms queue list`, `history` ou `dlq` (code 2). `--verbose` est refusé.
 

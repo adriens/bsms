@@ -48,8 +48,15 @@ jamais modifiée ; une correction donne une nouvelle version. Chaque fichier a
 une attestation de provenance (SLSA) : il a été construit par le workflow de
 release de ce dépôt, à partir du tag.
 
+Depuis la v0.34.0, chaque archive a aussi son SBOM (SPDX,
+`bsms_X.Y.Z_linux_amd64.tar.gz.sbom.json` : la liste des modules Go du binaire),
+signé par le même workflow.
+
 ```bash
 gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms
+gh attestation verify bsms_X.Y.Z_linux_amd64.tar.gz --repo adriens/bsms \
+  --predicate-type https://spdx.dev/Document/v2.3     # SBOM signé
+govulncheck -mode=binary bsms                          # vulnérabilités connues du binaire
 ```
 
 ```bash

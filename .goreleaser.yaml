@@ -183,6 +183,10 @@ nix:
     commit_msg_template: "feat(bsms): recette {{ .Tag }}"
     skip_upload: auto
 
+# SBOM SPDX (Syft) de chaque archive, joint à la release et listé dans checksums.txt.
+sboms:
+  - artifacts: archive
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

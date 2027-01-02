@@ -26,12 +26,16 @@ const (
 	attrQueue    = "bsms.queue"
 	attrState    = "bsms.sms.state"
 	attrPriority = "bsms.sms.priority"
+	attrPhase    = "bsms.sender.phase"
 
 	metricFinished = "bsms.sms.finished"
 	metricQueued   = "bsms.sms.queued"
 	metricDLQ      = "bsms.sms.dlq"
 	metricRetryIn  = "bsms.sender.retry_in"
 	metricReceived = "bsms.inbox.received"
+	metricSender   = "bsms.sender.state"
+	metricSignal   = "bsms.phone.signal"
+	metricBattery  = "bsms.phone.battery"
 
 	metricBackupLast  = "bsms.backup.last_timestamp"
 	metricBackupFiles = "bsms.backup.files"
@@ -50,6 +54,10 @@ var metrics = []metric{
 		[]string{attrQueue, attrState}},
 	{metricRetryIn, "gauge", "s", "délai avant le prochain essai de connexion au téléphone, 0 sinon",
 		[]string{attrQueue}},
+	{metricSender, "gauge", "{state}", "état de l'envoi : 1 pour la phase actuelle (active, paused, waiting, unreachable, off), 0 sinon",
+		[]string{attrQueue, attrPhase}},
+	{metricSignal, "gauge", "{bar}", "force du signal mobile lue sur le téléphone, de 0 à 5 ; absente tant qu'elle n'est pas lue", nil},
+	{metricBattery, "gauge", "%", "charge de la batterie du téléphone ; absente tant qu'elle n'est pas lue", nil},
 	{metricReceived, "counter", "{sms}", "SMS reçus enregistrés dans la boîte de réception", nil},
 	{metricBackupLast, "gauge", "s", "date Unix de la dernière sauvegarde du dossier des sauvegardes, 0 sans sauvegarde", nil},
 	{metricBackupFiles, "gauge", "{file}", "sauvegardes de la base dans le dossier des sauvegardes", nil},
@@ -148,6 +156,8 @@ func promName(m metric) string {
 		n += "_seconds"
 	case "By":
 		n += "_bytes"
+	case "%":
+		n += "_percent"
 	}
 	if m.Kind == "counter" {
 		n += "_total"
@@ -225,7 +235,62 @@ func (s *apiServer) metricPoints(now time.Time) ([]metricPoint, error) {
 		retry = int(at.Sub(now).Round(time.Second) / time.Second)
 	}
 	points = append(points, metricPoint{metricRetryIn, map[string]string{attrQueue: s.st.queue}, retry})
+	points = append(points, s.phonePoints()...)
 	return append(points, s.st.storagePoints()...), nil
+}
+
+// Phases of the sender as /metrics and the Téléphone row name them.
+var senderPhases = []string{"active", "paused", "waiting", "unreachable", "off"}
+
+// senderPhase groups the phases of live.go in those of senderPhases.
+func senderPhase(p livePhase) string {
+	switch p {
+	case phasePausing:
+		return "paused"
+	case phaseWaiting:
+		return "waiting"
+	case phaseRetrying:
+		return "unreachable"
+	case phaseDisabled, phaseStopping:
+		return "off"
+	}
+	return "active"
+}
+
+// phoneReading is the last reading of the network, nil when unknown: no
+// reader, reading disabled or nothing read yet. The operator is left out.
+func (s *apiServer) phoneReading() *networkState {
+	if s.network == nil {
+		return nil
+	}
+	h := s.network.health()
+	if !h.Enabled || h.State == nil {
+		return nil
+	}
+	n := *h.State
+	n.Operator = ""
+	return &n
+}
+
+// phonePoints are the state of the sender and the last reading of the phone
+// (research R13), the same as the Téléphone row of the dashboard.
+func (s *apiServer) phonePoints() []metricPoint {
+	current := senderPhase(s.serviceState().Phase)
+	var points []metricPoint
+	for _, p := range senderPhases {
+		v := 0
+		if p == current {
+			v = 1
+		}
+		points = append(points, metricPoint{metricSender, map[string]string{attrQueue: s.st.queue, attrPhase: p}, v})
+	}
+	if n := s.phoneReading(); n != nil {
+		points = append(points, metricPoint{metricSignal, nil, n.Signal})
+		if n.Battery != nil {
+			points = append(points, metricPoint{metricBattery, nil, *n.Battery})
+		}
+	}
+	return points
 }
 
 // storagePoints measures the database and the backup folder. A file that

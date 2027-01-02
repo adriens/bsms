@@ -169,8 +169,8 @@
   En direct, le fragment est redemandé chaque seconde (204 si inchangé) en plus du flux SSE.
   `bsms top` (#132) lit `/metrics`, comme le Collector OpenTelemetry (#140) : une seule API
   de métriques. Il l'interroge chaque seconde et déduit les débits des écarts de compteurs.
-  `/metrics` gagne trois jauges : `bsms.sender.state` (une série à 1 par phase : `active`,
-  `paused`, `waiting`, `off`), `bsms.phone.signal` (0–5) et `bsms.phone.battery` (%), absentes
+  `/metrics` gagne trois jauges : `bsms.sender.state` (label `bsms.sender.phase`, une série par phase, à 1 pour la
+  phase actuelle : `active`, `paused`, `waiting`, `unreachable`, `off`), `bsms.phone.signal` (0–5) et `bsms.phone.battery` (%, `_percent` en Prometheus), absentes
   tant que le réseau est inconnu ; jamais l'opérateur.
 - **Rationale**: vérifié sur une copie de la base réelle (SQLite 3.50) : `SEARCH inbox USING
   INDEX inbox_at`, `SEARCH sms USING INDEX sms_at`, 0,9 ms. Une seule API de métriques pour la

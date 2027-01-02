@@ -32,7 +32,7 @@ func noumea(t *testing.T) *time.Location {
 }
 
 func TestMetricsTable(t *testing.T) {
-	allowed := map[string]bool{attrQueue: true, attrState: true, attrPriority: true}
+	allowed := map[string]bool{attrQueue: true, attrState: true, attrPriority: true, attrPhase: true}
 	seen := map[string]bool{}
 	for _, m := range metrics {
 		if !strings.HasPrefix(m.Name, "bsms.") || seen[m.Name] {
@@ -232,6 +232,8 @@ func TestMetricsEndpoint(t *testing.T) {
 		`bsms_sms_dlq{bsms_queue="default",bsms_sms_state="rejected"} 1` + "\n",
 		"# TYPE bsms_sender_retry_in_seconds gauge\n",
 		`bsms_sender_retry_in_seconds{bsms_queue="default"} 90` + "\n",
+		`bsms_sender_state{bsms_queue="default",bsms_sender_phase="unreachable"} 1` + "\n",
+		`bsms_sender_state{bsms_queue="default",bsms_sender_phase="active"} 0` + "\n",
 		"# TYPE bsms_inbox_received_total counter\nbsms_inbox_received_total 1\n",
 		"# TYPE bsms_backup_last_timestamp_seconds gauge\n",
 		"bsms_backup_files 2\n",
@@ -256,6 +258,24 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 	if strings.Contains(body, "687000") || strings.Contains(body, "texte") {
 		t.Errorf("donnée personnelle :\n%s", body)
+	}
+	if strings.Contains(body, "bsms_phone_") {
+		t.Errorf("téléphone sans relevé publié :\n%s", body)
+	}
+
+	// A reading of the network: signal and battery, never the operator.
+	battery := 78
+	at.api.network = &networkLoop{st: st, reader: &scriptReader{},
+		state: &networkState{Service: true, Signal: 4, Operator: "Démo Télécom", Battery: &battery}}
+	_, _, w = at.do("GET", "/metrics", nil)
+	body = w.Body.String()
+	for _, want := range []string{"bsms_phone_signal 4\n", "# TYPE bsms_phone_battery_percent gauge\nbsms_phone_battery_percent 78\n"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sans %q :\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "Démo") {
+		t.Errorf("opérateur publié :\n%s", body)
 	}
 }
 

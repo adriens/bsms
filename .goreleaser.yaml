@@ -148,7 +148,9 @@ homebrew_casks:
       bsms passe par BlueZ et obexd, que Homebrew ne fournit pas :
         sudo apt install bluez bluez-obexd   # Debian, Ubuntu
         sudo dnf install bluez bluez-obexd   # Fedora
-      Puis appairer le téléphone : https://github.com/adriens/bsms#appairer-le-téléphone
+      Puis, téléphone visible (Réglages → Bluetooth ouvert), appairer avec l'assistant :
+        bsms setup
+      Détails : https://github.com/adriens/bsms#appairer-le-téléphone
     repository:
       owner: adriens
       name: homebrew-tap

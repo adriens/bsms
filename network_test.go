@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -261,5 +262,55 @@ func TestSignalText(t *testing.T) {
 	}
 	if got := netState(true, 2, "Opérateur", false, 80).summary(); !strings.Contains(got, "signal 1/4") {
 		t.Errorf("summary = %q", got)
+	}
+}
+
+// bsms network reads once without serve and records the outcome, so that
+// about, the journal and the API see it.
+func TestNetworkCmd(t *testing.T) {
+	e := newTestEnv(t)
+	battery := 76
+	ok := func() (networkState, error) {
+		return networkState{Service: true, Signal: 4, Operator: "Démo Télécom", Battery: &battery}, nil
+	}
+	out, errOut, code := e.run(withNet(&fakePhone{devices: onePhone}, ok), nil, "network")
+	if code != 0 || out != "AA:BB:CC:DD:EE:FF : Démo Télécom · signal 3/4 · batterie 76 %\n" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	out, _, _ = e.run(withNet(&fakePhone{devices: onePhone}, ok), nil, "network", "--json")
+	var doc struct {
+		Device  string       `json:"device"`
+		Network networkState `json:"network"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Device != "AA:BB:CC:DD:EE:FF" ||
+		doc.Network.Battery == nil || *doc.Network.Battery != 76 || doc.Network.At.IsZero() {
+		t.Errorf("JSON %q : %v", out, err)
+	}
+	_, errOut, code = e.run(withNet(&fakePhone{devices: onePhone}, netRefuse), nil, "network")
+	if code != 1 || !strings.Contains(errOut, "le téléphone refuse") {
+		t.Errorf("refus : code %d, stderr %q", code, errOut)
+	}
+	if _, _, code = e.run(&fakePhone{devices: onePhone}, nil, "network"); code != 1 {
+		t.Errorf("sans lecture du réseau : code %d", code)
+	}
+
+	st := e.open()
+	rows, err := st.db.Query(`SELECT name, COALESCE(cause, ''), network IS NOT NULL FROM event
+		WHERE name LIKE 'network_%' ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var name, cause string
+		var net bool
+		if err := rows.Scan(&name, &cause, &net); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s/%s/%v", name, cause, net))
+	}
+	if want := "network_state//true network_state//true network_unavailable/refused/false"; strings.Join(got, " ") != want {
+		t.Errorf("journal %v, attendu %s", got, want)
 	}
 }
